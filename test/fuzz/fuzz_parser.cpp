@@ -3,6 +3,7 @@
 // Licensed under the Apache License, Version 2.0. See LICENSE for details.
 
 #include <parser/line_header.hpp>
+#include <parser/line_structure.hpp>
 #include <parser/log_chunker.hpp>
 #include <parser/template_mask.hpp>
 
@@ -30,6 +31,38 @@ auto CheckedSplit(std::string_view text) -> std::size_t
     return parts.header.size();
 }
 
+// Aborts unless the structured split joins back to `text` and names fields on
+// the same cut `SplitLogLine` already returns.
+auto CheckedStructure(std::string_view text) -> std::size_t
+{
+    const nesso::parser::LineStructure structure = nesso::parser::SplitLineStructure(text);
+    if (nesso::parser::JoinLineStructure(structure) != text || structure.templ != nesso::parser::MaskTemplate(text) ||
+        structure.variables.size() != structure.placeholder_at.size() ||
+        structure.parts.header != nesso::parser::SplitLogLine(text).header ||
+        structure.parts.message != nesso::parser::SplitLogLine(text).message)
+    {
+        std::abort();
+    }
+    const auto inside = [text](std::string_view field) -> bool
+    {
+        return field.empty() ||
+               (field.data() >= text.data() && field.data() + field.size() <= text.data() + text.size());
+    };
+    if (!inside(structure.fields.time) || !inside(structure.fields.host) || !inside(structure.fields.level) ||
+        !inside(structure.fields.process))
+    {
+        std::abort();
+    }
+    for (const std::string_view variable : structure.variables)
+    {
+        if (!inside(variable))
+        {
+            std::abort();
+        }
+    }
+    return structure.variables.size();
+}
+
 auto BytesFrom(const std::uint8_t *data, std::size_t size) -> std::string
 {
     if (data == nullptr || size == 0)
@@ -44,7 +77,8 @@ auto BytesFrom(const std::uint8_t *data, std::size_t size) -> std::string
 extern "C" auto LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size) -> int
 {
     const std::string bytes = BytesFrom(data, size);
-    volatile std::size_t sink = nesso::parser::MaskTemplate(bytes).size() + CheckedSplit(bytes);
+    volatile std::size_t sink =
+        nesso::parser::MaskTemplate(bytes).size() + CheckedSplit(bytes) + CheckedStructure(bytes);
 
     const auto dir = std::filesystem::temp_directory_path() / ("nesso-fuzz-parser-" + std::to_string(::getpid()));
     std::error_code ec;
@@ -61,7 +95,8 @@ extern "C" auto LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t siz
         {
             for (const nesso::parser::ParsedChunk &chunk : *chunks)
             {
-                sink = sink + nesso::parser::MaskTemplate(chunk.text).size() + CheckedSplit(chunk.text);
+                sink = sink + nesso::parser::MaskTemplate(chunk.text).size() + CheckedSplit(chunk.text) +
+                       CheckedStructure(chunk.text);
             }
         }
     }

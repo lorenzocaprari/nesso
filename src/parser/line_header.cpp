@@ -440,20 +440,37 @@ static auto SkipStructuredData(std::string_view text, std::size_t index) noexcep
     return cursor == index ? NO_MATCH : cursor;
 }
 
+namespace
+{
+// RFC 5424 header spans. `header_end` is `NO_MATCH` when the header is not
+// this shape. APP-NAME stays in the message, so it is not a span here.
+struct Rfc5424
+{
+    std::size_t header_end = NO_MATCH;
+    std::size_t time_begin = NO_MATCH;
+    std::size_t time_end = NO_MATCH;
+    std::size_t host_begin = NO_MATCH;
+    std::size_t host_end = NO_MATCH;
+};
+} // namespace
+
 // RFC 5424 after the priority: `1 TIMESTAMP HOST APP PROCID MSGID SD`. The
 // header ends after HOST: APP-NAME is a program name and stays in the message.
-static auto MatchRfc5424(std::string_view text, std::size_t index) noexcept -> std::size_t
+static auto MatchRfc5424(std::string_view text, std::size_t index) noexcept -> Rfc5424
 {
     if (!At(text, index, '1') || !At(text, index + 1, ' '))
     {
-        return NO_MATCH;
+        return {};
     }
-    std::size_t cursor = At(text, index + 2, '-') ? index + 3 : MatchIsoTimestamp(text, index + 2);
-    if (cursor == NO_MATCH || !At(text, cursor, ' '))
+    const std::size_t time_begin = index + 2;
+    const std::size_t time_end = At(text, time_begin, '-') ? time_begin + 1 : MatchIsoTimestamp(text, time_begin);
+    if (time_end == NO_MATCH || !At(text, time_end, ' '))
     {
-        return NO_MATCH;
+        return {};
     }
+    std::size_t host_begin = NO_MATCH;
     std::size_t host_end = NO_MATCH;
+    std::size_t cursor = time_end;
     for (int field = 0; field < 4; ++field)
     {
         const std::size_t start = ++cursor;
@@ -463,14 +480,23 @@ static auto MatchRfc5424(std::string_view text, std::size_t index) noexcept -> s
         }
         if (cursor == start || cursor >= text.size())
         {
-            return NO_MATCH;
+            return {};
         }
         if (field == 0)
         {
+            host_begin = start;
             host_end = cursor;
         }
     }
-    return SkipStructuredData(text, cursor + 1) == NO_MATCH ? NO_MATCH : host_end;
+    if (SkipStructuredData(text, cursor + 1) == NO_MATCH)
+    {
+        return {};
+    }
+    return {.header_end = host_end,
+            .time_begin = time_begin,
+            .time_end = time_end,
+            .host_begin = host_begin,
+            .host_end = host_end};
 }
 
 // Blanks, then an optional `|` or a `-` between blanks, then blanks.
@@ -725,6 +751,31 @@ struct Field
 {
     std::size_t end = NO_MATCH;
     FieldKind kind = FieldKind::None;
+    // Set only for a host token. Other noise stays unlabeled.
+    bool host = false;
+};
+
+struct FieldWalk
+{
+    std::size_t end = NO_MATCH;
+    std::size_t host_begin = NO_MATCH;
+    std::size_t host_end = NO_MATCH;
+    std::size_t process_begin = NO_MATCH;
+    std::size_t process_end = NO_MATCH;
+};
+
+struct Analysis
+{
+    bool whole = true;
+    std::size_t header_end = 0;
+    std::size_t time_begin = NO_MATCH;
+    std::size_t time_end = NO_MATCH;
+    std::size_t host_begin = NO_MATCH;
+    std::size_t host_end = NO_MATCH;
+    std::size_t level_begin = NO_MATCH;
+    std::size_t level_end = NO_MATCH;
+    std::size_t process_begin = NO_MATCH;
+    std::size_t process_end = NO_MATCH;
 };
 } // namespace
 
@@ -760,9 +811,46 @@ static auto ReadField(std::string_view text, std::size_t index, FieldScan &scan)
     }
     if (const std::size_t end = MatchHost(text, index, host_next); end != NO_MATCH)
     {
-        return {.end = end, .kind = FieldKind::Noise};
+        return {.end = end, .kind = FieldKind::Noise, .host = true};
     }
     return {};
+}
+
+// The program name of a tag, before `(sub)`, `[pid]`, or `:`.
+static auto ProgramName(std::string_view tag) noexcept -> std::string_view
+{
+    std::size_t end = 0;
+    while (end < tag.size() && tag[end] != '(' && tag[end] != '[' && tag[end] != ':')
+    {
+        ++end;
+    }
+    return tag.substr(0, end);
+}
+
+static auto FitsBeforeMessage(std::string_view text, std::size_t end) noexcept -> bool;
+
+static auto TagWalk(std::string_view text, std::size_t start, const Field &tag, std::size_t kept_before) noexcept
+    -> FieldWalk
+{
+    if (!FitsBeforeMessage(text, tag.end))
+    {
+        return {.end = kept_before};
+    }
+    const std::string_view name = ProgramName(text.substr(start, tag.end - start));
+    return {.end = tag.end, .process_begin = start, .process_end = start + name.size()};
+}
+
+// A host recorded while scanning is kept only when its bytes are inside the
+// header this walk actually returns. Noise that is later dropped (the header
+// falls back to the anchor) stays unlabeled.
+static auto FinishWalk(FieldWalk walk, std::size_t host_begin, std::size_t host_end) noexcept -> FieldWalk
+{
+    if (host_begin != NO_MATCH && host_end <= walk.end)
+    {
+        walk.host_begin = host_begin;
+        walk.host_end = host_end;
+    }
+    return walk;
 }
 
 // A field that ends at `end` can join the header: it and the separator after
@@ -799,10 +887,13 @@ static auto ScanPipeFields(std::string_view text, std::size_t start) noexcept ->
 
 // Reads fields after the anchor and returns where the header ends: after the
 // noise fields that come right before the first field with meaning, or after
-// the anchor when no such field follows.
-static auto ScanFields(std::string_view text, std::size_t anchor_end, bool host_next) noexcept -> std::size_t
+// the anchor when no such field follows. Also names the first host and a
+// program tag. A level at the message start is named in `AcceptCut`.
+static auto ScanFields(std::string_view text, std::size_t anchor_end, bool host_next) noexcept -> FieldWalk
 {
     FieldScan scan{.position = anchor_end, .host_next = host_next};
+    std::size_t host_begin = NO_MATCH;
+    std::size_t host_end = NO_MATCH;
     for (std::size_t field = 0; field < MAX_HEADER_FIELDS; ++field)
     {
         bool pipe = false;
@@ -813,35 +904,76 @@ static auto ScanFields(std::string_view text, std::size_t anchor_end, bool host_
         }
         if (pipe)
         {
-            return field == 0 ? ScanPipeFields(text, start) : anchor_end;
+            const std::size_t end = field == 0 ? ScanPipeFields(text, start) : anchor_end;
+            return FinishWalk({.end = end}, host_begin, host_end);
         }
         const Field read = ReadField(text, start, scan);
         if (read.kind == FieldKind::Meaning)
         {
-            return scan.position;
+            return FinishWalk({.end = scan.position}, host_begin, host_end);
         }
         if (read.kind == FieldKind::Tag)
         {
-            return FitsBeforeMessage(text, read.end) ? read.end : scan.position;
+            return FinishWalk(TagWalk(text, start, read, scan.position), host_begin, host_end);
         }
         if (read.kind == FieldKind::None || !FitsBeforeMessage(text, read.end))
         {
             break;
         }
+        if (read.host && host_begin == NO_MATCH)
+        {
+            host_begin = start;
+            host_end = read.end;
+        }
         scan.position = read.end;
     }
-    return anchor_end;
+    return FinishWalk({.end = anchor_end}, host_begin, host_end);
 }
 
-// Where the header's fields end, or `NO_MATCH` when no anchor starts the line.
-static auto HeaderFieldsEnd(std::string_view line) noexcept -> std::size_t
+static auto Slice(std::string_view line, std::size_t begin, std::size_t end) noexcept -> std::string_view
+{
+    return begin == NO_MATCH ? std::string_view{} : line.substr(begin, end - begin);
+}
+
+static auto Informative(std::string_view message) noexcept -> bool;
+
+// Applies the same fallback as `SplitLogLine`: no anchor, a header past
+// `MAX_HEADER_BYTES`, or a message with nothing to embed, all keep the line
+// whole and leave the named fields empty.
+static auto AcceptCut(std::string_view line, std::size_t fields_end, Analysis named) noexcept -> Analysis
+{
+    bool pipe = false;
+    const std::size_t header_end = SkipSeparator(line, fields_end, pipe);
+    if (header_end > MAX_HEADER_BYTES || !Informative(line.substr(header_end)))
+    {
+        return {};
+    }
+    named.whole = false;
+    named.header_end = header_end;
+    // A level can sit at the message start after noise, a tag, or pipe fields.
+    named.level_begin = NO_MATCH;
+    named.level_end = NO_MATCH;
+    if (const std::size_t level_end = MatchLevel(line, header_end); level_end != NO_MATCH)
+    {
+        named.level_begin = header_end;
+        named.level_end = level_end;
+    }
+    return named;
+}
+
+static auto Analyze(std::string_view line) noexcept -> Analysis
 {
     const std::size_t priority = SkipPriority(line);
     if (priority > 0)
     {
-        if (const std::size_t end = MatchRfc5424(line, priority); end != NO_MATCH)
+        if (const Rfc5424 rfc = MatchRfc5424(line, priority); rfc.header_end != NO_MATCH)
         {
-            return end;
+            Analysis named;
+            named.time_begin = rfc.time_begin;
+            named.time_end = rfc.time_end;
+            named.host_begin = rfc.host_begin;
+            named.host_end = rfc.host_end;
+            return AcceptCut(line, rfc.header_end, named);
         }
     }
     std::size_t start = priority;
@@ -856,9 +988,17 @@ static auto HeaderFieldsEnd(std::string_view line) noexcept -> std::size_t
     const Anchor anchor = MatchAnchor(line, start);
     if (anchor.end == NO_MATCH || !IsBoundary(line, anchor.end))
     {
-        return NO_MATCH;
+        return {};
     }
-    return ScanFields(line, anchor.end, anchor.host_next);
+    const FieldWalk walk = ScanFields(line, anchor.end, anchor.host_next);
+    Analysis named;
+    named.time_begin = start;
+    named.time_end = anchor.end;
+    named.host_begin = walk.host_begin;
+    named.host_end = walk.host_end;
+    named.process_begin = walk.process_begin;
+    named.process_end = walk.process_end;
+    return AcceptCut(line, walk.end, named);
 }
 
 static auto Informative(std::string_view message) noexcept -> bool
@@ -869,19 +1009,25 @@ static auto Informative(std::string_view message) noexcept -> bool
 
 auto SplitLogLine(std::string_view line) noexcept -> LineParts
 {
-    const LineParts whole{.header = line.substr(0, 0), .message = line};
-    const std::size_t fields_end = HeaderFieldsEnd(line);
-    if (fields_end == NO_MATCH)
+    const Analysis cut = Analyze(line);
+    if (cut.whole)
     {
-        return whole;
+        return {.header = line.substr(0, 0), .message = line};
     }
-    bool pipe = false;
-    const std::size_t header_end = SkipSeparator(line, fields_end, pipe);
-    if (header_end > MAX_HEADER_BYTES || !Informative(line.substr(header_end)))
+    return {.header = line.substr(0, cut.header_end), .message = line.substr(cut.header_end)};
+}
+
+auto ReadHeaderFields(std::string_view line) noexcept -> HeaderFields
+{
+    const Analysis cut = Analyze(line);
+    if (cut.whole)
     {
-        return whole;
+        return {};
     }
-    return {.header = line.substr(0, header_end), .message = line.substr(header_end)};
+    return {.time = Slice(line, cut.time_begin, cut.time_end),
+            .host = Slice(line, cut.host_begin, cut.host_end),
+            .level = Slice(line, cut.level_begin, cut.level_end),
+            .process = Slice(line, cut.process_begin, cut.process_end)};
 }
 
 } // namespace nesso::parser

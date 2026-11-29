@@ -8,7 +8,15 @@
 #include <string>
 #include <string_view>
 
-static auto Masked(std::string_view text) -> std::string { return nesso::parser::MaskTemplate(text); }
+static auto Masked(std::string_view text) -> std::string
+{
+    const nesso::parser::MaskResult parts = nesso::parser::MaskTemplateParts(text);
+    const std::string masked = nesso::parser::MaskTemplate(text);
+    CHECK(parts.templ == masked);
+    CHECK(parts.variables.size() == parts.placeholder_at.size());
+    CHECK(nesso::parser::ApplyTemplateVariables(parts.templ, parts.variables, parts.placeholder_at) == text);
+    return masked;
+}
 
 static void ExpectMasked(std::string_view text, std::string_view key)
 {
@@ -23,6 +31,12 @@ TEST_CASE("an empty line and a line with no variables stay", "[template_mask]")
     CHECK(Masked("database connection refused") == "database connection refused");
     CHECK(Masked("<*>") == "<*>");
     CHECK(Masked(Masked("block blk_10 done")) == Masked("block blk_10 done"));
+    const nesso::parser::MaskResult literal = nesso::parser::MaskTemplateParts("<*> 42 <*>");
+    CHECK(literal.templ == "<*> <*> <*>");
+    REQUIRE(literal.variables.size() == 1);
+    CHECK(literal.variables[0] == "42");
+    CHECK(literal.placeholder_at.size() == 1);
+    CHECK(literal.placeholder_at[0] == std::string_view("<*> ").size());
 }
 
 TEST_CASE("decimal numbers are masked at either end and when adjacent", "[template_mask]")

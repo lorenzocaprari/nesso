@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace nesso::parser
 {
@@ -804,7 +805,15 @@ static auto MatchMixed(std::string_view text, std::size_t begin) noexcept -> std
     return end - begin;
 }
 
-static void AppendMasked(std::string &out) { out.append(MASKED_TOKEN); }
+static void TakeVariable(MaskResult &result, std::string_view text, std::size_t index, std::size_t length, bool capture)
+{
+    if (capture)
+    {
+        result.placeholder_at.push_back(result.templ.size());
+        result.variables.push_back(text.substr(index, length));
+    }
+    result.templ.append(MASKED_TOKEN);
+}
 
 static auto VariableLength(std::string_view text, std::size_t index) noexcept -> std::size_t
 {
@@ -847,7 +856,7 @@ static auto VariableLength(std::string_view text, std::size_t index) noexcept ->
     return MatchMixed(text, index);
 }
 
-static auto TryMaskPath(std::string_view text, std::size_t &index, std::string &out) -> bool
+static auto TryMaskPath(std::string_view text, std::size_t &index, MaskResult &result, bool capture) -> bool
 {
     if (text[index] != '/' || (index != 0 && IsPathChar(text[index - 1])))
     {
@@ -863,36 +872,59 @@ static auto TryMaskPath(std::string_view text, std::size_t &index, std::string &
     }
     if (digit)
     {
-        AppendMasked(out);
+        TakeVariable(result, text, index, length, capture);
     }
     else
     {
-        out.append(text.substr(index, length));
+        result.templ.append(text.substr(index, length));
     }
     index += length;
     return true;
 }
 
-auto MaskTemplate(std::string_view text) -> std::string
+// One scan for both APIs. `capture` records the replaced spans; `MaskTemplate`
+// skips that so the dedup key does not allocate per variable.
+static auto MaskScan(std::string_view text, bool capture) -> MaskResult
 {
-    std::string out;
-    out.reserve(text.size());
+    MaskResult result;
+    result.templ.reserve(text.size());
     std::size_t index = 0;
     while (index < text.size())
     {
-        if (TryMaskPath(text, index, out))
+        if (TryMaskPath(text, index, result, capture))
         {
             continue;
         }
         if (const std::size_t taken = VariableLength(text, index); taken > 0)
         {
-            AppendMasked(out);
+            TakeVariable(result, text, index, taken, capture);
             index += taken;
             continue;
         }
-        out.push_back(text[index]);
+        result.templ.push_back(text[index]);
         ++index;
     }
+    return result;
+}
+
+auto MaskTemplateParts(std::string_view text) -> MaskResult { return MaskScan(text, true); }
+
+auto MaskTemplate(std::string_view text) -> std::string { return MaskScan(text, false).templ; }
+
+auto ApplyTemplateVariables(std::string_view templ, const std::vector<std::string_view> &variables,
+                            const std::vector<std::size_t> &placeholder_at) -> std::string
+{
+    std::string out;
+    out.reserve(templ.size());
+    std::size_t cursor = 0;
+    for (std::size_t index = 0; index < variables.size(); ++index)
+    {
+        const std::size_t offset = placeholder_at[index];
+        out.append(templ.substr(cursor, offset - cursor));
+        out.append(variables[index]);
+        cursor = offset + MASKED_TOKEN.size();
+    }
+    out.append(templ.substr(cursor));
     return out;
 }
 
