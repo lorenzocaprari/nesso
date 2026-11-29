@@ -86,6 +86,8 @@ TEST_CASE("ParsedChunk preserves positional aggregate initialization", "[Chunker
     CHECK(chunk.byte_length == 0);
     CHECK(chunk.source.empty());
     CHECK_FALSE(chunk.entry_start);
+    CHECK(chunk.lexical_text.empty());
+    CHECK(chunk.json_headers.level.empty());
 }
 
 TEST_CASE("Chunker parses .log files line-by-line", "[Chunker][parser][Unit]")
@@ -96,6 +98,11 @@ TEST_CASE("Chunker parses .log files line-by-line", "[Chunker][parser][Unit]")
     REQUIRE(chunks.has_value());
     REQUIRE(chunks->size() == 3);
     REQUIRE((*chunks)[0].text == "alpha line");
+    CHECK((*chunks)[0].lexical_text.empty());
+    CHECK((*chunks)[0].json_headers.time.empty());
+    CHECK((*chunks)[0].json_headers.host.empty());
+    CHECK((*chunks)[0].json_headers.level.empty());
+    CHECK((*chunks)[0].json_headers.process.empty());
     REQUIRE((*chunks)[0].line_number == 1);
     REQUIRE((*chunks)[0].byte_offset == 0);
     REQUIRE((*chunks)[1].text == "beta line that is intentionally very long and should be skipped ");
@@ -136,8 +143,11 @@ TEST_CASE("Chunker extracts message fields from jsonl", "[Chunker][parser][Unit]
     REQUIRE(chunks.has_value());
     REQUIRE(chunks->size() == 2);
     REQUIRE((*chunks)[0].text == "payment timeout after 30s");
+    CHECK((*chunks)[0].lexical_text == "message payment timeout after 30s");
+    CHECK((*chunks)[0].json_headers.level.empty());
     REQUIRE((*chunks)[0].byte_offset == 0);
     REQUIRE((*chunks)[1].text == "database connection refused");
+    CHECK((*chunks)[1].lexical_text == "message database connection refused");
     REQUIRE((*chunks)[1].byte_offset == 66);
     REQUIRE(stats.skipped_lines == 1);
     REQUIRE(stats.missing_field_lines == 1);
@@ -902,12 +912,83 @@ TEST_CASE("Chunker skips non-object JSON array elements", "[Chunker][parser][Uni
     REQUIRE(walked);
     REQUIRE(records.size() == 2);
     CHECK(records[0].skipped);
+    CHECK(records[0].lexical_text.empty());
+    CHECK(records[0].json_headers.level.empty());
     CHECK(records[0].array_element);
     CHECK(records[0].line_number == 1);
     CHECK_FALSE(records[1].skipped);
     CHECK(records[1].array_element);
     CHECK(records[1].line_number == 2);
     CHECK(records[1].text == "ok");
+    CHECK(records[1].lexical_text == "message ok");
     CHECK(stats.skipped_lines == 1);
     CHECK(stats.missing_field_lines == 1);
+}
+
+TEST_CASE("JSON chunks store the selected field and index the other fields", "[Chunker][parser][Unit]")
+{
+    const auto path =
+        std::filesystem::temp_directory_path() / ("nesso-chunker-json-fields-" + std::to_string(getpid()) + ".jsonl");
+    const std::string line =
+        R"({"ts":"t","pid":7,"level":"INFO","service":"hdfs","error":{"type":"Timeout"},"message":"packet timeout"})";
+    const std::string missing = R"({"level":"DEBUG"})";
+    const std::string blank = R"({"message":" "})";
+    const std::string bad = "{not json";
+    WriteBytes(path, line + "\n" + missing + "\n" + blank + "\n" + bad + "\n");
+
+    nesso::parser::ParseStats stats{};
+    std::vector<nesso::parser::ParsedChunk> records;
+    const auto walked = nesso::parser::Chunker::ForEachRecord(path, 4096, &stats, "message",
+                                                              [&records](nesso::parser::ParsedChunk chunk) -> void
+                                                              { records.push_back(std::move(chunk)); });
+    REQUIRE(walked);
+    REQUIRE(records.size() == 4);
+    CHECK_FALSE(records[0].skipped);
+    CHECK(records[0].text == "packet timeout");
+    CHECK(records[0].lexical_text == "message packet timeout error.type Timeout level INFO pid 7 service hdfs ts t");
+    CHECK(records[0].json_headers.level == "INFO");
+    CHECK(records[0].json_headers.time.empty());
+    CHECK(records[0].json_headers.host.empty());
+    CHECK(records[0].json_headers.process.empty());
+    CHECK(records[1].skipped);
+    CHECK(records[1].text.empty());
+    CHECK(records[1].lexical_text.empty());
+    CHECK(records[2].skipped);
+    CHECK(records[2].lexical_text.empty());
+    CHECK(records[3].skipped);
+    CHECK(records[3].lexical_text.empty());
+    CHECK(stats.missing_field_lines == 1);
+    CHECK(stats.empty_lines == 1);
+    CHECK(stats.malformed_lines == 1);
+
+    const auto kept = nesso::parser::Chunker::FromJsonFile(path, nullptr, "message");
+    REQUIRE(kept.has_value());
+    REQUIRE(kept->size() == 1);
+    const auto reread = nesso::parser::Chunker::ReadRecord(path, kept->front(), "message", 4096);
+    REQUIRE(reread.has_value());
+    CHECK(*reread == "packet timeout");
+    CHECK(reread->find("INFO") == std::string::npos);
+    CHECK(reread->find("Timeout") == std::string::npos);
+
+    const std::string selected = R"({"message":"ignored text","msg":"database connection refused","level":"WARN"})";
+    WriteBytes(path, selected + "\n");
+    const auto msg = nesso::parser::Chunker::FromJsonFile(path, nullptr, "msg");
+    std::filesystem::remove(path);
+    REQUIRE(msg.has_value());
+    REQUIRE(msg->size() == 1);
+    CHECK((*msg)[0].text == "database connection refused");
+    CHECK((*msg)[0].text.find("ignored") == std::string::npos);
+    CHECK((*msg)[0].lexical_text == "msg database connection refused level WARN message ignored text");
+    CHECK((*msg)[0].json_headers.level == "WARN");
+
+    const auto long_path = std::filesystem::temp_directory_path() /
+                           ("nesso-chunker-json-fields-long-" + std::to_string(getpid()) + ".jsonl");
+    WriteBytes(long_path, std::string(R"({"message":")") + std::string(20, 'a') + R"(TAIL","level":"INFO"})" + "\n");
+    const auto truncated = nesso::parser::Chunker::FromJsonFile(long_path, nullptr, "message", 4);
+    std::filesystem::remove(long_path);
+    REQUIRE(truncated.has_value());
+    REQUIRE(truncated->size() == 1);
+    CHECK((*truncated)[0].text == "aaaa");
+    CHECK((*truncated)[0].lexical_text == "message aaaa level INFO");
+    CHECK((*truncated)[0].json_headers.level == "INFO");
 }

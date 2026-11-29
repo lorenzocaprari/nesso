@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Licensed under the Apache License, Version 2.0. See LICENSE for details.
 
+#include <core/lexical_terms.hpp>
+#include <parser/json_fields.hpp>
 #include <parser/line_header.hpp>
 #include <parser/line_structure.hpp>
 #include <parser/log_chunker.hpp>
@@ -9,11 +11,18 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
+#include <nlohmann/json.hpp>
+#include <optional>
+#include <sstream>
 #include <string>
+#include <string_view>
 #include <unistd.h>
+#include <vector>
 
 namespace
 {
@@ -63,6 +72,289 @@ auto CheckedStructure(std::string_view text) -> std::size_t
     return structure.variables.size();
 }
 
+auto IsBlank(std::string_view text) -> bool { return text.find_first_not_of(" \t\n\r\f\v") == std::string_view::npos; }
+
+void AddTerms(std::map<std::string, std::uint32_t> &allowed, std::string_view text)
+{
+    for (const std::string &term : nesso::core::LexicalTerms(text))
+    {
+        ++allowed[term];
+    }
+}
+
+void AllowValue(std::map<std::string, std::uint32_t> &allowed, std::string path, const nlohmann::json &root)
+{
+    struct Pending
+    {
+        std::string path;
+        const nlohmann::json *value = nullptr;
+    };
+    std::vector<Pending> pending;
+    pending.push_back({.path = std::move(path), .value = &root});
+    while (!pending.empty())
+    {
+        Pending current = std::move(pending.back());
+        pending.pop_back();
+        const nlohmann::json &value = *current.value;
+        if (value.is_null() || current.path.empty())
+        {
+            continue;
+        }
+        if (value.is_object())
+        {
+            std::vector<std::string> keys;
+            keys.reserve(value.size());
+            for (const auto &item : value.items())
+            {
+                keys.push_back(item.key());
+            }
+            for (std::size_t index = keys.size(); index > 0; --index)
+            {
+                const std::string &key = keys[index - 1];
+                std::string child;
+                child.reserve(current.path.size() + key.size() + 1);
+                child.append(current.path);
+                child.push_back('.');
+                child.append(key);
+                pending.push_back({.path = std::move(child), .value = &value.at(key)});
+            }
+            continue;
+        }
+        if (value.is_array())
+        {
+            for (std::size_t index = value.size(); index > 0; --index)
+            {
+                pending.push_back({.path = current.path, .value = &value.at(index - 1)});
+            }
+            continue;
+        }
+        if (value.is_string())
+        {
+            AddTerms(allowed, current.path);
+            AddTerms(allowed, value.get_ref<const std::string &>());
+            continue;
+        }
+        if (value.is_boolean() || value.is_number())
+        {
+            AddTerms(allowed, current.path);
+            AddTerms(allowed, value.dump());
+        }
+    }
+}
+
+auto KeptField(const nlohmann::json &document) -> std::optional<std::string>
+{
+    if (!document.is_object())
+    {
+        return std::nullopt;
+    }
+    const auto found = document.find("message");
+    if (found == document.end() || !found->is_string())
+    {
+        return std::nullopt;
+    }
+    std::string text = found->get_ref<const std::string &>();
+    if (IsBlank(text))
+    {
+        return std::nullopt;
+    }
+    return text;
+}
+
+void CheckHeaderSlot(std::string_view got, const nlohmann::json &document, const char *key)
+{
+    std::string expected;
+    if (document.is_object())
+    {
+        const auto found = document.find(key);
+        if (found != document.end() && found->is_string())
+        {
+            expected = found->get_ref<const std::string &>();
+        }
+    }
+    if (expected.empty())
+    {
+        if (!got.empty())
+        {
+            std::abort();
+        }
+        return;
+    }
+    if (got != expected)
+    {
+        std::abort();
+    }
+}
+
+void CheckOverlay(const nesso::parser::ParsedChunk &chunk)
+{
+    nesso::parser::HeaderFields fields = nesso::parser::ReadHeaderFields(chunk.text);
+    const nesso::parser::HeaderFields original = fields;
+    nesso::parser::ApplyJsonHeaderFields(fields, chunk.json_headers);
+    const auto expect = [](std::string_view overlaid, std::string_view json_value, std::string_view previous) -> void
+    {
+        if (!json_value.empty())
+        {
+            if (overlaid != json_value)
+            {
+                std::abort();
+            }
+            return;
+        }
+        if (overlaid != previous)
+        {
+            std::abort();
+        }
+    };
+    expect(fields.time, chunk.json_headers.time, original.time);
+    expect(fields.host, chunk.json_headers.host, original.host);
+    expect(fields.level, chunk.json_headers.level, original.level);
+    expect(fields.process, chunk.json_headers.process, original.process);
+}
+
+void CheckKeptObject(const nlohmann::json &document, const nesso::parser::ParsedChunk &chunk)
+{
+    const std::optional<std::string> field = KeptField(document);
+    if (!field || chunk.skipped || chunk.text.empty() || !field->starts_with(chunk.text) || chunk.lexical_text.empty())
+    {
+        std::abort();
+    }
+    CheckHeaderSlot(chunk.json_headers.time, document, "time");
+    CheckHeaderSlot(chunk.json_headers.host, document, "host");
+    CheckHeaderSlot(chunk.json_headers.level, document, "level");
+    CheckHeaderSlot(chunk.json_headers.process, document, "process");
+    CheckOverlay(chunk);
+
+    std::map<std::string, std::uint32_t> allowed;
+    AddTerms(allowed, "message");
+    AddTerms(allowed, chunk.text);
+    for (const auto &item : document.items())
+    {
+        if (item.key() == "message")
+        {
+            continue;
+        }
+        AllowValue(allowed, item.key(), item.value());
+    }
+    std::map<std::string, std::uint32_t> got;
+    for (const std::string &term : nesso::core::LexicalTerms(chunk.lexical_text))
+    {
+        ++got[term];
+    }
+    for (const auto &[term, count] : got)
+    {
+        const auto found = allowed.find(term);
+        if (found == allowed.end() || found->second < count)
+        {
+            std::abort();
+        }
+    }
+}
+
+void CheckJsonChunks(std::string_view bytes, bool json_lines, const std::vector<nesso::parser::ParsedChunk> &chunks)
+{
+    std::size_t index = 0;
+    const auto match = [&](const nlohmann::json &document) -> void
+    {
+        if (!KeptField(document))
+        {
+            return;
+        }
+        if (index >= chunks.size())
+        {
+            std::abort();
+        }
+        CheckKeptObject(document, chunks[index]);
+        ++index;
+    };
+    if (json_lines)
+    {
+        std::istringstream input{std::string{bytes}};
+        std::string line;
+        while (std::getline(input, line))
+        {
+            if (!line.empty() && line.back() == '\r')
+            {
+                line.pop_back();
+            }
+            if (IsBlank(line))
+            {
+                continue;
+            }
+            try
+            {
+                match(nlohmann::json::parse(line));
+            }
+            catch (const nlohmann::json::exception &)
+            {
+                continue;
+            }
+        }
+    }
+    else
+    {
+        try
+        {
+            const nlohmann::json document = nlohmann::json::parse(bytes);
+            if (document.is_array())
+            {
+                for (const nlohmann::json &element : document)
+                {
+                    match(element);
+                }
+            }
+            else
+            {
+                match(document);
+            }
+        }
+        catch (const nlohmann::json::exception &)
+        {
+            if (!chunks.empty())
+            {
+                std::abort();
+            }
+            return;
+        }
+    }
+    if (index != chunks.size())
+    {
+        std::abort();
+    }
+}
+
+void CheckPlainChunks(const std::vector<nesso::parser::ParsedChunk> &chunks)
+{
+    for (const nesso::parser::ParsedChunk &chunk : chunks)
+    {
+        if (!chunk.lexical_text.empty() || !chunk.json_headers.time.empty() || !chunk.json_headers.host.empty() ||
+            !chunk.json_headers.level.empty() || !chunk.json_headers.process.empty())
+        {
+            std::abort();
+        }
+    }
+}
+
+void CheckSkippedRecords(const std::filesystem::path &path)
+{
+    const auto walked = nesso::parser::Chunker::ForEachRecord(
+        path, 4096, nullptr, "message",
+        [](nesso::parser::ParsedChunk chunk) -> void
+        {
+            if (!chunk.skipped)
+            {
+                return;
+            }
+            if (!chunk.text.empty() || !chunk.lexical_text.empty() || !chunk.json_headers.time.empty() ||
+                !chunk.json_headers.host.empty() || !chunk.json_headers.level.empty() ||
+                !chunk.json_headers.process.empty())
+            {
+                std::abort();
+            }
+        });
+    static_cast<void>(walked);
+}
+
 auto BytesFrom(const std::uint8_t *data, std::size_t size) -> std::string
 {
     if (data == nullptr || size == 0)
@@ -97,6 +389,23 @@ extern "C" auto LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t siz
             {
                 sink = sink + nesso::parser::MaskTemplate(chunk.text).size() + CheckedSplit(chunk.text) +
                        CheckedStructure(chunk.text);
+            }
+            const std::string_view extension{ext};
+            if (extension == ".json" || extension == ".jsonl")
+            {
+                try
+                {
+                    CheckJsonChunks(bytes, extension == ".jsonl", *chunks);
+                    CheckSkippedRecords(path);
+                }
+                catch (const std::exception &)
+                {
+                    std::abort();
+                }
+            }
+            else
+            {
+                CheckPlainChunks(*chunks);
             }
         }
     }

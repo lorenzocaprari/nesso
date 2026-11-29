@@ -67,6 +67,12 @@ The text row is `SOURCE:line N (COUNT): TEXT` (`element N` for a JSON array slot
 
 `--json` prints one object per row. Keys, in order: `schema_version`, `record`, `rank`, `count`, `source`, `kind`, `line`, `text`, `key`, `first_seen`, `last_seen`, `lines`, `types`. `record` is `event_type`, so a reader can tell these objects from match objects. `schema_version` is shared by both record types and stays 2: match objects are byte-identical and get no `record` key. A breaking change to either record type bumps it for both. Invalid UTF-8 becomes U+FFFD, as for matches.
 
+## Amendment 2026-11-29 (JSON fields beyond the selected string)
+
+`--json-field` (default `message`) is still the only string embedded, stored, printed, and written as `--json` `text` for a JSON object. `grep` and `index` also turn the object's other fields into BM25 terms, with the same tokenizer (`lexical.terms` stays `v1`). Nested objects flatten as `parent.child`. Arrays repeat that path and do not add an index. Numbers and booleans use their JSON text. Null is omitted. A top-level non-empty string `time`, `host`, `level`, or `process` names that header slot after `ReadHeaderFields` on the selected string. It is not a level token read from inside the message, and it does not move the embed cut (`embed.text` stays `message-v1`). No new filter flag. Stdout and `--json` do not gain the other keys.
+
+The corpus format stays v3. Nothing new is stored for the extra terms beyond the lexical postings `index` already writes. A corpus built from the selected string only stays readable. `search` ranks it without the other fields until `nesso index` is run again. Ranking of plain lines does not change. Ranking of JSON input can change.
+
 ### Confirmation
 
 `test/functional/features/` checks help, version, exit 0/1/2, the match line, stdin, and a JSON array element. It has no `--json` scenario. The zero-chunk `index` scenario expects exit 1. It does not cover implicit stdin, a positional corpus, `--color`, or a default `-o`.

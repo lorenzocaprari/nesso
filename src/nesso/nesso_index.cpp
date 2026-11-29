@@ -199,7 +199,8 @@ static auto IngestIndexChunk(IndexEmbedState &state, IndexSourceCursor &cursor, 
     {
         line.stored_text = chunk.text;
     }
-    std::vector<std::string> terms = chunk.skipped ? std::vector<std::string>{} : nesso::core::LexicalTerms(chunk.text);
+    std::vector<std::string> terms =
+        chunk.skipped ? std::vector<std::string>{} : nesso::core::LexicalTerms(nesso::parser::LexicalInput(chunk));
     if (const auto added = state.writer->AddLines(std::span{&line, 1}, std::span{&terms, 1}); !added)
     {
         return MakeError(ErrorKind::CorpusWrite, CauseOf(added.error()), state.request->output, counts);

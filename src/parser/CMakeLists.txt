@@ -1,6 +1,7 @@
 add_library(
   nesso_parser
   log_chunker.cpp
+  json_fields.cpp
   template_mask.cpp
   line_header.cpp
   line_structure.cpp

@@ -9,6 +9,7 @@
 #include <nlohmann/json_fwd.hpp>
 #include <parser/archive_source.hpp>
 #include <parser/gzip_reader.hpp>
+#include <parser/json_fields.hpp>
 #include <parser/log_chunker.hpp>
 
 #include <algorithm>
@@ -275,6 +276,11 @@ static void AppendJsonField(const nlohmann::json &document, const std::string &f
     }
     LimitValue(text, max_line_length, stats);
     loc.text = std::move(text);
+    if (document.is_object())
+    {
+        loc.lexical_text = FlattenJsonLexicalText(document, field, loc.text);
+        loc.json_headers = ReadJsonHeaderFields(document);
+    }
     consume(std::move(loc));
 }
 

@@ -65,6 +65,9 @@ struct GrepWaiting
     // `DistinctIndex::Text` holds the same bytes.
     bool own_text = true;
     std::string text;
+    // JSON BM25 input. Empty means tokenize `text` (a plain line).
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    std::string lexical_text{};
 };
 } // namespace
 
@@ -262,7 +265,9 @@ static void ReportProvisional(GrepEmbedState &state)
     state.progress->Redraw();
 }
 
-static void UpdatePromise(const GrepEmbedState &state, nesso::core::WindowPromise &promise, std::string_view text)
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): printed text, then the BM25 bag.
+static void UpdatePromise(const GrepEmbedState &state, nesso::core::WindowPromise &promise, std::string_view text,
+                          std::string_view lexical_text)
 {
     if (!promise.any_substr && !state.stripped_query.empty() && text.contains(state.stripped_query))
     {
@@ -270,7 +275,7 @@ static void UpdatePromise(const GrepEmbedState &state, nesso::core::WindowPromis
     }
     if (promise.max_hits < state.query_terms.Size())
     {
-        const std::vector<std::string> terms = nesso::core::LexicalTerms(text);
+        const std::vector<std::string> terms = nesso::core::LexicalTerms(lexical_text);
         promise.max_hits = std::max(promise.max_hits, state.query_terms.Hits(terms));
     }
 }
@@ -308,7 +313,7 @@ static void IngestGrepChunk(GrepEmbedState &state, GrepSourceCursor &cursor, nes
         }
     }
     ++state.window_lines[window];
-    UpdatePromise(state, state.promise[window], chunk.text);
+    UpdatePromise(state, state.promise[window], chunk.text, nesso::parser::LexicalInput(chunk));
 
     const std::uint32_t occurrence = state.distinct.Occurrences(entry_id);
     const bool dense_candidate = state.request->group ? occurrence == 1 : occurrence <= state.request->top_k;
@@ -330,6 +335,10 @@ static void IngestGrepChunk(GrepEmbedState &state, GrepSourceCursor &cursor, nes
     else
     {
         item.own_text = false;
+    }
+    if (state.need_lexical)
+    {
+        item.lexical_text = std::move(chunk.lexical_text);
     }
     std::vector<GrepWaiting> &kept = state.need_lexical ? state.all_lines : state.dense_lines;
     if (state.observer != nullptr && dense_candidate)
@@ -462,7 +471,9 @@ static auto BuildGrepBm25Scores(const std::vector<GrepWaiting> &all_lines, const
     nesso::core::Bm25Index bm25;
     for (const GrepWaiting &item : all_lines)
     {
-        const std::vector<std::string> terms = nesso::core::LexicalTerms(item.text);
+        const std::string_view lexical =
+            item.lexical_text.empty() ? std::string_view{item.text} : std::string_view{item.lexical_text};
+        const std::vector<std::string> terms = nesso::core::LexicalTerms(lexical);
         std::unordered_map<std::uint32_t, std::uint32_t> term_counts;
         term_counts.reserve(terms.size());
         for (const std::string &term : terms)
