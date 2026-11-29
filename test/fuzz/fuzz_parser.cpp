@@ -339,7 +339,7 @@ void CheckSkippedRecords(const std::filesystem::path &path)
 {
     const auto walked = nesso::parser::Chunker::ForEachRecord(
         path, 4096, nullptr, "message",
-        [](nesso::parser::ParsedChunk chunk) -> void
+        [](const nesso::parser::ParsedChunk &chunk) -> void
         {
             if (!chunk.skipped)
             {
