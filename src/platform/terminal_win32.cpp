@@ -13,32 +13,47 @@ namespace nesso::platform
 
 inline constexpr std::size_t FALLBACK_TERMINAL_WIDTH = 80;
 
-auto IsStderrTerminal() noexcept -> bool
+static auto StderrConsole(DWORD &mode) noexcept -> HANDLE
 {
     const int descriptor = _fileno(stderr);
     if (_isatty(descriptor) == 0)
     {
-        return false;
+        return nullptr;
     }
     const intptr_t raw = _get_osfhandle(descriptor);
     if (raw == -1 || raw == reinterpret_cast<intptr_t>(INVALID_HANDLE_VALUE))
     {
-        return false;
+        return nullptr;
     }
     const auto handle = reinterpret_cast<HANDLE>(raw);
-    DWORD mode = 0;
     if (GetConsoleMode(handle, &mode) == 0)
     {
-        return false;
+        return nullptr;
     }
-    // Live view and progress need VT sequences. Enable them when missing;
-    // without VT, treat stderr as a non-terminal so the plain path is used.
-    if ((mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) == 0 &&
-        SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) == 0)
+    return handle;
+}
+
+auto IsStderrTerminal() noexcept -> bool
+{
+    DWORD mode = 0;
+    return StderrConsole(mode) != nullptr;
+}
+
+auto EnsureStderrVtProcessing() noexcept -> bool
+{
+    DWORD mode = 0;
+    const HANDLE handle = StderrConsole(mode);
+    if (handle == nullptr)
     {
         return false;
     }
-    return true;
+    // A console mode is not proof of VT. Enable it, and report support only
+    // when the bit is already set or SetConsoleMode accepts it.
+    if ((mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0)
+    {
+        return true;
+    }
+    return SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0;
 }
 
 auto TerminalColumns(int descriptor) noexcept -> std::size_t

@@ -199,7 +199,8 @@ TEST_CASE("rows are cut to the width minus one by code point", "[live_view]")
     results.matches.front().line = 1;
     accented.OnProvisional(results, 1, 1);
     // 19 columns: "line 1: 0.5000: " is 16, then three two-byte characters.
-    CHECK(capture.Next() == "\r\x1b[JProvisional (dense)\nline 1: 0.5000: \xC3\xA9\xC3\xA9\xC3\xA9\n");
+    CHECK(capture.Next() == "\r\x1b[JProvisional (dense)\nline 1: 0.5000: "
+                            "\xC3\xA9\xC3\xA9\xC3\xA9\n");
 
     nesso::cli::LiveView narrow{capture.Stream(), clock.Function(), 0};
     narrow.OnProvisional(results, 1, 1);
@@ -224,14 +225,19 @@ TEST_CASE("rows escape terminal controls from the log text", "[live_view]")
 TEST_CASE("the view is on only for an interactive terminal", "[live_view]")
 {
     using nesso::cli::LiveViewEnabled;
-    const auto inputs = [](std::optional<bool> requested, bool quiet, bool terminal,
-                           const char *term) -> nesso::cli::LiveViewInputs
+    const auto inputs = [](std::optional<bool> requested, bool quiet, bool terminal, const char *term,
+                           bool vt = true) -> nesso::cli::LiveViewInputs
     {
-        return nesso::cli::LiveViewInputs{
-            .requested = requested, .quiet = quiet, .stderr_is_terminal = terminal, .term = term};
+        return nesso::cli::LiveViewInputs{.requested = requested,
+                                          .quiet = quiet,
+                                          .stderr_is_terminal = terminal,
+                                          .stderr_supports_vt = vt,
+                                          .term = term};
     };
 
     CHECK(LiveViewEnabled(inputs(std::nullopt, false, true, "xterm-256color")));
+    CHECK(LiveViewEnabled(inputs(std::nullopt, false, true, "xterm", true)));
+    CHECK_FALSE(LiveViewEnabled(inputs(std::nullopt, false, true, "xterm", false)));
     CHECK(LiveViewEnabled(inputs(true, false, true, "xterm")));
     CHECK_FALSE(LiveViewEnabled(inputs(false, false, true, "xterm")));
     CHECK_FALSE(LiveViewEnabled(inputs(std::nullopt, true, true, "xterm")));

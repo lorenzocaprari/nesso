@@ -27,7 +27,7 @@ auto LiveViewEnabled(const LiveViewInputs &inputs) noexcept -> bool
     {
         return false;
     }
-    if (inputs.quiet || !inputs.stderr_is_terminal || inputs.term == nullptr)
+    if (inputs.quiet || !inputs.stderr_is_terminal || !inputs.stderr_supports_vt || inputs.term == nullptr)
     {
         return false;
     }

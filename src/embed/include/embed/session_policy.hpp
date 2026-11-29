@@ -8,6 +8,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <istream>
+#ifdef _WIN32
+#include <span>
+#endif
 #include <string>
 
 namespace nesso::embed
@@ -89,6 +92,14 @@ struct MachineFsRoots
     std::filesystem::path sys_root{"/sys"};
     std::filesystem::path cgroup_root{"/sys/fs/cgroup"};
 };
+
+#ifdef _WIN32
+/// Cores in a `GetLogicalProcessorInformationEx` buffer that have a logical
+/// processor in `process_affinity_mask`. 0 when the buffer is empty or the
+/// walk is malformed.
+[[nodiscard]] auto CountUsablePhysicalCores(std::span<const std::byte> processor_information_ex,
+                                            std::uint64_t process_affinity_mask) noexcept -> std::size_t;
+#endif
 
 [[nodiscard]] auto ReadMachine(const MachineFsRoots &roots = {}) -> MachineResources;
 

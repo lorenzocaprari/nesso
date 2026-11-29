@@ -318,6 +318,7 @@ auto Execute(const Nesso &nesso, const GrepCommand &command) -> int
     else if (LiveViewEnabled({.requested = command.provisional,
                               .quiet = !request.progress,
                               .stderr_is_terminal = nesso::platform::IsStderrTerminal(),
+                              .stderr_supports_vt = nesso::platform::EnsureStderrVtProcessing(),
                               // The CLI reads the environment once on the main
                               // thread. NOLINTNEXTLINE(concurrency-mt-unsafe)
                               .term = std::getenv("TERM")}))

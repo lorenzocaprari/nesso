@@ -51,6 +51,13 @@ if(NOT WIN32)
                                                     Catch2::Catch2WithMain)
   add_test(NAME session_policy_test COMMAND session_policy_test)
   set_tests_properties(session_policy_test PROPERTIES LABELS unit)
+else()
+  add_executable(session_policy_win32_test session_policy_win32_test.cpp)
+  target_link_libraries(
+    session_policy_win32_test PRIVATE nesso_options nesso_embed
+                                      Catch2::Catch2WithMain)
+  add_test(NAME session_policy_win32_test COMMAND session_policy_win32_test)
+  set_tests_properties(session_policy_win32_test PROPERTIES LABELS unit)
 endif()
 # ctest -L tsan. The wave uses stand-in results, not an ONNX Runtime session.
 set_property(

@@ -31,12 +31,15 @@ struct LiveViewInputs
     std::optional<bool> requested;
     bool quiet = false;
     bool stderr_is_terminal = false;
+    /// False when the terminal cannot render ANSI/VT. Defaults to true so
+    /// POSIX callers that omit it keep the previous selection.
+    bool stderr_supports_vt = true;
     /// `TERM`, or null when it is unset.
     const char *term = nullptr;
 };
 
-/// True when stderr is a terminal, `TERM` is set and not `dumb`, `--quiet` is
-/// off, and `--no-provisional` was not given.
+/// True when stderr is a terminal that supports VT, `TERM` is set and not
+/// `dumb`, `--quiet` is off, and `--no-provisional` was not given.
 [[nodiscard]] auto LiveViewEnabled(const LiveViewInputs &inputs) noexcept -> bool;
 
 /// Columns of the terminal on `descriptor`, or `FALLBACK_TERMINAL_WIDTH`.
