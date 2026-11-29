@@ -5,6 +5,7 @@
 #define PARSER_LOG_CHUNKER_HPP
 
 #include <parser/archive_source.hpp>
+#include <parser/json_fields.hpp>
 
 #include <cstdint>
 #include <expected>
@@ -50,7 +51,21 @@ struct ParsedChunk
     std::string source{};
     /// True on the first record of an archive member, including a skipped record.
     bool entry_start = false;
+    /// BM25 input. Empty means tokenize `text` (a plain line, or a skipped
+    /// record). A kept JSON object is the selected field plus its other fields.
+    /// Not stored, printed, or embedded.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    std::string lexical_text{};
+    /// Top-level JSON `time` / `host` / `level` / `process` strings. Empty on a
+    /// plain line and when that key is missing or not a non-empty string.
+    JsonHeaderFields json_headers{};
 };
+
+/// Text `LexicalTerms` should see. Empty `lexical_text` means `text`.
+[[nodiscard]] inline auto LexicalInput(const ParsedChunk &chunk) noexcept -> std::string_view
+{
+    return chunk.lexical_text.empty() ? std::string_view{chunk.text} : std::string_view{chunk.lexical_text};
+}
 
 /// Counts for one parse. `skippedLines` is the sum of the reason counters.
 /// `emptyLines` includes ASCII-whitespace-only lines and JSON string values.

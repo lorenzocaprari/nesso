@@ -1,4 +1,5 @@
 add_executable(log_chunker_test log_chunker_test.cpp corpus_records_test.cpp)
+add_executable(json_fields_test json_fields_test.cpp)
 add_executable(template_mask_test template_mask_test.cpp)
 add_executable(line_header_test line_header_test.cpp)
 add_executable(line_structure_test line_structure_test.cpp)
@@ -13,6 +14,13 @@ target_compile_definitions(log_chunker_test
 # Harness stays out of the coverage floor. LogChunker is still measured through
 # the instrumented nesso_parser library.
 target_compile_options(log_chunker_test PRIVATE -fno-profile-arcs
+                                                -fno-test-coverage)
+add_test(NAME json_fields_test COMMAND json_fields_test)
+target_link_libraries(json_fields_test PRIVATE nesso_options nesso_parser
+                                               Catch2::Catch2WithMain)
+# Harness stays out of the coverage floor. json_fields.cpp is still measured
+# through the instrumented nesso_parser library.
+target_compile_options(json_fields_test PRIVATE -fno-profile-arcs
                                                 -fno-test-coverage)
 add_test(NAME template_mask_test COMMAND template_mask_test)
 target_link_libraries(template_mask_test PRIVATE nesso_options nesso_parser
@@ -48,5 +56,11 @@ target_compile_options(input_sources_test PRIVATE -fno-profile-arcs
 target_compile_options(archive_source_test PRIVATE -fno-profile-arcs
                                                    -fno-test-coverage)
 set_tests_properties(
-  log_chunker_test template_mask_test line_header_test line_structure_test
-  input_sources_test archive_source_test PROPERTIES LABELS unit)
+  log_chunker_test
+  json_fields_test
+  template_mask_test
+  line_header_test
+  line_structure_test
+  input_sources_test
+  archive_source_test
+  PROPERTIES LABELS unit)
