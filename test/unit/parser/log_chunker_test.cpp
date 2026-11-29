@@ -967,8 +967,8 @@ TEST_CASE("JSON chunks store the selected field and index the other fields", "[C
     const auto reread = nesso::parser::Chunker::ReadRecord(path, kept->front(), "message", 4096);
     REQUIRE(reread.has_value());
     CHECK(*reread == "packet timeout");
-    CHECK(reread->find("INFO") == std::string::npos);
-    CHECK(reread->find("Timeout") == std::string::npos);
+    CHECK_FALSE(reread->contains("INFO"));
+    CHECK_FALSE(reread->contains("Timeout"));
 
     const std::string selected = R"({"message":"ignored text","msg":"database connection refused","level":"WARN"})";
     WriteBytes(path, selected + "\n");
@@ -977,7 +977,7 @@ TEST_CASE("JSON chunks store the selected field and index the other fields", "[C
     REQUIRE(msg.has_value());
     REQUIRE(msg->size() == 1);
     CHECK((*msg)[0].text == "database connection refused");
-    CHECK((*msg)[0].text.find("ignored") == std::string::npos);
+    CHECK_FALSE((*msg)[0].text.contains("ignored"));
     CHECK((*msg)[0].lexical_text == "msg database connection refused level WARN message ignored text");
     CHECK((*msg)[0].json_headers.level == "WARN");
 
