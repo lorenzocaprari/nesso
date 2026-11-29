@@ -4,8 +4,10 @@
 #ifndef PARSER_TEMPLATE_MASK_HPP
 #define PARSER_TEMPLATE_MASK_HPP
 
+#include <cstddef>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace nesso::parser
 {
@@ -59,6 +61,24 @@ inline constexpr std::string_view MASK_RULE_VERSION = "template-v2";
 /// address or one clock; `12:34` becomes `<*>:<*>` because each number is a
 /// decimal. `std::vector` is not an IPv6 address.
 [[nodiscard]] auto MaskTemplate(std::string_view text) -> std::string;
+
+/// `MaskTemplate` plus the variable bytes it replaced. `variables` point into
+/// `text`. `placeholder_at` is the offset of each variable's `MASKED_TOKEN` in
+/// `templ`. A literal `<*>` copied from `text` is not listed, so
+/// `ApplyTemplateVariables` is `text` again. The masked tokens are the same
+/// ones `MaskTemplate` replaces (`MASK_RULE_VERSION` stays `template-v2`).
+struct MaskResult
+{
+    std::string templ;
+    std::vector<std::string_view> variables;
+    std::vector<std::size_t> placeholder_at;
+};
+
+[[nodiscard]] auto MaskTemplateParts(std::string_view text) -> MaskResult;
+
+/// Puts `variables` back into `templ` at `placeholder_at`.
+[[nodiscard]] auto ApplyTemplateVariables(std::string_view templ, const std::vector<std::string_view> &variables,
+                                          const std::vector<std::size_t> &placeholder_at) -> std::string;
 
 } // namespace nesso::parser
 

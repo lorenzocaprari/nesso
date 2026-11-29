@@ -21,14 +21,41 @@ inline constexpr std::size_t MAX_HEADER_BYTES = 256;
 inline constexpr std::size_t MAX_HEADER_FIELDS = 8;
 
 /// One log line cut in two. Both views point into the line that was split, and
-/// `header` followed by `message` is that line, byte for byte. A later parser
-/// pass reads structured fields out of `header`; it does not cut the line
-/// again.
+/// `header` followed by `message` is that line, byte for byte.
+/// `ReadHeaderFields` names fields on this cut; it does not cut the line again.
 struct LineParts
 {
     std::string_view header;
     std::string_view message;
 };
+
+/// Named fields of one line. Every view points into the line `ReadHeaderFields`
+/// was given, or is empty.
+///
+/// `time`, `host`, and `process` lie in `SplitLogLine`'s header. `time` is the
+/// timestamp anchor (the date an epoch anchor consumes is part of it; so are
+/// the brackets of a bracketed timestamp). `host` is the first host token that
+/// joined the header. `process` is the program name of a `program[pid]:` tag
+/// that joined the header, without a `(sub)`, `[pid]`, or the trailing `:`.
+/// An RFC 5424 APP-NAME stays in the message and is not `process`.
+///
+/// `level` is the level token that starts the message (`TRACE`, `DEBUG`,
+/// `INFO`, `WARN`, `ERROR`, `FATAL`, and the other syslog severities, any
+/// case, bare or as `[x]`, `<x>`, or `x:`), including after a program tag or
+/// pipe fields. It stays in the message, so the header cut and
+/// `HEADER_RULE_VERSION` do not change.
+///
+/// All four are empty when `SplitLogLine` keeps the whole line.
+struct HeaderFields
+{
+    std::string_view time;
+    std::string_view host;
+    std::string_view level;
+    std::string_view process;
+};
+
+/// Names `HeaderFields` on the same cut as `SplitLogLine`.
+[[nodiscard]] auto ReadHeaderFields(std::string_view line) noexcept -> HeaderFields;
 
 /// Splits `line` into its leading header and its message. The scan is one
 /// left-to-right pass over the bytes. It does not consult a locale, does not
