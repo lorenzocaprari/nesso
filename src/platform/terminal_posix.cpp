@@ -21,8 +21,7 @@ auto TerminalColumns(int descriptor) noexcept -> std::size_t
 {
     winsize size{};
     // TIOCGWINSZ comes from <sys/ioctl.h> through kernel headers.
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg, hicpp-vararg,
-    // misc-include-cleaner)
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg, hicpp-vararg, misc-include-cleaner)
     if (::ioctl(descriptor, TIOCGWINSZ, &size) == 0 && size.ws_col > 0)
     {
         return size.ws_col;
