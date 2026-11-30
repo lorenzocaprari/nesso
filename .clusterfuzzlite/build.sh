@@ -103,10 +103,13 @@ flags="${CXXFLAGS:-} -std=c++26 -DNESSO_LIBFUZZER -U_LIBCPP_HARDENING_MODE -D_LI
 "${CXX}" ${flags} \
   "${archive_includes[@]}" \
   -I"${root}/src/parser/include" \
+  -I"${root}/src/core/include" \
   "${root}/src/parser/log_chunker.cpp" \
   "${root}/src/parser/template_mask.cpp" \
   "${root}/src/parser/line_header.cpp" \
   "${root}/src/parser/line_structure.cpp" \
+  "${root}/src/parser/json_fields.cpp" \
+  "${root}/src/core/lexical_terms.cpp" \
   "${root}/src/parser/gzip_reader.cpp" \
   "${root}/src/parser/archive_source.cpp" \
   "${root}/test/fuzz/fuzz_parser.cpp" \
