@@ -26,6 +26,14 @@ namespace nesso::cli
 /// escaped.
 [[nodiscard]] auto FormatTextRow(const TextResults &results, const TextMatch &match) -> std::string;
 
+/// `trace ID (rank R):`, the line above a followed trace's rows. The id is
+/// escaped.
+[[nodiscard]] auto FormatTraceHeader(const FollowedTrace &trace) -> std::string;
+
+/// One row of a followed trace: `[SOURCE:]line N: TEXT`, with the source prefix
+/// of `FormatTextRow` and no score.
+[[nodiscard]] auto FormatTraceRow(const TextResults &results, const TraceRow &row) -> std::string;
+
 /// One `overview` row, without the newline: `SOURCE:line N (COUNT): TEXT`, or
 /// `element N` for a JSON array slot. The source is always printed, so the row
 /// cites its first line. Source and text are escaped. There is no score.

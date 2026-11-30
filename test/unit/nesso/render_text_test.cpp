@@ -91,3 +91,13 @@ TEST_CASE("text rows prefix stdin and archive members and escape both fields", "
     CHECK(nesso::cli::FormatTextRow(results, from_stdin) == "-:line 1: 1.0000: a\\x1B[2Jb");
     CHECK(nesso::cli::FormatTextRow(results, member) == "bundle.tgz:var/log/\\x07syslog:line 2: 0.5000: tab\\x09here");
 }
+
+TEST_CASE("trace headers and rows follow the match row shape", "[text][trace]")
+{
+    nesso::TextResults results;
+    const nesso::TraceRow row{.source = "a.jsonl", .line = 3, .array_element = true, .text = "x\ty", .span_id = {}};
+    CHECK(nesso::cli::FormatTraceRow(results, row) == "element 3: x\\x09y");
+    results.multiple_sources = true;
+    CHECK(nesso::cli::FormatTraceRow(results, row) == "a.jsonl:element 3: x\\x09y");
+    CHECK(nesso::cli::FormatTraceHeader({.trace_id = "abc", .rank = 2}) == "trace abc (rank 2):");
+}

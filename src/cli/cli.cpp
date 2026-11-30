@@ -183,6 +183,59 @@ static auto RenderJson(const TextResults &results) -> int
     return 0;
 }
 
+static void RenderTrace(const TextResults &results, bool json)
+{
+    const std::vector<FollowedTrace> &traces = results.trace->traces;
+    for (std::size_t index = 0; index < traces.size(); ++index)
+    {
+        const FollowedTrace &trace = traces[index];
+        if (!json)
+        {
+            std::println("{}", FormatTraceHeader(trace));
+        }
+        for (std::size_t position = 0; position < trace.rows.size(); ++position)
+        {
+            std::println("{}", json ? RenderTraceLineJson(trace, index + 1, position + 1)
+                                    : FormatTraceRow(results, trace.rows[position]));
+        }
+    }
+}
+
+// What was followed and what was left out, on stderr.
+static void RenderTraceSummary(const TraceResults &trace)
+{
+    for (const UnfollowedHit &hit : trace.unfollowed)
+    {
+        if (hit.unavailable)
+        {
+            std::println(std::cerr, "Hit at rank {}: its trace_id cannot be read, the source cannot be re-read.",
+                         hit.rank);
+        }
+        else
+        {
+            std::println(std::cerr, "Hit at rank {} has no trace_id.", hit.rank);
+        }
+    }
+    for (const FollowedTrace &followed : trace.traces)
+    {
+        std::println(std::cerr, "Followed trace {}: {} in {}; {} without a trace_id {} not considered.",
+                     EscapeTerminalControls(followed.trace_id), CountPhrase(followed.rows.size(), "line", "lines"),
+                     CountPhrase(followed.sources, "source", "sources"),
+                     CountPhrase(trace.lines_without_trace, "line", "lines"),
+                     trace.lines_without_trace == 1 ? "was" : "were");
+        if (followed.untimed > 0)
+        {
+            std::println(std::cerr, "{} in it without a timestamp, listed after the timed lines.",
+                         CountPhrase(followed.untimed, "line", "lines"));
+        }
+        if (followed.unverified > 0)
+        {
+            std::println(std::cerr, "{} in it unverified (the source cannot be re-read), listed last.",
+                         CountPhrase(followed.unverified, "line", "lines"));
+        }
+    }
+}
+
 static auto Render(const TextResults &results, bool json) -> int
 {
     RenderLineCounts(MakeLineReport(results));
@@ -192,10 +245,18 @@ static auto Render(const TextResults &results, bool json) -> int
     {
         std::println(std::cerr, "Warning: no lexical match for the query; using hybrid");
     }
+    if (results.trace)
+    {
+        RenderTraceSummary(*results.trace);
+    }
     bool write_threw = false;
     try
     {
-        if (json)
+        if (results.trace)
+        {
+            RenderTrace(results, json);
+        }
+        else if (json)
         {
             RenderJson(results);
         }
@@ -213,7 +274,8 @@ static auto Render(const TextResults &results, bool json) -> int
         std::println(std::cerr, "Error: failed to write results");
         return 2;
     }
-    return 0;
+    // No hit had a trace to follow.
+    return results.trace && results.trace->traces.empty() ? 1 : 0;
 }
 
 static auto Render(const OverviewResults &results, bool json) -> int

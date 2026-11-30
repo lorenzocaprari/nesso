@@ -163,3 +163,22 @@ TEST_CASE("provisional json rows append final false and the refresh count", "[js
     CHECK(record == final_record.substr(0, final_record.size() - 1) + R"(,"final":false,"refresh":17})");
     CHECK(!final_record.contains("\"final\""));
 }
+
+TEST_CASE("a match with ids appends them, and a trace row names its trace", "[json]")
+{
+    nesso::TextMatch match{.source = "a", .line = 1, .score = 1.0F, .text = "t"};
+    match.trace_id = "abc";
+    CHECK(nesso::cli::RenderMatchJson(match, 1).ends_with(R"("lexical":null,"trace_id":"abc"})"));
+    match.span_id = "def";
+    CHECK(nesso::cli::RenderMatchJson(match, 1).ends_with(R"("trace_id":"abc","span_id":"def"})"));
+
+    const nesso::FollowedTrace trace{
+        .trace_id = "abc",
+        .rank = 2,
+        .rows = {{.source = "a", .line = 3, .array_element = true, .text = "x", .span_id = "def"},
+                 {.source = "b", .line = 4, .array_element = false, .text = "y", .span_id = {}}}};
+    CHECK(
+        nesso::cli::RenderTraceLineJson(trace, 1, 1) ==
+        R"({"schema_version":2,"record":"trace_line","trace":1,"rank":2,"position":1,"source":"a","kind":"element","line":3,"text":"x","trace_id":"abc","span_id":"def"})");
+    CHECK(nesso::cli::RenderTraceLineJson(trace, 1, 2).ends_with(R"("trace_id":"abc","span_id":null})"));
+}

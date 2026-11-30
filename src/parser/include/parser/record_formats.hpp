@@ -4,6 +4,8 @@
 #ifndef PARSER_RECORD_FORMATS_HPP
 #define PARSER_RECORD_FORMATS_HPP
 
+#include <parser/json_fields.hpp>
+
 #include <nlohmann/json.hpp>
 
 #include <cstddef>
@@ -62,7 +64,17 @@ struct FormatRecord
     nlohmann::json fields;
     /// Name the message is listed under in the BM25 text.
     std::string_view field;
+    /// Header slots the record names.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    JsonHeaderFields headers{};
 };
+
+/// Header slots of a journald record, from a JSON or an export one: `host` is
+/// `_HOSTNAME`, `process` is `SYSLOG_IDENTIFIER`, `service` is `_SYSTEMD_UNIT`
+/// or else `SYSLOG_IDENTIFIER`, `level` names the `PRIORITY` digit 0 to 7, and
+/// `time` is `__REALTIME_TIMESTAMP`. Only non-empty strings count, so a
+/// repeated field (an array) does not fill a slot.
+[[nodiscard]] auto ReadJournalHeaderFields(const nlohmann::json &fields) -> JsonHeaderFields;
 
 /// Visits the messages `object` holds under `format`. An OpenTelemetry object
 /// can hold several log records. False, with no visit, when `object` is not a

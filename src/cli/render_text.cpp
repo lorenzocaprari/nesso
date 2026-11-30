@@ -140,12 +140,32 @@ auto FormatErrorMessage(const Error &error) -> std::string
     return Message(escaped);
 }
 
+// Archive labels are `bundle:entry`. A single member still prints that label.
+static auto PrintsSource(const TextResults &results, const std::string &source) -> bool
+{
+    return results.multiple_sources || source == "-" || source.contains(':');
+}
+
+auto FormatTraceHeader(const FollowedTrace &trace) -> std::string
+{
+    return std::format("trace {} (rank {}):", EscapeTerminalControls(trace.trace_id), trace.rank);
+}
+
+auto FormatTraceRow(const TextResults &results, const TraceRow &row) -> std::string
+{
+    const char *place = row.array_element ? "element" : "line";
+    if (PrintsSource(results, row.source))
+    {
+        return std::format("{}:{} {}: {}", EscapeTerminalControls(row.source), place, row.line,
+                           EscapeTerminalControls(row.text));
+    }
+    return std::format("{} {}: {}", place, row.line, EscapeTerminalControls(row.text));
+}
+
 auto FormatTextRow(const TextResults &results, const TextMatch &match) -> std::string
 {
     const char *place = match.array_element ? "element" : "line";
-    // Archive labels are `bundle:entry`. A single member still prints that
-    // label.
-    const bool prefixed = results.multiple_sources || match.source == "-" || match.source.contains(':');
+    const bool prefixed = PrintsSource(results, match.source);
     if (!results.grouped)
     {
         if (prefixed)

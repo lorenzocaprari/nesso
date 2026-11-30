@@ -73,6 +73,16 @@ auto RenderMatchJson(const TextMatch &match, std::size_t rank) -> std::string
     AppendOptionalFloat(out, match.dense);
     out.append(",\"lexical\":");
     AppendOptionalFloat(out, match.lexical);
+    if (!match.trace_id.empty())
+    {
+        out.append(",\"trace_id\":");
+        out.append(DumpString(match.trace_id));
+    }
+    if (!match.span_id.empty())
+    {
+        out.append(",\"span_id\":");
+        out.append(DumpString(match.span_id));
+    }
     out.push_back('}');
     return out;
 }
@@ -84,6 +94,35 @@ auto RenderProvisionalMatchJson(const TextMatch &match, std::size_t rank, std::s
     out.pop_back();
     out.append(R"(,"final":false,"refresh":)");
     out.append(std::format("{}", refresh));
+    out.push_back('}');
+    return out;
+}
+
+auto RenderTraceLineJson(const FollowedTrace &trace, std::size_t ordinal, std::size_t position) -> std::string
+{
+    const TraceRow &row = trace.rows[position - 1];
+    std::string out;
+    out.reserve(row.source.size() + row.text.size() + 192);
+    out.append("{\"schema_version\":");
+    out.append(std::format("{}", SCHEMA_VERSION));
+    out.append(R"(,"record":"trace_line","trace":)");
+    out.append(std::format("{}", ordinal));
+    out.append(",\"rank\":");
+    out.append(std::format("{}", trace.rank));
+    out.append(",\"position\":");
+    out.append(std::format("{}", position));
+    out.append(",\"source\":");
+    out.append(DumpString(row.source));
+    out.append(",\"kind\":");
+    out.append(DumpString(row.array_element ? "element" : "line"));
+    out.append(",\"line\":");
+    out.append(std::format("{}", row.line));
+    out.append(",\"text\":");
+    out.append(DumpString(row.text));
+    out.append(",\"trace_id\":");
+    out.append(DumpString(trace.trace_id));
+    out.append(",\"span_id\":");
+    out.append(row.span_id.empty() ? std::string{"null"} : DumpString(row.span_id));
     out.push_back('}');
     return out;
 }

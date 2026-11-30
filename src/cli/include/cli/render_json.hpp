@@ -14,7 +14,8 @@ namespace nesso::cli
 {
 
 /// One JSON Lines object. Keys, in order: schema_version, rank, source, kind,
-/// line, score, text, occurrences, mode, dense, lexical. `schema_version` is 2.
+/// line, score, text, occurrences, mode, dense, lexical, then `trace_id` and
+/// `span_id` only when the line has them. `schema_version` is 2.
 /// `score` is the shortest round-trip form of the float, independent of locale.
 /// `dense` and `lexical` are null when not computed. Invalid UTF-8 in `source`
 /// and `text` becomes U+FFFD.
@@ -24,6 +25,13 @@ namespace nesso::cli
 /// brace. `refresh` counts provisional updates from 1. Final records have no
 /// `final` key.
 [[nodiscard]] auto RenderProvisionalMatchJson(const TextMatch &match, std::size_t rank, std::size_t refresh)
+    -> std::string;
+
+/// One followed-trace JSON Lines object, for row `position` (from 1) of the
+/// `ordinal`-th trace (from 1). Keys, in order: schema_version, record, trace,
+/// rank, position, source, kind, line, text, trace_id, span_id. `record` is
+/// `trace_line` and `span_id` is null when the line has none.
+[[nodiscard]] auto RenderTraceLineJson(const FollowedTrace &trace, std::size_t ordinal, std::size_t position)
     -> std::string;
 
 /// One `overview` JSON Lines object. Keys, in order: schema_version, record,

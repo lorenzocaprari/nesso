@@ -52,6 +52,11 @@ add_executable(render_text_test render_text_test.cpp)
 add_test(NAME render_text_test COMMAND render_text_test)
 target_link_libraries(render_text_test PRIVATE nesso_cli Catch2::Catch2WithMain)
 
+add_executable(trace_follow_test trace_follow_test.cpp)
+add_test(NAME trace_follow_test COMMAND trace_follow_test)
+target_link_libraries(trace_follow_test PRIVATE nesso_options nesso_lib
+                                                Catch2::Catch2WithMain)
+
 add_executable(check_stdout_test check_stdout_test.cpp)
 add_test(NAME check_stdout_test COMMAND check_stdout_test)
 target_link_libraries(check_stdout_test PRIVATE nesso_cli

@@ -170,6 +170,18 @@ void ApplyJsonHeaderFields(HeaderFields &fields, const JsonHeaderFields &json) n
     {
         fields.process = json.process;
     }
+    if (!json.service.empty())
+    {
+        fields.service = json.service;
+    }
+    if (!json.trace_id.empty())
+    {
+        fields.trace_id = json.trace_id;
+    }
+    if (!json.span_id.empty())
+    {
+        fields.span_id = json.span_id;
+    }
 }
 
 } // namespace nesso::parser
