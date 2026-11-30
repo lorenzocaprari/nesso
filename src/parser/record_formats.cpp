@@ -18,6 +18,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace nesso::parser
 {
@@ -267,7 +268,7 @@ static auto NonEmptyString(const nlohmann::json &object, const char *key) -> std
 
 // The scalar an OpenTelemetry `AnyValue` holds, or the value itself for an
 // array, a key-value list, bytes, or another shape.
-static auto AnyValueScalar(const nlohmann::json &value) -> const nlohmann::json &
+static auto AnyValueScalar(const nlohmann::json &value) -> nlohmann::json
 {
     if (value.is_object() && value.size() == 1)
     {
@@ -300,9 +301,11 @@ static void AddNamed(nlohmann::json &fields, const std::string &name, nlohmann::
     found->push_back(std::move(value));
 }
 
-// Moves each `{"key", "value"}` entry of `owner.attributes` to `fields[key]`,
+using NamedValues = std::vector<std::pair<std::string, nlohmann::json>>;
+
+// Moves each `{"key", "value"}` entry of `owner.attributes` to `hoisted`,
 // so BM25 sees `service.name checkout`. Other entries stay where they are.
-static void HoistAttributes(nlohmann::json &owner, nlohmann::json &hoisted)
+static void HoistAttributes(nlohmann::json &owner, NamedValues &hoisted)
 {
     if (!owner.is_object() || !HasArray(owner, "attributes"))
     {
@@ -319,8 +322,8 @@ static void HoistAttributes(nlohmann::json &owner, nlohmann::json &hoisted)
         }
         const auto value = entry.find("value");
         // `body` is the message's own name, which the flattening skips.
-        AddNamed(hoisted, name == "body" ? std::string{"attributes.body"} : name,
-                 value == entry.end() ? nlohmann::json{} : AnyValueScalar(*value));
+        hoisted.emplace_back(name == "body" ? std::string{"attributes.body"} : name,
+                             value == entry.end() ? nlohmann::json{} : AnyValueScalar(*value));
     }
     if (rest.empty())
     {
@@ -359,12 +362,12 @@ static auto AttributeString(const nlohmann::json &owner, std::string_view name) 
 // A trace or span id. Empty, and all zeros (the W3C invalid id), are absent.
 static auto OtelId(const nlohmann::json &log_record, const char *key) -> std::string
 {
-    std::string id = NonEmptyString(log_record, key);
-    if (id.find_first_not_of('0') == std::string::npos)
+    std::string value = NonEmptyString(log_record, key);
+    if (value.find_first_not_of('0') == std::string::npos)
     {
         return {};
     }
-    return id;
+    return value;
 }
 
 static auto SeverityName(const nlohmann::json &log_record) -> std::string
@@ -415,11 +418,11 @@ static auto OtelNanos(const nlohmann::json &log_record, const char *key) -> std:
     return text;
 }
 
-static auto OtelHeaders(const nlohmann::json &log_record, const nlohmann::json &resource) -> JsonHeaderFields
+static auto OtelHeaders(const nlohmann::json &log_record, const OtelContext &context) -> JsonHeaderFields
 {
     JsonHeaderFields headers;
-    headers.service = AttributeString(resource, "service.name");
-    headers.host = AttributeString(resource, "host.name");
+    headers.service = AttributeString(context.resource, "service.name");
+    headers.host = AttributeString(context.resource, "host.name");
     if (!log_record.is_object())
     {
         return headers;
@@ -439,7 +442,7 @@ static auto OtelHeaders(const nlohmann::json &log_record, const nlohmann::json &
 // and `trace_id` / `span_id`.
 static void ShapeOtelFields(nlohmann::json &fields, const JsonHeaderFields &headers)
 {
-    nlohmann::json hoisted = nlohmann::json::object();
+    NamedValues hoisted;
     HoistAttributes(fields, hoisted);
     for (const char *owner : {"resource", "scope"})
     {
@@ -458,15 +461,15 @@ static void ShapeOtelFields(nlohmann::json &fields, const JsonHeaderFields &head
     fields.erase("spanId");
     if (!headers.trace_id.empty())
     {
-        AddNamed(hoisted, "trace_id", headers.trace_id);
+        hoisted.emplace_back("trace_id", headers.trace_id);
     }
     if (!headers.span_id.empty())
     {
-        AddNamed(hoisted, "span_id", headers.span_id);
+        hoisted.emplace_back("span_id", headers.span_id);
     }
-    for (auto &item : hoisted.items())
+    for (auto &[name, value] : hoisted)
     {
-        AddNamed(fields, item.key(), std::move(item.value()));
+        AddNamed(fields, name, std::move(value));
     }
 }
 
@@ -491,7 +494,7 @@ static auto OtelRecord(const nlohmann::json &log_record, const OtelContext &cont
     {
         record.fields["scope"] = context.scope;
     }
-    record.headers = OtelHeaders(log_record, context.resource);
+    record.headers = OtelHeaders(log_record, context);
     ShapeOtelFields(record.fields, record.headers);
     return record;
 }

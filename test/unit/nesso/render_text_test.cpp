@@ -99,5 +99,5 @@ TEST_CASE("trace headers and rows follow the match row shape", "[text][trace]")
     CHECK(nesso::cli::FormatTraceRow(results, row) == "element 3: x\\x09y");
     results.multiple_sources = true;
     CHECK(nesso::cli::FormatTraceRow(results, row) == "a.jsonl:element 3: x\\x09y");
-    CHECK(nesso::cli::FormatTraceHeader({.trace_id = "abc", .rank = 2}) == "trace abc (rank 2):");
+    CHECK(nesso::cli::FormatTraceHeader({.trace_id = "abc", .rank = 2, .rows = {}}) == "trace abc (rank 2):");
 }

@@ -146,7 +146,7 @@ nesso reads OpenTelemetry, container, and journald exports. It recognizes them f
 
 ## Follow a trace
 
-`--trace` on `grep` and `search` ranks as usual, then prints every line that shares a trace id with the top hit, instead of the matches. `--trace=N` (or `--trace N`) follows the traces of the top N hits, 1 to 1000. Write the number with `=`, or put a bare `--trace` after the files: `--trace app.log` reads `app.log` as the number and exits 2.
+`--trace` on `grep` and `search` ranks as usual, then prints every line that shares a trace id with the top hit, instead of the matches. `--trace=N` (or `--trace N`) follows the traces of the top N hits, 1 to 1000. Write the number with `=`, or put a bare `--trace` last: an argument after it may be read as the number (`app.log --trace other.log` exits 2).
 
 ```bash
 nesso grep "payment timeout" checkout.jsonl gateway.jsonl --trace
