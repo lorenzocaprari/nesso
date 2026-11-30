@@ -77,6 +77,18 @@ The corpus format stays v3. Nothing new is stored for the extra terms beyond the
 
 `test/functional/features/` checks help, version, exit 0/1/2, the match line, stdin, and a JSON array element. It has no `--json` scenario. The zero-chunk `index` scenario expects exit 1. It does not cover implicit stdin, a positional corpus, `--color`, or a default `-o`.
 
+## Amendment 2026-11-30 (export formats)
+
+nesso reads OpenTelemetry Collector file JSON, Docker `json-file`, `journalctl -o json`, `journalctl -o export`, and Kubernetes CRI logs. [usage.md](../usage.md#export-formats) lists the keys and grammar of each.
+
+* **Detection** is by content, once per source, from its first nonblank record. There is no flag. A source that is not detected is read as before.
+* **Text.** The message (`body.stringValue`, `log`, `MESSAGE`, or the CRI payload) is embedded, stored, printed, and written as `--json` `text`. The other fields go to BM25 only, through the same flattening as other JSON fields. For CRI, BM25 gets the line. No field maps to a header field. In a `.json` or `.jsonl` source, a top-level object that has the `--json-field` string keeps it; the field is not looked up inside the log records an OpenTelemetry object holds. Sources read as lines ignore `--json-field`, as before.
+* **Lines read as text.** Without a detected format, a `.log` file or stdin skips only blank lines. In a detected source, a recognized record prints its message instead of the raw line, and is skipped when it has no string message or the message is blank. Other lines stay raw lines.
+* **Numbering.** An OpenTelemetry line can hold several records and corpus line numbers must increase, so every record of that source, skipped ones included, is `element N`, counted across the source. `byte_offset` and `byte_length` are those of the line.
+* **Binary probe.** The 4 KiB NUL check is skipped only when the first record is a journald export, whose binary fields hold NUL bytes. A journald export is read as one whatever the file name, `.json` and `.jsonl` included.
+* **Corpus.** The format stays v3 and the policy keys do not change. A message that cannot be re-read from its file by range is stored with the existing stored-text flag.
+* **Not covered.** CRI partial lines are not joined, and `.zst` is not decompressed.
+
 ## Pros and Cons of the Options
 
 ### JSON Lines: one object per match, each with `schema_version`

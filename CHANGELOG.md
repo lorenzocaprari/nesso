@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `grep`, `index`, `search`, and `overview` read OpenTelemetry Collector file JSON, Docker `json-file`, `journalctl -o json`, `journalctl -o export` (binary fields included), and Kubernetes CRI logs, recognized from the content in files, rotated files, `.gz`, archives, and stdin. The log message is embedded and printed, and BM25 also searches the record's other fields. OpenTelemetry records are numbered `element N`. In a recognized Docker, journald, or CRI source read as lines, results now show the message instead of the raw line; re-run `nesso index` on such inputs. Input that is not recognized is read as before. `.zst` is not decompressed. The corpus format stays v3, with `lexical.terms=v1`, `message-v1`, and `template-v2`. See ADR 0009.
+
 ### Changed
 
 - JSON and JSON Lines objects still embed, store, and print only the `--json-field` string (default `message`). BM25 also indexes the object's other fields: nested keys flatten as `parent.child`, arrays repeat that path, numbers and booleans use their JSON text, and null is omitted. A top-level string `time`, `host`, `level`, or `process` names that header field and does not change the embedded message. Plain lines are unchanged. The tokenizer stays `lexical.terms=v1` and the corpus stays v3. Re-index a JSON corpus to search the extra fields. See ADR 0009.

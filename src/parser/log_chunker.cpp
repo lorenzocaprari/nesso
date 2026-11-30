@@ -11,6 +11,7 @@
 #include <parser/gzip_reader.hpp>
 #include <parser/json_fields.hpp>
 #include <parser/log_chunker.hpp>
+#include <parser/record_formats.hpp>
 
 #include <algorithm>
 #include <array>
@@ -20,6 +21,7 @@
 #include <limits>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -46,6 +48,40 @@ static auto ExtensionLower(const std::filesystem::path &path) -> std::string
 
 static auto ContainsNul(std::string_view bytes) -> bool { return bytes.contains('\0'); }
 
+// A NUL byte in the first 4 KiB marks binary input, except in a journald export,
+// whose binary fields hold them. `bytes` starts at the first byte of the input.
+static auto IsBinaryInput(std::string_view bytes) -> bool
+{
+    return ContainsNul(bytes.substr(0, BINARY_PROBE_BYTES)) &&
+           !IsJournalExportRecord(bytes.substr(0, FORMAT_PROBE_BYTES));
+}
+
+// Appends up to `limit` bytes of `input` to `bytes`.
+static auto ReadUpTo(std::istream &input, std::string &bytes, std::size_t limit) -> bool
+{
+    const std::size_t before = bytes.size();
+    bytes.resize(before + limit);
+    input.read(std::span{bytes}.subspan(before).data(), static_cast<std::streamsize>(limit));
+    bytes.resize(before + static_cast<std::size_t>(input.gcount()));
+    return !input.bad() && (!input.fail() || input.eof());
+}
+
+// The first bytes of `input`: 4 KiB, or enough to recognize a journald export
+// when those hold a NUL byte.
+static auto ReadProbe(std::istream &input, std::string &probe) -> std::expected<void, ParseError>
+{
+    if (!ReadUpTo(input, probe, BINARY_PROBE_BYTES) ||
+        (ContainsNul(probe) && !input.eof() && !ReadUpTo(input, probe, FORMAT_PROBE_BYTES - BINARY_PROBE_BYTES)))
+    {
+        return std::unexpected(ParseError::FileOpenFailure);
+    }
+    if (IsBinaryInput(probe))
+    {
+        return std::unexpected(ParseError::BinaryFile);
+    }
+    return {};
+}
+
 static auto OpenChecked(const std::filesystem::path &path) -> std::expected<std::ifstream, ParseError>
 {
     std::ifstream input(path, std::ios::binary);
@@ -53,15 +89,10 @@ static auto OpenChecked(const std::filesystem::path &path) -> std::expected<std:
     {
         return std::unexpected(ParseError::FileOpenFailure);
     }
-    std::array<char, BINARY_PROBE_BYTES> buffer{};
-    input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-    if (input.bad() || (input.fail() && !input.eof()))
+    std::string probe;
+    if (const auto checked = ReadProbe(input, probe); !checked)
     {
-        return std::unexpected(ParseError::FileOpenFailure);
-    }
-    if (ContainsNul(std::string_view(buffer.data(), static_cast<size_t>(input.gcount()))))
-    {
-        return std::unexpected(ParseError::BinaryFile);
+        return std::unexpected(checked.error());
     }
     input.clear();
     input.seekg(0);
@@ -74,17 +105,12 @@ static auto OpenChecked(const std::filesystem::path &path) -> std::expected<std:
 
 static auto ReadStdinChecked() -> std::expected<std::string, ParseError>
 {
+    std::string bytes;
+    if (const auto checked = ReadProbe(std::cin, bytes); !checked)
+    {
+        return std::unexpected(checked.error());
+    }
     std::array<char, BINARY_PROBE_BYTES> buffer{};
-    std::cin.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-    if (std::cin.bad() || (std::cin.fail() && !std::cin.eof()))
-    {
-        return std::unexpected(ParseError::FileOpenFailure);
-    }
-    std::string bytes(buffer.data(), static_cast<size_t>(std::cin.gcount()));
-    if (ContainsNul(bytes))
-    {
-        return std::unexpected(ParseError::BinaryFile);
-    }
     while (std::cin)
     {
         std::cin.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
@@ -212,8 +238,113 @@ static void AdvanceOffset(uint64_t &byte_offset, size_t file_bytes, bool delimit
     }
 }
 
+static void ConsumeSkipped(ParseStats *stats, SkipReason reason, ParsedChunk loc,
+                           const std::function<void(ParsedChunk)> &consume)
+{
+    CountSkip(stats, reason);
+    loc.text.clear();
+    loc.skipped = true;
+    consume(std::move(loc));
+}
+
+// One message of an export format. BM25 gets the record's other fields.
+static void ConsumeFormatRecord(FormatRecord record, ParsedChunk loc, size_t max_line_length, ParseStats *stats,
+                                const std::function<void(ParsedChunk)> &consume)
+{
+    loc.store_text = true;
+    if (!record.text)
+    {
+        ConsumeSkipped(stats, SkipReason::MissingField, std::move(loc), consume);
+        return;
+    }
+    if (IsBlank(*record.text))
+    {
+        ConsumeSkipped(stats, SkipReason::Empty, std::move(loc), consume);
+        return;
+    }
+    loc.text = std::move(*record.text);
+    LimitValue(loc.text, max_line_length, stats);
+    loc.lexical_text = FlattenJsonLexicalText(record.fields, record.field, loc.text);
+    consume(std::move(loc));
+}
+
+static auto ConsumeJsonFormat(const nlohmann::json &document, RecordFormat format, const ParsedChunk &loc,
+                              size_t max_line_length, ParseStats *stats,
+                              const std::function<void(ParsedChunk)> &consume) -> bool
+{
+    return ForEachJsonRecord(document, format, [&](FormatRecord record) -> void
+                             { ConsumeFormatRecord(std::move(record), loc, max_line_length, stats, consume); });
+}
+
+// The payload is the message and BM25 gets the line, both cut at the same place.
+static void ConsumeCri(std::string_view line, std::string_view payload, ParsedChunk loc, size_t max_line_length,
+                       ParseStats *stats, const std::function<void(ParsedChunk)> &consume)
+{
+    loc.store_text = true;
+    if (IsBlank(payload))
+    {
+        ConsumeSkipped(stats, SkipReason::Empty, std::move(loc), consume);
+        return;
+    }
+    loc.text = std::string{payload};
+    LimitValue(loc.text, max_line_length, stats);
+    loc.lexical_text = std::string{line.substr(0, line.size() - payload.size())} + loc.text;
+    consume(std::move(loc));
+}
+
+// False when `line` is not a record of `format`, and is then read as a plain line.
+static auto ConsumeFormatLine(std::string_view line, RecordFormat format, const ParsedChunk &loc,
+                              size_t max_line_length, ParseStats *stats,
+                              const std::function<void(ParsedChunk)> &consume) -> bool
+{
+    if (format == RecordFormat::None)
+    {
+        return false;
+    }
+    if (format == RecordFormat::Cri)
+    {
+        const auto payload = ParseCriLine(line);
+        if (payload)
+        {
+            ConsumeCri(line, *payload, loc, max_line_length, stats, consume);
+        }
+        return payload.has_value();
+    }
+    const auto document = nlohmann::json::parse(line, nullptr, false);
+    return ConsumeJsonFormat(document, format, loc, max_line_length, stats, consume);
+}
+
+static auto ReadJournalExportStream(std::istream &input, size_t max_line_length, ParseStats *stats,
+                                    const std::function<void(ParsedChunk)> &consume) -> std::expected<void, ParseError>
+{
+    JournalExportCursor cursor;
+    JournalExportRecord record;
+    while (ReadJournalExportRecord(input, cursor, record))
+    {
+        ParsedChunk loc{.text = {},
+                        .line_number = record.line_number,
+                        .byte_offset = record.byte_offset,
+                        .byte_length = record.byte_length,
+                        .source = {}};
+        if (record.malformed)
+        {
+            loc.store_text = true;
+            ConsumeSkipped(stats, SkipReason::Malformed, std::move(loc), consume);
+            continue;
+        }
+        ConsumeFormatRecord({.text = std::move(record.message), .fields = std::move(record.fields), .field = "MESSAGE"},
+                            std::move(loc), max_line_length, stats, consume);
+    }
+    if (input.bad() || !input.eof())
+    {
+        return std::unexpected(ParseError::FileOpenFailure);
+    }
+    return {};
+}
+
 static auto ReadLogStream(std::istream &input, size_t max_line_length, ParseStats *stats,
-                          const std::function<void(ParsedChunk)> &consume) -> std::expected<void, ParseError>
+                          const std::function<void(ParsedChunk)> &consume, RecordFormat format)
+    -> std::expected<void, ParseError>
 {
     std::string line;
     uint64_t line_number = 0;
@@ -233,7 +364,13 @@ static auto ReadLogStream(std::istream &input, size_t max_line_length, ParseStat
                                 .byte_length = file_bytes,
                                 .source = {}});
         }
-        else
+        else if (!ConsumeFormatLine(line, format,
+                                    {.text = {},
+                                     .line_number = line_number,
+                                     .byte_offset = byte_offset,
+                                     .byte_length = file_bytes,
+                                     .source = {}},
+                                    max_line_length, stats, consume))
         {
             LimitValue(line, max_line_length, stats);
             consume(ParsedChunk{.text = line,
@@ -251,20 +388,27 @@ static auto ReadLogStream(std::istream &input, size_t max_line_length, ParseStat
     return {};
 }
 
-static void ConsumeSkipped(ParseStats *stats, SkipReason reason, ParsedChunk loc,
-                           const std::function<void(ParsedChunk)> &consume)
+namespace
 {
-    CountSkip(stats, reason);
-    loc.text.clear();
-    loc.skipped = true;
-    consume(std::move(loc));
-}
+// What a JSON record is read by: the `--json-field` string, or else the format
+// its source was detected as.
+struct JsonSelect
+{
+    std::string field;
+    RecordFormat format = RecordFormat::None;
+};
+} // namespace
 
-static void AppendJsonField(const nlohmann::json &document, const std::string &field, ParsedChunk loc,
+static void AppendJsonField(const nlohmann::json &document, const JsonSelect &select, ParsedChunk loc,
                             size_t max_line_length, ParseStats *stats, const std::function<void(ParsedChunk)> &consume)
 {
+    const std::string &field = select.field;
     if (!document.contains(field) || !document.at(field).is_string())
     {
+        if (ConsumeJsonFormat(document, select.format, loc, max_line_length, stats, consume))
+        {
+            return;
+        }
         ConsumeSkipped(stats, SkipReason::MissingField, std::move(loc), consume);
         return;
     }
@@ -284,7 +428,7 @@ static void AppendJsonField(const nlohmann::json &document, const std::string &f
     consume(std::move(loc));
 }
 
-static auto ReadJsonLinesStream(std::istream &input, ParseStats *stats, const std::string &field,
+static auto ReadJsonLinesStream(std::istream &input, ParseStats *stats, const JsonSelect &select,
                                 size_t max_line_length, const std::function<void(ParsedChunk)> &consume)
     -> std::expected<void, ParseError>
 {
@@ -322,7 +466,7 @@ static auto ReadJsonLinesStream(std::istream &input, ParseStats *stats, const st
             if (parsed)
             {
                 AppendJsonField(
-                    document, field,
+                    document, select,
                     {.text = {}, .line_number = line_number, .byte_offset = byte_offset, .byte_length = file_bytes},
                     max_line_length, stats, consume);
             }
@@ -336,9 +480,102 @@ static auto ReadJsonLinesStream(std::istream &input, ParseStats *stats, const st
     return {};
 }
 
+namespace
+{
+// What one source was detected as, from its first record, and the record count
+// OpenTelemetry sources are numbered by.
+struct SourceRecords
+{
+    RecordFormat format = RecordFormat::None;
+    // The document was read line by line, which `ReadRecord` does not do.
+    bool store_all = false;
+    uint64_t elements = 0;
+};
+} // namespace
+
+static auto FirstLineFormat(std::istream &input) -> RecordFormat
+{
+    std::string line;
+    while (std::getline(input, line))
+    {
+        static_cast<void>(StripCarriageReturn(line));
+        if (!IsBlank(line))
+        {
+            return DetectLineFormat(line);
+        }
+    }
+    return RecordFormat::None;
+}
+
+static auto Rewind(std::istream &input) -> std::expected<void, ParseError>
+{
+    if (input.bad())
+    {
+        return std::unexpected(ParseError::FileOpenFailure);
+    }
+    input.clear();
+    input.seekg(0);
+    if (!input)
+    {
+        return std::unexpected(ParseError::FileOpenFailure);
+    }
+    return {};
+}
+
+// A journald export is recognized before the file name is read, because no
+// JSON or JSONL record starts with `NAME=`.
+static auto IsJournalExportStream(std::istream &input) -> std::expected<bool, ParseError>
+{
+    std::string probe;
+    if (!ReadUpTo(input, probe, FORMAT_PROBE_BYTES))
+    {
+        return std::unexpected(ParseError::FileOpenFailure);
+    }
+    if (const auto rewound = Rewind(input); !rewound)
+    {
+        return std::unexpected(rewound.error());
+    }
+    return IsJournalExportRecord(probe);
+}
+
+static auto DetectLineStreamFormat(std::istream &input) -> std::expected<RecordFormat, ParseError>
+{
+    const RecordFormat format = FirstLineFormat(input);
+    if (const auto rewound = Rewind(input); !rewound)
+    {
+        return std::unexpected(rewound.error());
+    }
+    return format;
+}
+
+// A `.json` file that is not one document, but starts with a line of an export
+// format, holds one record per line.
+static auto ReadUnparsedDocument(std::istream &input, ParseStats *stats, const std::string &field,
+                                 size_t max_line_length, const std::function<void(ParsedChunk)> &consume,
+                                 SourceRecords &records) -> std::expected<void, ParseError>
+{
+    if (const auto rewound = Rewind(input); !rewound)
+    {
+        return std::unexpected(rewound.error());
+    }
+    const RecordFormat format = FirstLineFormat(input);
+    if (format != RecordFormat::None && format != RecordFormat::Cri)
+    {
+        if (const auto rewound = Rewind(input); !rewound)
+        {
+            return std::unexpected(rewound.error());
+        }
+        records = {.format = format, .store_all = true};
+        return ReadJsonLinesStream(input, stats, {.field = field, .format = format}, max_line_length, consume);
+    }
+    CountSkip(stats, SkipReason::Malformed);
+    consume(ParsedChunk{.text = {}, .line_number = 1, .skipped = true, .source = {}});
+    return {};
+}
+
 static auto ReadJsonDocumentStream(std::istream &input, ParseStats *stats, const std::string &field,
-                                   size_t max_line_length, const std::function<void(ParsedChunk)> &consume)
-    -> std::expected<void, ParseError>
+                                   size_t max_line_length, const std::function<void(ParsedChunk)> &consume,
+                                   SourceRecords &records) -> std::expected<void, ParseError>
 {
     nlohmann::json document;
     try
@@ -351,39 +588,39 @@ static auto ReadJsonDocumentStream(std::istream &input, ParseStats *stats, const
     }
     catch (const nlohmann::json::exception &)
     {
-        if (input.bad())
-        {
-            return std::unexpected(ParseError::FileOpenFailure);
-        }
-        CountSkip(stats, SkipReason::Malformed);
-        consume(ParsedChunk{.text = {}, .line_number = 1, .skipped = true, .source = {}});
-        return {};
+        return ReadUnparsedDocument(input, stats, field, max_line_length, consume, records);
     }
     if (document.is_array())
     {
+        if (!document.empty())
+        {
+            records.format = DetectJsonObjectFormat(document.front());
+        }
         uint64_t index = 0;
         for (const auto &entry : document)
         {
             ++index;
-            AppendJsonField(entry, field, {.text = {}, .line_number = index, .array_element = true}, max_line_length,
-                            stats, consume);
+            AppendJsonField(entry, {.field = field, .format = records.format},
+                            {.text = {}, .line_number = index, .array_element = true}, max_line_length, stats, consume);
         }
         return {};
     }
-    AppendJsonField(document, field, {.text = {}, .line_number = 1}, max_line_length, stats, consume);
+    records.format = DetectJsonObjectFormat(document);
+    AppendJsonField(document, {.field = field, .format = records.format}, {.text = {}, .line_number = 1},
+                    max_line_length, stats, consume);
     return {};
 }
 
-static auto ReadJsonStream(std::istream &input, bool json_lines, ParseStats *stats, std::string_view json_field,
-                           size_t max_line_length, const std::function<void(ParsedChunk)> &consume)
-    -> std::expected<void, ParseError>
+static auto ReadDetectedJsonLines(std::istream &input, ParseStats *stats, const std::string &field,
+                                  size_t max_line_length, const std::function<void(ParsedChunk)> &consume,
+                                  SourceRecords &records) -> std::expected<void, ParseError>
 {
-    const std::string field{json_field};
-    if (json_lines)
+    records.format = FirstLineFormat(input);
+    if (const auto rewound = Rewind(input); !rewound)
     {
-        return ReadJsonLinesStream(input, stats, field, max_line_length, consume);
+        return std::unexpected(rewound.error());
     }
-    return ReadJsonDocumentStream(input, stats, field, max_line_length, consume);
+    return ReadJsonLinesStream(input, stats, {.field = field, .format = records.format}, max_line_length, consume);
 }
 
 static auto GzipParseError(GzipError error) -> ParseError
@@ -432,15 +669,49 @@ static auto FormatExtension(const std::filesystem::path &path) -> std::string
     return ExtensionLower(path);
 }
 
+// Reads one source: a file, an archive member, or stdin. Each OpenTelemetry
+// record is numbered `element N` across the source, because one line can hold
+// several.
 static auto DispatchStream(std::istream &input, const std::string &extension, size_t max_line_length, ParseStats *stats,
                            std::string_view json_field, const std::function<void(ParsedChunk)> &consume)
     -> std::expected<void, ParseError>
 {
-    if (extension == ".json" || extension == ".jsonl")
+    SourceRecords records;
+    const auto emit = [&](ParsedChunk chunk) -> void
     {
-        return ReadJsonStream(input, extension == ".jsonl", stats, json_field, max_line_length, consume);
+        if (records.format == RecordFormat::OtelJson)
+        {
+            chunk.line_number = ++records.elements;
+            chunk.array_element = true;
+            chunk.store_text = true;
+        }
+        chunk.store_text = chunk.store_text || records.store_all;
+        consume(std::move(chunk));
+    };
+    const auto journal = IsJournalExportStream(input);
+    if (!journal)
+    {
+        return std::unexpected(journal.error());
     }
-    return ReadLogStream(input, max_line_length, stats, consume);
+    if (*journal)
+    {
+        return ReadJournalExportStream(input, max_line_length, stats, emit);
+    }
+    if (extension == ".jsonl")
+    {
+        return ReadDetectedJsonLines(input, stats, std::string{json_field}, max_line_length, emit, records);
+    }
+    if (extension == ".json")
+    {
+        return ReadJsonDocumentStream(input, stats, std::string{json_field}, max_line_length, emit, records);
+    }
+    const auto format = DetectLineStreamFormat(input);
+    if (!format)
+    {
+        return std::unexpected(format.error());
+    }
+    records.format = *format;
+    return ReadLogStream(input, max_line_length, stats, emit, records.format);
 }
 
 static auto SelectJsonRecordEntry(const nlohmann::json &document, uint64_t line_number, bool array_element)
@@ -625,8 +896,7 @@ static void IngestArchiveMember(const ArchiveMemberContent &member, const Archiv
     {
         return;
     }
-    const std::size_t probe = std::min(member.bytes.size(), BINARY_PROBE_BYTES);
-    if (ContainsNul(member.bytes.substr(0, probe)))
+    if (IsBinaryInput(member.bytes))
     {
         if (stats != nullptr)
         {
@@ -694,7 +964,7 @@ static auto ForEachStdinPath(size_t max_line_length, ParseStats *stats, const st
         return std::unexpected(bytes.error());
     }
     std::istringstream input{*bytes};
-    return ReadLogStream(input, max_line_length, stats, consume);
+    return DispatchStream(input, {}, max_line_length, stats, {}, consume);
 }
 
 static auto ForEachGzipPath(const std::filesystem::path &path, size_t max_line_length, ParseStats *stats,
@@ -706,8 +976,7 @@ static auto ForEachGzipPath(const std::filesystem::path &path, size_t max_line_l
     {
         return std::unexpected(GzipParseError(bytes.error()));
     }
-    const std::size_t probe = std::min(bytes->size(), BINARY_PROBE_BYTES);
-    if (ContainsNul(std::string_view(*bytes).substr(0, probe)))
+    if (IsBinaryInput(*bytes))
     {
         return std::unexpected(ParseError::BinaryFile);
     }
@@ -797,14 +1066,14 @@ auto Chunker::FromLogFile(const std::filesystem::path &path, size_t max_line_len
         return std::unexpected(input.error());
     }
     std::vector<ParsedChunk> chunks;
-    const auto streamed = ReadLogStream(*input, max_line_length, stats,
-                                        [&chunks](ParsedChunk chunk) -> void
-                                        {
-                                            if (!chunk.skipped)
-                                            {
-                                                chunks.push_back(std::move(chunk));
-                                            }
-                                        });
+    const auto streamed = DispatchStream(*input, {}, max_line_length, stats, {},
+                                         [&chunks](ParsedChunk chunk) -> void
+                                         {
+                                             if (!chunk.skipped)
+                                             {
+                                                 chunks.push_back(std::move(chunk));
+                                             }
+                                         });
     if (!streamed)
     {
         return std::unexpected(streamed.error());
@@ -822,7 +1091,8 @@ auto Chunker::FromJsonFile(const std::filesystem::path &path, ParseStats *stats,
         return std::unexpected(input.error());
     }
     std::vector<ParsedChunk> chunks;
-    const auto streamed = ReadJsonStream(*input, ExtensionLower(path) == ".jsonl", stats, json_field, max_line_length,
+    const std::string extension = ExtensionLower(path) == ".jsonl" ? ".jsonl" : ".json";
+    const auto streamed = DispatchStream(*input, extension, max_line_length, stats, json_field,
                                          [&chunks](ParsedChunk chunk) -> void
                                          {
                                              if (!chunk.skipped)

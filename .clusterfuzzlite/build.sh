@@ -109,6 +109,7 @@ flags="${CXXFLAGS:-} -std=c++26 -DNESSO_LIBFUZZER -U_LIBCPP_HARDENING_MODE -D_LI
   "${root}/src/parser/line_header.cpp" \
   "${root}/src/parser/line_structure.cpp" \
   "${root}/src/parser/json_fields.cpp" \
+  "${root}/src/parser/record_formats.cpp" \
   "${root}/src/core/lexical_terms.cpp" \
   "${root}/src/parser/gzip_reader.cpp" \
   "${root}/src/parser/archive_source.cpp" \
