@@ -1,0 +1,2 @@
+{"log":"database connection refused\n","stream":"stderr","time":"2026-01-02T03:04:05.000000001Z"}
+{"log":"retry scheduled\n","stream":"stdout","time":"2026-01-02T03:04:06.000000001Z"}

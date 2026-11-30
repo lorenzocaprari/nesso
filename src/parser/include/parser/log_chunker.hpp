@@ -59,6 +59,9 @@ struct ParsedChunk
     /// Top-level JSON `time` / `host` / `level` / `process` strings. Empty on a
     /// plain line and when that key is missing or not a non-empty string.
     JsonHeaderFields json_headers{};
+    /// `ReadRecord` cannot derive `text` from the source again, because it came
+    /// from an export format, so `index` stores it.
+    bool store_text = false;
 };
 
 /// Text `LexicalTerms` should see. Empty `lexical_text` means `text`.

@@ -5,6 +5,7 @@ add_library(
   template_mask.cpp
   line_header.cpp
   line_structure.cpp
+  record_formats.cpp
   gzip_reader.cpp
   input_walk.cpp
   archive_source.cpp)

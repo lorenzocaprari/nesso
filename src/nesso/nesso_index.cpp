@@ -195,7 +195,7 @@ static auto IngestIndexChunk(IndexEmbedState &state, IndexSourceCursor &cursor, 
                                  .source_index = cursor.active_source,
                                  .distinct_id = entry_id,
                                  .array_element = chunk.array_element};
-    if (cursor.store_lines)
+    if (cursor.store_lines || chunk.store_text)
     {
         line.stored_text = chunk.text;
     }

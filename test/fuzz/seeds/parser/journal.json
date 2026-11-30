@@ -1,0 +1,2 @@
+{"__CURSOR":"s=abc;i=1","__REALTIME_TIMESTAMP":"1700000000000000","_SYSTEMD_UNIT":"app.service","MESSAGE":"database connection refused"}
+{"__CURSOR":"s=abc;i=2","__REALTIME_TIMESTAMP":"1700000000000001","MESSAGE":"retry scheduled"}

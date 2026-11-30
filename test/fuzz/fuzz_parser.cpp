@@ -7,8 +7,10 @@
 #include <parser/line_header.hpp>
 #include <parser/line_structure.hpp>
 #include <parser/log_chunker.hpp>
+#include <parser/record_formats.hpp>
 #include <parser/template_mask.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
@@ -323,12 +325,50 @@ void CheckJsonChunks(std::string_view bytes, bool json_lines, const std::vector<
     }
 }
 
+// True when the input was read as an export format, whose records
+// `CheckJsonChunks` does not describe.
+auto HasFormatRecords(const std::vector<nesso::parser::ParsedChunk> &chunks) -> bool
+{
+    return std::ranges::any_of(chunks,
+                               [](const nesso::parser::ParsedChunk &chunk) -> bool { return chunk.store_text; });
+}
+
+// The corpus writer needs record numbers that increase, and ranges inside the
+// file.
+void CheckRecordOrder(const std::filesystem::path &path, std::optional<std::size_t> file_size)
+{
+    std::uint64_t last = 0;
+    const auto walked = nesso::parser::Chunker::ForEachRecord(
+        path, 4096, nullptr, "message",
+        [&](const nesso::parser::ParsedChunk &chunk) -> void
+        {
+            if (chunk.line_number <= last ||
+                (file_size && (chunk.byte_offset > *file_size || chunk.byte_length > *file_size - chunk.byte_offset)))
+            {
+                std::abort();
+            }
+            last = chunk.line_number;
+        });
+    static_cast<void>(walked);
+}
+
+void CheckDetectors(std::string_view bytes)
+{
+    static_cast<void>(nesso::parser::IsJournalExportRecord(bytes));
+    const std::optional<std::string_view> payload = nesso::parser::ParseCriLine(bytes);
+    if (payload && (payload->size() > bytes.size() || payload->data() != bytes.data() + bytes.size() - payload->size()))
+    {
+        std::abort();
+    }
+}
+
 void CheckPlainChunks(const std::vector<nesso::parser::ParsedChunk> &chunks)
 {
     for (const nesso::parser::ParsedChunk &chunk : chunks)
     {
-        if (!chunk.lexical_text.empty() || !chunk.json_headers.time.empty() || !chunk.json_headers.host.empty() ||
-            !chunk.json_headers.level.empty() || !chunk.json_headers.process.empty())
+        if ((!chunk.store_text && !chunk.lexical_text.empty()) || !chunk.json_headers.time.empty() ||
+            !chunk.json_headers.host.empty() || !chunk.json_headers.level.empty() ||
+            !chunk.json_headers.process.empty())
         {
             std::abort();
         }
@@ -371,6 +411,7 @@ extern "C" auto LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t siz
     const std::string bytes = BytesFrom(data, size);
     volatile std::size_t sink =
         nesso::parser::MaskTemplate(bytes).size() + CheckedSplit(bytes) + CheckedStructure(bytes);
+    CheckDetectors(bytes);
 
     const auto dir = std::filesystem::temp_directory_path() / ("nesso-fuzz-parser-" + std::to_string(::getpid()));
     std::error_code ec;
@@ -383,6 +424,8 @@ extern "C" auto LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t siz
         out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
         out.close();
         const auto chunks = nesso::parser::Chunker::FromFile(path);
+        const std::string_view extension{ext};
+        CheckRecordOrder(path, extension == ".log" ? std::optional<std::size_t>{bytes.size()} : std::nullopt);
         if (chunks.has_value())
         {
             for (const nesso::parser::ParsedChunk &chunk : *chunks)
@@ -390,7 +433,10 @@ extern "C" auto LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t siz
                 sink = sink + nesso::parser::MaskTemplate(chunk.text).size() + CheckedSplit(chunk.text) +
                        CheckedStructure(chunk.text);
             }
-            const std::string_view extension{ext};
+            if (HasFormatRecords(*chunks))
+            {
+                continue;
+            }
             if (extension == ".json" || extension == ".jsonl")
             {
                 try
