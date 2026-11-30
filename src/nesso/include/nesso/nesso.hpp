@@ -259,6 +259,7 @@ struct FollowedTrace
     std::string trace_id;
     /// Rank of the best hit that has this id, from 1.
     size_t rank = 0;
+    // NOLINTNEXTLINE(readability-redundant-member-init): designated initializers omit it.
     std::vector<TraceRow> rows{};
     size_t sources = 0;
     /// Rows without a timestamp.

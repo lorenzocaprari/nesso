@@ -869,6 +869,52 @@ static auto MaybeLexicalFallback(EffectiveMode effective, std::span<const double
     return EffectiveMode::Hybrid;
 }
 
+static auto PolicyDiffers(const nesso::core::CorpusPolicy &stored, const nesso::core::CorpusPolicy &current) -> bool
+{
+    constexpr std::array<std::string_view, 5> policy_keys{"batch", "truncate", "dedup", "mask", "tokens.max"};
+    // `embed.text` is optional: a corpus written before it reads as `line`.
+    return std::ranges::any_of(policy_keys, [&](std::string_view key) -> bool
+                               { return stored.find(key)->second != current.find(key)->second; }) ||
+           nesso::core::EmbedTextOf(stored) != nesso::core::EmbedTextOf(current);
+}
+
+// BM25 scores and coverage for the query. Dense ranking uses neither.
+static auto QueryBm25(const nesso::core::MappedCorpus &corpus, const nesso::core::QueryTokens &query_tokens,
+                      nesso::core::QueryClass query_class, EffectiveMode effective) -> nesso::core::Bm25Result
+{
+    if (effective == EffectiveMode::Dense)
+    {
+        return {};
+    }
+    const std::vector<std::string> query_terms = nesso::core::LexicalTerms(query_tokens.stripped);
+    nesso::core::Bm25Result bm25 = Bm25ScoresFromCorpus(corpus, QueryTermViews(query_terms));
+    if (!nesso::core::HybridUsesCoverage(query_class))
+    {
+        std::ranges::fill(bm25.coverage, 1.0);
+    }
+    return bm25;
+}
+
+// Follows the hits' traces, or names their ids on the `--json` rows.
+static void AttachTraceIds(const nesso::core::MappedCorpus &corpus, std::span<const RankedLine> ranked,
+                           const SearchRequest &request, TextResults &results)
+{
+    std::vector<size_t> ordinals;
+    ordinals.reserve(ranked.size());
+    for (const RankedLine &hit : ranked)
+    {
+        ordinals.push_back(static_cast<size_t>(hit.ordinal));
+    }
+    if (request.trace != 0)
+    {
+        results.trace = detail::FollowCorpusTraces(corpus, ordinals);
+    }
+    else if (request.json)
+    {
+        detail::AnnotateTraceIds(corpus, ordinals, results.matches);
+    }
+}
+
 auto Nesso::LoadSearchEmbedder() const -> std::expected<const nesso::embed::Embedder *, Error>
 {
     const ScopedStage model_load{"model-load"};
@@ -898,12 +944,7 @@ auto Nesso::Search(const SearchRequest &request) const -> std::expected<TextResu
     {
         return std::unexpected(identity.error());
     }
-    constexpr std::array<std::string_view, 5> policy_keys{"batch", "truncate", "dedup", "mask", "tokens.max"};
-    // `embed.text` is optional: a corpus written before it reads as `line`.
-    const bool policy_mismatch =
-        std::ranges::any_of(policy_keys, [&](std::string_view key) -> bool
-                            { return corpus->Policy().find(key)->second != current->find(key)->second; }) ||
-        nesso::core::EmbedTextOf(corpus->Policy()) != nesso::core::EmbedTextOf(*current);
+    const bool policy_mismatch = PolicyDiffers(corpus->Policy(), *current);
     auto source_warnings = StaleSources(corpus->Sources());
     const auto fail = [&](ErrorKind kind, ErrorCause cause) -> std::unexpected<nesso::Error>
     {
@@ -951,16 +992,7 @@ auto Nesso::Search(const SearchRequest &request) const -> std::expected<TextResu
     }
 
     const SearchLineMeta line_meta = TallySearchLineMeta(*corpus);
-    nesso::core::Bm25Result bm25;
-    if (effective != EffectiveMode::Dense)
-    {
-        const std::vector<std::string> query_terms = nesso::core::LexicalTerms(query_tokens.stripped);
-        bm25 = Bm25ScoresFromCorpus(*corpus, QueryTermViews(query_terms));
-        if (!nesso::core::HybridUsesCoverage(query_class))
-        {
-            std::ranges::fill(bm25.coverage, 1.0);
-        }
-    }
+    const nesso::core::Bm25Result bm25 = QueryBm25(*corpus, query_tokens, query_class, effective);
     effective = MaybeLexicalFallback(effective, bm25.scores, lexical_fallback);
 
     const std::vector<RankedLine> ranked =
@@ -980,20 +1012,7 @@ auto Nesso::Search(const SearchRequest &request) const -> std::expected<TextResu
                                                     .lexical_fallback = lexical_fallback,
                                                     .group = request.group},
                                                    EffectiveModeName(effective), std::move(source_warnings));
-    std::vector<size_t> ordinals;
-    ordinals.reserve(ranked.size());
-    for (const RankedLine &hit : ranked)
-    {
-        ordinals.push_back(static_cast<size_t>(hit.ordinal));
-    }
-    if (request.trace != 0)
-    {
-        results.trace = detail::FollowCorpusTraces(*corpus, ordinals);
-    }
-    else if (request.json)
-    {
-        detail::AnnotateTraceIds(*corpus, ordinals, results.matches);
-    }
+    AttachTraceIds(*corpus, ranked, request, results);
     return results;
 }
 

@@ -793,6 +793,18 @@ class ScanDoneNotice
 };
 } // namespace
 
+// `input` over the expanded files. Following traces ranks one hit per trace.
+static auto ExpandedGrepRequest(const GrepRequest &input, std::vector<std::filesystem::path> files) -> GrepRequest
+{
+    GrepRequest request = input;
+    request.files = std::move(files);
+    if (request.trace != 0)
+    {
+        request.top_k = request.trace;
+    }
+    return request;
+}
+
 auto Nesso::Grep(const GrepRequest &input) const -> std::expected<TextResults, Error>
 {
     const TraceSession session;
@@ -805,12 +817,7 @@ auto Nesso::Grep(const GrepRequest &input) const -> std::expected<TextResults, E
     {
         return std::unexpected(expanded.error());
     }
-    GrepRequest request = input;
-    request.files = std::move(*expanded);
-    if (request.trace != 0)
-    {
-        request.top_k = request.trace;
-    }
+    const GrepRequest request = ExpandedGrepRequest(input, std::move(*expanded));
     const nesso::core::QueryTokens query_tokens = nesso::core::TokenizeQuery(request.query);
     const nesso::core::QueryClass query_class = nesso::core::ClassifyQuery(request.query);
     const EffectiveMode effective = ResolveEffectiveMode(request.mode, query_class);

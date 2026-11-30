@@ -183,9 +183,9 @@ static auto RenderJson(const TextResults &results) -> int
     return 0;
 }
 
-static void RenderTrace(const TextResults &results, bool json)
+static void RenderTrace(const TextResults &results, const TraceResults &followed, bool json)
 {
-    const std::vector<FollowedTrace> &traces = results.trace->traces;
+    const std::vector<FollowedTrace> &traces = followed.traces;
     for (std::size_t index = 0; index < traces.size(); ++index)
     {
         const FollowedTrace &trace = traces[index];
@@ -254,7 +254,7 @@ static auto Render(const TextResults &results, bool json) -> int
     {
         if (results.trace)
         {
-            RenderTrace(results, json);
+            RenderTrace(results, *results.trace, json);
         }
         else if (json)
         {

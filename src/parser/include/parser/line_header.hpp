@@ -54,9 +54,12 @@ struct HeaderFields
     std::string_view process;
     // `ReadHeaderFields` leaves these three empty: only a record's own fields
     // name them (`ApplyJsonHeaderFields`).
+    // The braces let a partial aggregate compile under -Wmissing-field-initializers.
+    // NOLINTBEGIN(readability-redundant-member-init)
     std::string_view service{};
     std::string_view trace_id{};
     std::string_view span_id{};
+    // NOLINTEND(readability-redundant-member-init)
 };
 
 /// Names `HeaderFields` on the same cut as `SplitLogLine`.
