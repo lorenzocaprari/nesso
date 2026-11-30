@@ -212,6 +212,9 @@ void CheckOverlay(const nesso::parser::ParsedChunk &chunk)
     expect(fields.host, chunk.json_headers.host, original.host);
     expect(fields.level, chunk.json_headers.level, original.level);
     expect(fields.process, chunk.json_headers.process, original.process);
+    expect(fields.service, chunk.json_headers.service, original.service);
+    expect(fields.trace_id, chunk.json_headers.trace_id, original.trace_id);
+    expect(fields.span_id, chunk.json_headers.span_id, original.span_id);
 }
 
 void CheckKeptObject(const nlohmann::json &document, const nesso::parser::ParsedChunk &chunk)
@@ -362,13 +365,17 @@ void CheckDetectors(std::string_view bytes)
     }
 }
 
+auto HasHeaderSlot(const nesso::parser::JsonHeaderFields &headers) -> bool
+{
+    return !headers.time.empty() || !headers.host.empty() || !headers.level.empty() || !headers.process.empty() ||
+           !headers.service.empty() || !headers.trace_id.empty() || !headers.span_id.empty();
+}
+
 void CheckPlainChunks(const std::vector<nesso::parser::ParsedChunk> &chunks)
 {
     for (const nesso::parser::ParsedChunk &chunk : chunks)
     {
-        if ((!chunk.store_text && !chunk.lexical_text.empty()) || !chunk.json_headers.time.empty() ||
-            !chunk.json_headers.host.empty() || !chunk.json_headers.level.empty() ||
-            !chunk.json_headers.process.empty())
+        if (!chunk.store_text && (!chunk.lexical_text.empty() || HasHeaderSlot(chunk.json_headers)))
         {
             std::abort();
         }
@@ -385,9 +392,7 @@ void CheckSkippedRecords(const std::filesystem::path &path)
             {
                 return;
             }
-            if (!chunk.text.empty() || !chunk.lexical_text.empty() || !chunk.json_headers.time.empty() ||
-                !chunk.json_headers.host.empty() || !chunk.json_headers.level.empty() ||
-                !chunk.json_headers.process.empty())
+            if (!chunk.text.empty() || !chunk.lexical_text.empty() || HasHeaderSlot(chunk.json_headers))
             {
                 std::abort();
             }

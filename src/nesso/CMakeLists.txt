@@ -9,6 +9,8 @@ add_library(
   nesso_index.cpp
   nesso_overview.cpp
   nesso_search.cpp
+  search_trace.cpp
+  trace_follow.cpp
   model_paths.cpp
   trace.cpp)
 set_target_properties(nesso_lib PROPERTIES OUTPUT_NAME nesso)

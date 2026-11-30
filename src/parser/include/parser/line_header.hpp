@@ -52,6 +52,11 @@ struct HeaderFields
     std::string_view host;
     std::string_view level;
     std::string_view process;
+    // `ReadHeaderFields` leaves these three empty: only a record's own fields
+    // name them (`ApplyJsonHeaderFields`).
+    std::string_view service{};
+    std::string_view trace_id{};
+    std::string_view span_id{};
 };
 
 /// Names `HeaderFields` on the same cut as `SplitLogLine`.

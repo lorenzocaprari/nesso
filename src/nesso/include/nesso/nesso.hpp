@@ -189,6 +189,9 @@ struct GrepRequest
     SearchMode mode = SearchMode::Auto;
     /// One row per masked dedup key. `-k` then counts groups.
     bool group = false;
+    /// 0 lists matches. N follows the traces of the top N hits instead, and
+    /// `top_k` is then N.
+    size_t trace = 0;
     /// Caps for tar and zip bundles. Plain files ignore them.
     nesso::parser::ArchiveLimits archive_limits{};
     /// Not owned. When set, `Grep` reports provisional dense results to it.
@@ -215,6 +218,9 @@ struct SearchRequest
     SearchMode mode = SearchMode::Auto;
     /// One row per masked dedup key. `-k` then counts groups.
     bool group = false;
+    /// 0 lists matches. N follows the traces of the top N hits instead, and
+    /// `top_k` is then N.
+    size_t trace = 0;
 };
 
 struct TextMatch
@@ -229,6 +235,52 @@ struct TextMatch
     std::string mode = "dense";
     std::optional<float> dense;
     std::optional<float> lexical;
+    // The line's own ids, empty when it has none. The braces let a partial
+    // aggregate compile under -Wmissing-field-initializers.
+    // NOLINTBEGIN(readability-redundant-member-init)
+    std::string trace_id{};
+    std::string span_id{};
+    // NOLINTEND(readability-redundant-member-init)
+};
+
+/// One line of a followed trace.
+struct TraceRow
+{
+    std::string source;
+    uint64_t line = 0;
+    bool array_element = false;
+    std::string text;
+    std::string span_id;
+};
+
+/// Every line that shares one trace id, ordered as `FollowTraces` says.
+struct FollowedTrace
+{
+    std::string trace_id;
+    /// Rank of the best hit that has this id, from 1.
+    size_t rank = 0;
+    std::vector<TraceRow> rows{};
+    size_t sources = 0;
+    /// Rows without a timestamp.
+    size_t untimed = 0;
+    /// Rows whose source could not be re-read.
+    size_t unverified = 0;
+};
+
+/// A hit that was not followed.
+struct UnfollowedHit
+{
+    size_t rank = 0;
+    /// Its source could not be re-read, so its id is unknown.
+    bool unavailable = false;
+};
+
+struct TraceResults
+{
+    std::vector<FollowedTrace> traces;
+    std::vector<UnfollowedHit> unfollowed;
+    /// Kept input lines that have no trace id.
+    size_t lines_without_trace = 0;
 };
 
 struct TextResults
@@ -250,6 +302,10 @@ struct TextResults
     /// When true, each match is one masked dedup key and text output prints
     /// `occurrences`.
     bool grouped = false;
+    /// Set when the request asked to follow traces. `matches` then holds the
+    /// hits that were followed from, and is not what is printed.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    std::optional<TraceResults> trace{};
 };
 
 struct IndexSummary

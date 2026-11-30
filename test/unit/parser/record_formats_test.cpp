@@ -6,6 +6,8 @@
 #include <parser/record_formats.hpp>
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -214,9 +216,10 @@ TEST_CASE("each OpenTelemetry log record is one numbered element", "[formats]")
         CHECK(chunks[0].byte_length == line.size());
         CHECK(chunks[0].lexical_text.starts_with("body first"));
         CHECK(chunks[0].lexical_text.contains("severityText ERROR"));
-        CHECK(chunks[0].lexical_text.contains("resource.attributes.value.stringValue checkout"));
+        CHECK(chunks[0].lexical_text.contains("service.name checkout"));
         CHECK(chunks[0].lexical_text.contains("scope.name app"));
-        CHECK(chunks[0].json_headers.level.empty());
+        CHECK(chunks[0].json_headers.level == "ERROR");
+        CHECK(chunks[0].json_headers.service == "checkout");
         CHECK(chunks[1].skipped);
         CHECK(chunks[2].skipped);
         CHECK(chunks[3].skipped);
@@ -541,4 +544,146 @@ TEST_CASE("input read before these formats is unchanged", "[formats][unchanged]"
         CHECK(Texts(array) == std::vector<std::string>{"plain"});
         CHECK(Records(dir.Write("empty.json", "[]")).empty());
     }
+}
+
+namespace
+{
+
+// One OpenTelemetry line with one record. `record` is the fields before `body`.
+auto OtelLine(const std::string &resource, const std::string &record) -> std::string
+{
+    return R"({"resourceLogs":[{)" + resource + R"("scopeLogs":[{"logRecords":[{)" + record +
+           R"("body":{"stringValue":"m"}}]}]}]})";
+}
+
+auto OnlyRecord(const std::string &line) -> ParsedChunk
+{
+    const TempDir dir;
+    auto chunks = Records(dir.Write("one.jsonl", line));
+    REQUIRE(chunks.size() == 1);
+    return chunks.front();
+}
+
+} // namespace
+
+TEST_CASE("OpenTelemetry fields name the header slots", "[formats][fields]")
+{
+    const ParsedChunk chunk = OnlyRecord(
+        OtelLine(R"("resource":{"attributes":[{"key":"service.name","value":{"stringValue":"checkout"}},)"
+                 R"({"key":"host.name","value":{"stringValue":"web-1"}}]},)",
+                 R"("timeUnixNano":"1700000000000000000","severityNumber":17,"severityText":"Fatal",)"
+                 R"("traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7",)"
+                 R"("attributes":[{"key":"http.status_code","value":{"intValue":"500"}},)"
+                 R"({"key":"body","value":{"boolValue":true}},{"key":"tags","value":{"arrayValue":{"values":[]}}},)"
+                 R"({"value":{"stringValue":"nameless"}},{"key":"unset"},7],)"));
+    CHECK(chunk.json_headers.service == "checkout");
+    CHECK(chunk.json_headers.host == "web-1");
+    CHECK(chunk.json_headers.level == "Fatal");
+    CHECK(chunk.json_headers.trace_id == "4bf92f3577b34da6a3ce929d0e0e4736");
+    CHECK(chunk.json_headers.span_id == "00f067aa0ba902b7");
+    CHECK(chunk.json_headers.time == "1700000000000000000");
+    CHECK(chunk.json_headers.process.empty());
+    for (const char *piece : {"service.name checkout", "host.name web-1", "http.status_code 500",
+                              "attributes.body true", "trace_id 4bf92f3577b34da6a3ce929d0e0e4736",
+                              "span_id 00f067aa0ba902b7", "attributes.value.stringValue nameless", "attributes 7"})
+    {
+        CAPTURE(piece, chunk.lexical_text);
+        CHECK(chunk.lexical_text.contains(piece));
+    }
+    CHECK_FALSE(chunk.lexical_text.contains("traceId"));
+    CHECK_FALSE(chunk.lexical_text.contains("resource"));
+}
+
+TEST_CASE("missing and partial OpenTelemetry fields leave slots empty", "[formats][fields]")
+{
+    for (const std::string &resource :
+         {std::string{}, std::string{R"("resource":7,)"}, std::string{R"("resource":{"attributes":5},)"},
+          std::string{R"("resource":{"attributes":[{"key":"service.name","value":{"intValue":"1"}},)"
+                      R"({"key":"host.name"},{"key":"other","value":{"stringValue":"x"}},3]},)"}})
+    {
+        const ParsedChunk chunk =
+            OnlyRecord(OtelLine(resource, R"("traceId":"00000000000000000000000000000000","spanId":"",)"
+                                          R"("timeUnixNano":"0","observedTimeUnixNano":12,)"));
+        CAPTURE(resource);
+        CHECK(chunk.json_headers.service.empty());
+        CHECK(chunk.json_headers.host.empty());
+        CHECK(chunk.json_headers.level.empty());
+        CHECK(chunk.json_headers.trace_id.empty());
+        CHECK(chunk.json_headers.span_id.empty());
+        CHECK(chunk.json_headers.time == "12");
+        CHECK_FALSE(chunk.lexical_text.contains("trace_id"));
+    }
+    CHECK(OnlyRecord(OtelLine("", R"("timeUnixNano":"soon",)")).json_headers.time.empty());
+    CHECK(OnlyRecord(OtelLine("", R"("timeUnixNano":-4,)")).json_headers.time.empty());
+}
+
+TEST_CASE("severityNumber names the level when severityText is absent", "[formats][fields]")
+{
+    for (const auto &[number, level] : std::vector<std::pair<std::string, std::string>>{{"-1", ""},
+                                                                                        {"0", ""},
+                                                                                        {"1", "TRACE"},
+                                                                                        {"4", "TRACE"},
+                                                                                        {"5", "DEBUG"},
+                                                                                        {"8", "DEBUG"},
+                                                                                        {"9", "INFO"},
+                                                                                        {"12", "INFO"},
+                                                                                        {"13", "WARN"},
+                                                                                        {"16", "WARN"},
+                                                                                        {"17", "ERROR"},
+                                                                                        {"20", "ERROR"},
+                                                                                        {"21", "FATAL"},
+                                                                                        {"24", "FATAL"},
+                                                                                        {"25", ""},
+                                                                                        {"2.5", ""},
+                                                                                        {R"("9")", ""}})
+    {
+        CAPTURE(number);
+        CHECK(OnlyRecord(OtelLine("", R"("severityText":"","severityNumber":)" + number + ",")).json_headers.level ==
+              level);
+    }
+}
+
+TEST_CASE("journald fields name the header slots", "[formats][fields]")
+{
+    const auto read = [](const char *text) -> nesso::parser::JsonHeaderFields
+    { return nesso::parser::ReadJournalHeaderFields(nlohmann::json::parse(text)); };
+
+    const auto full = read(R"({"_HOSTNAME":"db-1","_SYSTEMD_UNIT":"pg.service","SYSLOG_IDENTIFIER":"postgres",)"
+                           R"("PRIORITY":"3","__REALTIME_TIMESTAMP":"17"})");
+    CHECK(full.host == "db-1");
+    CHECK(full.service == "pg.service");
+    CHECK(full.process == "postgres");
+    CHECK(full.level == "ERR");
+    CHECK(full.time == "17");
+    CHECK(read(R"({"SYSLOG_IDENTIFIER":"postgres"})").service == "postgres");
+    CHECK(read(R"({"_HOSTNAME":["a","b"]})").host.empty());
+    const std::array<std::string_view, 8> names{"EMERG", "ALERT", "CRIT", "ERR", "WARNING", "NOTICE", "INFO", "DEBUG"};
+    for (std::size_t priority = 0; priority < names.size(); ++priority)
+    {
+        CHECK(nesso::parser::ReadJournalHeaderFields({{"PRIORITY", std::to_string(priority)}}).level ==
+              names.at(priority));
+    }
+    for (const char *junk :
+         {R"({"PRIORITY":"8"})", R"({"PRIORITY":"/"})", R"({"PRIORITY":"11"})", R"({"PRIORITY":3})", R"({})"})
+    {
+        CAPTURE(junk);
+        CHECK(read(junk).level.empty());
+    }
+}
+
+TEST_CASE("each journald and container source carries its slots", "[formats][fields]")
+{
+    const TempDir dir;
+    for (const char *name : {"journal.json", "journal.export"})
+    {
+        CAPTURE(name);
+        const auto chunks = Records(dir.Write(name, Fixture(name)));
+        REQUIRE_FALSE(chunks.empty());
+        CHECK(chunks[0].json_headers.service == "app.service");
+        CHECK(chunks[0].json_headers.time == "1700000000000000");
+    }
+    const auto docker = Records(dir.Write("docker.log", Fixture("docker-json.log")));
+    CHECK(docker.front().json_headers.time == "2026-01-02T03:04:05.000000001Z");
+    const auto cri = Records(dir.Write("cri.log", Fixture("cri.log")));
+    CHECK(cri.front().json_headers.time == "2026-01-02T03:04:05.000000001Z");
 }

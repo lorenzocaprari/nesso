@@ -67,6 +67,38 @@ static auto PositiveCount() -> CLI::Validator
                           "POSITIVE", "positive integer"};
 }
 
+static constexpr const char *TRACE_HELP = "Print every line that shares a trace_id with the top N hits "
+                                          "(--trace=N, default 1) instead of the matches";
+static constexpr std::size_t MAX_TRACE_HITS = 1000;
+
+static auto TraceHitCount() -> CLI::Validator
+{
+    return CLI::Validator{[](std::string &value) -> std::string
+                          {
+                              std::size_t parsed = 0;
+                              const char *const first = std::to_address(value.begin());
+                              const char *const last = std::to_address(value.end());
+                              const std::from_chars_result result = std::from_chars(first, last, parsed);
+                              if (result.ec != std::errc{} || result.ptr != last || parsed == 0 ||
+                                  parsed > MAX_TRACE_HITS)
+                              {
+                                  return std::string{"takes a hit count from 1 to 1000"};
+                              }
+                              return std::string{};
+                          },
+                          "HITS", "hit count from 1 to 1000"};
+}
+
+static void AddTraceOption(CLI::App *command, std::size_t &trace, CLI::Option *top_k, CLI::Option *group)
+{
+    command->add_option("--trace", trace, TRACE_HELP)
+        ->expected(0, 1)
+        ->default_str("1")
+        ->check(TraceHitCount())
+        ->excludes(top_k)
+        ->excludes(group);
+}
+
 static constexpr const char *MODEL_DIR_HELP = "Directory containing model.onnx and vocab.txt. "
                                               "Default: NESSO_MODEL_DIR, ./models, XDG data, /usr/share/nesso";
 
@@ -166,6 +198,7 @@ struct TextOptions
     bool json = false;
     bool group = false;
     bool provisional = false;
+    std::size_t trace = 0;
     const CLI::Option *provisional_opt = nullptr;
     size_t threads = 0;
     std::string mode = "auto";
@@ -266,12 +299,14 @@ static auto AddGrepSubcommand(CLI::App &app, TextOptions &text) -> TextSubcomman
     cmd->add_option("query", text.query, "Natural-language query")->required();
     cmd->add_option("files", text.files, TEXT_FILES_HELP)->required()->expected(1, -1)->check(InputFile());
     cmd->add_option("--json-field", text.json_field, "JSON object field to read")->default_val("message");
-    cmd->add_option("-k,--top-k", text.top_k, "Maximum number of matches to return, or groups with --group")
-        ->default_val(5)
-        ->check(PositiveCount());
+    auto *top_k =
+        cmd->add_option("-k,--top-k", text.top_k, "Maximum number of matches to return, or groups with --group")
+            ->default_val(5)
+            ->check(PositiveCount());
     cmd->add_flag("--quiet", text.quiet, "Suppress interactive progress output");
     cmd->add_flag("--json", text.json, "Print one JSON object per match");
-    cmd->add_flag("--group", text.group, "Print one row per masked dedup group");
+    auto *group = cmd->add_flag("--group", text.group, "Print one row per masked dedup group");
+    AddTraceOption(cmd, text.trace, top_k, group);
     text.provisional_opt = cmd->add_flag("--provisional,!--no-provisional", text.provisional,
                                          "Show the running dense top-k while embedding. Default on a terminal");
     cmd->add_option("--mode", text.mode, "Ranking mode: auto, hybrid, dense, or lexical")
@@ -303,11 +338,13 @@ static auto AddSearchSubcommand(CLI::App &app, TextOptions &text) -> TextSubcomm
     auto *cmd = app.add_subcommand("search", "Semantic search of a corpus file. Prints matches only.");
     cmd->add_option("query", text.query, "Natural-language query")->required();
     cmd->add_option("-i,--index", text.index, "Corpus file to search")->required()->check(CLI::ExistingFile);
-    cmd->add_option("-k,--top-k", text.top_k, "Maximum number of matches to return, or groups with --group")
-        ->default_val(5)
-        ->check(PositiveCount());
+    auto *top_k =
+        cmd->add_option("-k,--top-k", text.top_k, "Maximum number of matches to return, or groups with --group")
+            ->default_val(5)
+            ->check(PositiveCount());
     cmd->add_flag("--json", text.json, "Print one JSON object per match");
-    cmd->add_flag("--group", text.group, "Print one row per masked dedup group");
+    auto *group = cmd->add_flag("--group", text.group, "Print one row per masked dedup group");
+    AddTraceOption(cmd, text.trace, top_k, group);
     cmd->add_option("--mode", text.mode, "Ranking mode: auto, hybrid, dense, or lexical")
         ->default_val("auto")
         ->check(CLI::IsMember({"auto", "hybrid", "dense", "lexical"}));
@@ -382,6 +419,7 @@ static auto MakeParsedCommand(const CLI::App &grep_cmd, const CLI::App &index_cm
                                                                            .json = text.json,
                                                                            .mode = ParseSearchMode(text.mode),
                                                                            .group = text.group,
+                                                                           .trace = text.trace,
                                                                            .archive_limits = text.grep_archive_limits,
                                                                            .observer = nullptr},
                                                     .provisional = provisional}};
@@ -401,7 +439,8 @@ static auto MakeParsedCommand(const CLI::App &grep_cmd, const CLI::App &index_cm
                                                   .top_k = text.top_k,
                                                   .json = text.json,
                                                   .mode = ParseSearchMode(text.mode),
-                                                  .group = text.group}};
+                                                  .group = text.group,
+                                                  .trace = text.trace}};
 }
 
 auto ParseCommandLine(int argc, char **argv) -> std::expected<ParsedCommand, int>
@@ -439,6 +478,12 @@ auto ParseCommandLine(int argc, char **argv) -> std::expected<ParsedCommand, int
     if (overview->parsed())
     {
         return MakeOverviewCommand(text);
+    }
+
+    if (text.trace != 0 && text.provisional && grep.cmd->parsed())
+    {
+        std::cerr << "--trace excludes --provisional\n";
+        return std::unexpected(2);
     }
 
     const CLI::Option *threads_opt = grep.threads_opt;

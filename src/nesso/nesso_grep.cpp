@@ -7,6 +7,7 @@
 #include <nesso/nesso.hpp>
 
 #include <nesso/trace.hpp>
+#include <nesso/trace_follow.hpp>
 #include <nesso_detail.hpp>
 
 #include <core/bm25.hpp>
@@ -149,6 +150,10 @@ struct GrepEmbedState
     bool several_sources = false;
     std::string first_source;
     size_t batch = 0;
+    // The lines that have a trace or span id, in ordinal order. Source and text
+    // are filled only when the request follows traces. `source_of` runs parallel.
+    std::vector<TraceLine> traced;
+    std::vector<std::uint32_t> source_of;
 };
 } // namespace
 
@@ -171,6 +176,16 @@ static auto Kept(const GrepEmbedState &state) -> const std::vector<GrepWaiting> 
 static auto LineText(const GrepEmbedState &state, const GrepWaiting &item) -> std::string_view
 {
     return item.own_text ? std::string_view{item.text} : state.distinct.Text(item.distinct_id);
+}
+
+static void Annotate(const GrepEmbedState &state, TextMatch &match, uint64_t ordinal)
+{
+    const auto found = std::ranges::lower_bound(state.traced, ordinal, {}, &TraceLine::ordinal);
+    if (found != state.traced.end() && found->ordinal == ordinal)
+    {
+        match.trace_id = found->trace_id;
+        match.span_id = found->span_id;
+    }
 }
 
 static auto BetterGrepCandidate(const GrepCandidate &left, const GrepCandidate &right) -> bool
@@ -259,6 +274,7 @@ static void ReportProvisional(GrepEmbedState &state)
         candidate.match.occurrences = state.distinct.Occurrences(candidate.distinct_id);
         candidate.match.mode = "dense";
         candidate.match.dense = candidate.score;
+        Annotate(state, candidate.match, candidate.index);
         results.matches.push_back(std::move(candidate.match));
     }
     state.observer->OnProvisional(results, state.lines_done, state.scanned->chunks);
@@ -314,6 +330,24 @@ static void IngestGrepChunk(GrepEmbedState &state, GrepSourceCursor &cursor, nes
     }
     ++state.window_lines[window];
     UpdatePromise(state, state.promise[window], chunk.text, nesso::parser::LexicalInput(chunk));
+
+    if (!chunk.json_headers.trace_id.empty() || !chunk.json_headers.span_id.empty())
+    {
+        TraceLine traced{.ordinal = state.ordinal,
+                         .trace_id = std::move(chunk.json_headers.trace_id),
+                         .span_id = std::move(chunk.json_headers.span_id),
+                         .time = ParseTraceTime(chunk.json_headers.time),
+                         .source = {},
+                         .line = chunk.line_number,
+                         .array_element = chunk.array_element,
+                         .text = {}};
+        if (state.request->trace != 0)
+        {
+            traced.text = chunk.text;
+            state.source_of.push_back(cursor.source_id);
+        }
+        state.traced.push_back(std::move(traced));
+    }
 
     const std::uint32_t occurrence = state.distinct.Occurrences(entry_id);
     const bool dense_candidate = state.request->group ? occurrence == 1 : occurrence <= state.request->top_k;
@@ -460,6 +494,7 @@ static auto DenseGrepResults(GrepEmbedState &state, TextResults results) -> Text
         candidate.match.occurrences = state.distinct.Occurrences(candidate.distinct_id);
         candidate.match.mode = "dense";
         candidate.match.dense = candidate.score;
+        Annotate(state, candidate.match, candidate.index);
         results.matches.push_back(std::move(candidate.match));
     }
     return results;
@@ -663,8 +698,36 @@ static auto MaterializeGrepHits(const GrepEmbedState &state, std::span<const Gre
         {
             match.lexical = hit.lexical;
         }
+        Annotate(state, match, hit.ordinal);
         results.matches.push_back(std::move(match));
     }
+    return results;
+}
+
+// Follows the traces of the hits in `results`, which are in rank order.
+static auto FollowGrepTraces(GrepEmbedState &state, TextResults results) -> TextResults
+{
+    if (state.request->trace == 0)
+    {
+        return results;
+    }
+    std::vector<TraceAnchor> anchors;
+    anchors.reserve(results.matches.size());
+    for (const TextMatch &match : results.matches)
+    {
+        anchors.push_back({.trace_id = match.trace_id});
+    }
+    size_t with_trace = 0;
+    for (size_t index = 0; index < state.traced.size(); ++index)
+    {
+        TraceLine &line = state.traced[index];
+        line.source = state.sources[state.source_of[index]];
+        if (!line.trace_id.empty())
+        {
+            ++with_trace;
+        }
+    }
+    results.trace = FollowTraces(anchors, state.traced, static_cast<size_t>(state.ordinal) - with_trace);
     return results;
 }
 
@@ -744,6 +807,10 @@ auto Nesso::Grep(const GrepRequest &input) const -> std::expected<TextResults, E
     }
     GrepRequest request = input;
     request.files = std::move(*expanded);
+    if (request.trace != 0)
+    {
+        request.top_k = request.trace;
+    }
     const nesso::core::QueryTokens query_tokens = nesso::core::TokenizeQuery(request.query);
     const nesso::core::QueryClass query_class = nesso::core::ClassifyQuery(request.query);
     const EffectiveMode effective = ResolveEffectiveMode(request.mode, query_class);
@@ -796,7 +863,7 @@ auto Nesso::Grep(const GrepRequest &input) const -> std::expected<TextResults, E
         if (lexical.effective == EffectiveMode::Lexical)
         {
             scan_done.Fire();
-            return RankFromBm25(state, query_tokens, lexical);
+            return FollowGrepTraces(state, RankFromBm25(state, query_tokens, lexical));
         }
         if (const auto loaded = load_model(); !loaded)
         {
@@ -826,9 +893,9 @@ auto Nesso::Grep(const GrepRequest &input) const -> std::expected<TextResults, E
 
     if (!need_lexical)
     {
-        return DenseGrepResults(state, EmptyGrepResults(state, request.group));
+        return FollowGrepTraces(state, DenseGrepResults(state, EmptyGrepResults(state, request.group)));
     }
-    return RankLexicalGrep(state, query_tokens, effective);
+    return FollowGrepTraces(state, RankLexicalGrep(state, query_tokens, effective));
 }
 
 } // namespace nesso

@@ -187,6 +187,16 @@ struct EmbedProgressSpan
 [[nodiscard]] auto BetterHit(float left_score, uint64_t left_index, float right_score, uint64_t right_index) noexcept
     -> bool;
 
+/// Sets `trace_id` and `span_id` of `matches[i]` from a fresh parse of the
+/// source of corpus line `ordinals[i]`. Only lines whose terms can name a trace
+/// id are read again.
+void AnnotateTraceIds(const nesso::core::MappedCorpus &corpus, std::span<const size_t> ordinals,
+                      std::span<TextMatch> matches);
+
+/// Follows the traces of the hit lines `hits`, in rank order, across the corpus.
+[[nodiscard]] auto FollowCorpusTraces(const nesso::core::MappedCorpus &corpus, std::span<const size_t> hits)
+    -> TraceResults;
+
 template <typename E>
 [[nodiscard]] auto TextFailure(ErrorKind kind, E cause, const LineCounts &counts) -> std::unexpected<Error>
 {

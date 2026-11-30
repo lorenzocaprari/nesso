@@ -3,6 +3,8 @@
 
 #include <parser/record_formats.hpp>
 
+#include <parser/json_fields.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -258,6 +260,216 @@ struct OtelContext
 };
 } // namespace
 
+static auto NonEmptyString(const nlohmann::json &object, const char *key) -> std::string
+{
+    return StringMember(object, key).value_or(std::string{});
+}
+
+// The scalar an OpenTelemetry `AnyValue` holds, or the value itself for an
+// array, a key-value list, bytes, or another shape.
+static auto AnyValueScalar(const nlohmann::json &value) -> const nlohmann::json &
+{
+    if (value.is_object() && value.size() == 1)
+    {
+        for (const char *key : {"stringValue", "intValue", "doubleValue", "boolValue"})
+        {
+            const auto found = value.find(key);
+            if (found != value.end() && found->is_primitive())
+            {
+                return *found;
+            }
+        }
+    }
+    return value;
+}
+
+// A second value under one name makes an array, which BM25 reads under the
+// same path.
+static void AddNamed(nlohmann::json &fields, const std::string &name, nlohmann::json value)
+{
+    const auto found = fields.find(name);
+    if (found == fields.end())
+    {
+        fields[name] = std::move(value);
+        return;
+    }
+    if (!found->is_array())
+    {
+        *found = nlohmann::json::array({std::move(*found)});
+    }
+    found->push_back(std::move(value));
+}
+
+// Moves each `{"key", "value"}` entry of `owner.attributes` to `fields[key]`,
+// so BM25 sees `service.name checkout`. Other entries stay where they are.
+static void HoistAttributes(nlohmann::json &owner, nlohmann::json &hoisted)
+{
+    if (!owner.is_object() || !HasArray(owner, "attributes"))
+    {
+        return;
+    }
+    nlohmann::json rest = nlohmann::json::array();
+    for (const auto &entry : owner.at("attributes"))
+    {
+        const std::string name = entry.is_object() ? NonEmptyString(entry, "key") : std::string{};
+        if (name.empty())
+        {
+            rest.push_back(entry);
+            continue;
+        }
+        const auto value = entry.find("value");
+        // `body` is the message's own name, which the flattening skips.
+        AddNamed(hoisted, name == "body" ? std::string{"attributes.body"} : name,
+                 value == entry.end() ? nlohmann::json{} : AnyValueScalar(*value));
+    }
+    if (rest.empty())
+    {
+        owner.erase("attributes");
+        return;
+    }
+    owner["attributes"] = std::move(rest);
+}
+
+// The string value of attribute `name`, empty when absent or not a string.
+static auto AttributeString(const nlohmann::json &owner, std::string_view name) -> std::string
+{
+    if (!owner.is_object() || !HasArray(owner, "attributes"))
+    {
+        return {};
+    }
+    for (const auto &entry : owner.at("attributes"))
+    {
+        if (!entry.is_object() || NonEmptyString(entry, "key") != name)
+        {
+            continue;
+        }
+        const auto value = entry.find("value");
+        if (value != entry.end())
+        {
+            std::string text = NonEmptyString(*value, "stringValue");
+            if (!text.empty())
+            {
+                return text;
+            }
+        }
+    }
+    return {};
+}
+
+// A trace or span id. Empty, and all zeros (the W3C invalid id), are absent.
+static auto OtelId(const nlohmann::json &log_record, const char *key) -> std::string
+{
+    std::string id = NonEmptyString(log_record, key);
+    if (id.find_first_not_of('0') == std::string::npos)
+    {
+        return {};
+    }
+    return id;
+}
+
+static auto SeverityName(const nlohmann::json &log_record) -> std::string
+{
+    std::string text = NonEmptyString(log_record, "severityText");
+    if (!text.empty())
+    {
+        return text;
+    }
+    const auto number = log_record.find("severityNumber");
+    if (number == log_record.end() || !number->is_number_integer())
+    {
+        return {};
+    }
+    // Each severity covers four numbers, from TRACE at 1 to FATAL at 24.
+    static constexpr std::array<std::string_view, 6> NAMES{"TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"};
+    static constexpr int64_t PER_NAME = 4;
+    const auto value = number->get<int64_t>();
+    if (value < 1 || value > static_cast<int64_t>(NAMES.size()) * PER_NAME)
+    {
+        return {};
+    }
+    return std::string{NAMES.at(static_cast<std::size_t>((value - 1) / PER_NAME))};
+}
+
+// Nanoseconds as a decimal string. OTLP JSON writes a string, and a number is
+// also accepted. 0 means unknown.
+static auto OtelNanos(const nlohmann::json &log_record, const char *key) -> std::string
+{
+    const auto found = log_record.find(key);
+    if (found == log_record.end())
+    {
+        return {};
+    }
+    std::string text;
+    if (found->is_string())
+    {
+        text = found->get<std::string>();
+    }
+    else if (found->is_number_unsigned())
+    {
+        text = found->dump();
+    }
+    if (!std::ranges::all_of(text, IsDigit) || text.find_first_not_of('0') == std::string::npos)
+    {
+        return {};
+    }
+    return text;
+}
+
+static auto OtelHeaders(const nlohmann::json &log_record, const nlohmann::json &resource) -> JsonHeaderFields
+{
+    JsonHeaderFields headers;
+    headers.service = AttributeString(resource, "service.name");
+    headers.host = AttributeString(resource, "host.name");
+    if (!log_record.is_object())
+    {
+        return headers;
+    }
+    headers.level = SeverityName(log_record);
+    headers.trace_id = OtelId(log_record, "traceId");
+    headers.span_id = OtelId(log_record, "spanId");
+    headers.time = OtelNanos(log_record, "timeUnixNano");
+    if (headers.time.empty())
+    {
+        headers.time = OtelNanos(log_record, "observedTimeUnixNano");
+    }
+    return headers;
+}
+
+// The BM25 shape of one log record's fields: attributes under their own names,
+// and `trace_id` / `span_id`.
+static void ShapeOtelFields(nlohmann::json &fields, const JsonHeaderFields &headers)
+{
+    nlohmann::json hoisted = nlohmann::json::object();
+    HoistAttributes(fields, hoisted);
+    for (const char *owner : {"resource", "scope"})
+    {
+        const auto found = fields.find(owner);
+        if (found == fields.end())
+        {
+            continue;
+        }
+        HoistAttributes(*found, hoisted);
+        if (found->is_object() && found->empty())
+        {
+            fields.erase(owner);
+        }
+    }
+    fields.erase("traceId");
+    fields.erase("spanId");
+    if (!headers.trace_id.empty())
+    {
+        AddNamed(hoisted, "trace_id", headers.trace_id);
+    }
+    if (!headers.span_id.empty())
+    {
+        AddNamed(hoisted, "span_id", headers.span_id);
+    }
+    for (auto &item : hoisted.items())
+    {
+        AddNamed(fields, item.key(), std::move(item.value()));
+    }
+}
+
 static auto OtelRecord(const nlohmann::json &log_record, const OtelContext &context) -> FormatRecord
 {
     FormatRecord record{.text = std::nullopt, .fields = nlohmann::json::object(), .field = "body"};
@@ -279,6 +491,8 @@ static auto OtelRecord(const nlohmann::json &log_record, const OtelContext &cont
     {
         record.fields["scope"] = context.scope;
     }
+    record.headers = OtelHeaders(log_record, context.resource);
+    ShapeOtelFields(record.fields, record.headers);
     return record;
 }
 
@@ -319,6 +533,27 @@ static auto ForEachOtelRecord(const nlohmann::json &object, const std::function<
     return visited;
 }
 
+auto ReadJournalHeaderFields(const nlohmann::json &fields) -> JsonHeaderFields
+{
+    static constexpr std::array<std::string_view, 8> PRIORITIES{"EMERG",   "ALERT",  "CRIT", "ERR",
+                                                                "WARNING", "NOTICE", "INFO", "DEBUG"};
+    JsonHeaderFields headers;
+    headers.host = NonEmptyString(fields, "_HOSTNAME");
+    headers.process = NonEmptyString(fields, "SYSLOG_IDENTIFIER");
+    headers.service = NonEmptyString(fields, "_SYSTEMD_UNIT");
+    if (headers.service.empty())
+    {
+        headers.service = headers.process;
+    }
+    const std::string priority = NonEmptyString(fields, "PRIORITY");
+    if (priority.size() == 1 && priority.front() >= '0' && priority.front() <= '7')
+    {
+        headers.level = PRIORITIES.at(static_cast<std::size_t>(priority.front() - '0'));
+    }
+    headers.time = NonEmptyString(fields, "__REALTIME_TIMESTAMP");
+    return headers;
+}
+
 auto ForEachJsonRecord(const nlohmann::json &object, RecordFormat format,
                        const std::function<void(FormatRecord)> &visit) -> bool
 {
@@ -333,6 +568,14 @@ auto ForEachJsonRecord(const nlohmann::json &object, RecordFormat format,
     const bool docker = format == RecordFormat::DockerJson;
     const char *field = docker ? "log" : "MESSAGE";
     FormatRecord record{.text = StringMember(object, field), .fields = object, .field = field};
+    if (docker)
+    {
+        record.headers.time = NonEmptyString(object, "time");
+    }
+    else
+    {
+        record.headers = ReadJournalHeaderFields(object);
+    }
     // The Docker daemon keeps the newline that ended the container's line.
     if (docker && record.text && record.text->ends_with('\n'))
     {

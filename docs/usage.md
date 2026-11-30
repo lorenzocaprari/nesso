@@ -120,7 +120,20 @@ nesso reads OpenTelemetry, container, and journald exports. It recognizes them f
 | Kubernetes CRI | `2026-01-02T03:04:05.123456789Z stdout F payload` | the payload |
 
 - The message is what is embedded, printed, stored, and written as `--json` `text`, with the header cut described above applied to it. It is truncated at 4096 code points like a line.
-- BM25 also indexes the record's other fields, flattened like the other fields of a JSON object. For OpenTelemetry those include the record's `resource` and `scope`. For CRI, BM25 indexes the whole line. No field is read as a time, host, level, or process.
+- BM25 also indexes the record's other fields, flattened like the other fields of a JSON object. For OpenTelemetry those include the record's `resource` and `scope`. For CRI, BM25 indexes the whole line.
+- OpenTelemetry attributes (resource, scope, and log record) are indexed under their own names, so `service.name checkout` and `host.name web-1` are terms. A string, integer, double, or boolean value is indexed as written; an array or key-value list stays nested under the name. `traceId` and `spanId` are indexed as `trace_id` and `span_id`; an empty or all-zero id is left out.
+- Some fields of a record are also read as its time, service, host, level, process, trace id, and span id. Only strings count unless the table says otherwise. These slots are not printed except as listed under [Follow a trace](#follow-a-trace), and there are no filter flags for them.
+
+| Slot | OpenTelemetry | journald | Docker, CRI |
+| --- | --- | --- | --- |
+| time | `timeUnixNano`, else `observedTimeUnixNano` (decimal string or integer, not 0) | `__REALTIME_TIMESTAMP` | `time`, or the leading timestamp |
+| service | resource attribute `service.name` | `_SYSTEMD_UNIT`, else `SYSLOG_IDENTIFIER` | |
+| host | resource attribute `host.name` | `_HOSTNAME` | |
+| level | `severityText`, else `severityNumber` (1-4 TRACE, 5-8 DEBUG, 9-12 INFO, 13-16 WARN, 17-20 ERROR, 21-24 FATAL) | `PRIORITY` 0-7 (EMERG, ALERT, CRIT, ERR, WARNING, NOTICE, INFO, DEBUG) | |
+| process | | `SYSLOG_IDENTIFIER` | |
+| trace id, span id | `traceId`, `spanId` | | |
+
+  The container `stream` field fills no slot.
 - A source that is not recognized is read exactly as before. In a `.json` or `.jsonl` source, a top-level object that has the `--json-field` string still prints that string. `--json-field` is not looked up inside the log records of an OpenTelemetry object. A record that does not match the recognized format is also read as before.
 - In a source read as lines (`.log`, no extension, stdin), a recognized Docker, journald JSON, or CRI record prints its message instead of the raw line. `--json-field` does not apply to those sources.
 - A record without a string message, such as a `MESSAGE` that `journalctl -o json` writes as a byte array or an OpenTelemetry body that is not a string, is skipped as missing the field. A blank message is skipped as empty.
@@ -130,6 +143,25 @@ nesso reads OpenTelemetry, container, and journald exports. It recognizes them f
 - A `.json` file that holds one export record per line, such as a Collector file or `journalctl -o json` output saved under that name, is read line by line.
 - A journald export is read as one under any name, `.json` and `.jsonl` included.
 - `.zst` files are not decompressed. Pipe them in, for example `zstd -dc journal.log.zst | nesso grep "disk full" -`.
+
+## Follow a trace
+
+`--trace` on `grep` and `search` ranks as usual, then prints every line that shares a trace id with the top hit, instead of the matches. `--trace=N` (or `--trace N`) follows the traces of the top N hits, 1 to 1000. Write the number with `=`, or put a bare `--trace` after the files: `--trace app.log` reads `app.log` as the number and exits 2.
+
+```bash
+nesso grep "payment timeout" checkout.jsonl gateway.jsonl --trace
+nesso search "payment timeout" -i corpus.nesso --trace=3
+```
+
+- Trace ids come from OpenTelemetry records. The trace covers every file and source of the run or the corpus, so the services may be in different files.
+- Lines are ordered by timestamp, then input order. Lines without a timestamp follow the timed ones. A record that was skipped (for example a body that is not a string) is not listed.
+- Each distinct trace is printed once, under `trace ID (rank R):`, where R is the rank of its best hit. Rows are `SOURCE:line N: TEXT` (`element N` for OpenTelemetry) with no score; the source is printed as for match rows.
+- With `--json`, each row is one object with the keys `schema_version` (2), `record` (`trace_line`), `trace` (1-based), `rank`, `position`, `source`, `kind`, `line`, `text`, `trace_id`, and `span_id` (`null` when absent).
+- stderr names each hit that has no trace id, and for each trace gives the number of lines and sources and how many lines of the input have no trace id and were not considered.
+- The command exits 1 when none of the hits has a trace id. `--trace` cannot be combined with `-k`, `--group`, or `--provisional`.
+- `search` finds a trace's lines through the BM25 postings, whatever `--mode` is, and reads their sources again to confirm each id and read its time. A corpus without postings exits 2. Lines whose source cannot be re-read (stdin, an archive member, a changed or missing file) are listed last from the stored text, and stderr counts them as unverified. A hit from such a source cannot be followed from. A gzip file is read again and its lines are matched by record number and text.
+
+Match records of `grep --json` and `search --json` add `trace_id` and `span_id` after `lexical` when the line has them. `search` reads the source again to get them, so a line whose source cannot be re-read has neither.
 
 ## Limits and memory
 

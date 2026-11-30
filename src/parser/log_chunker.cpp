@@ -265,6 +265,7 @@ static void ConsumeFormatRecord(FormatRecord record, ParsedChunk loc, size_t max
     loc.text = std::move(*record.text);
     LimitValue(loc.text, max_line_length, stats);
     loc.lexical_text = FlattenJsonLexicalText(record.fields, record.field, loc.text);
+    loc.json_headers = std::move(record.headers);
     consume(std::move(loc));
 }
 
@@ -289,6 +290,8 @@ static void ConsumeCri(std::string_view line, std::string_view payload, ParsedCh
     loc.text = std::string{payload};
     LimitValue(loc.text, max_line_length, stats);
     loc.lexical_text = std::string{line.substr(0, line.size() - payload.size())} + loc.text;
+    // `ParseCriLine` matched, so the timestamp ends at the first space.
+    loc.json_headers.time = std::string{line.substr(0, line.find(' '))};
     consume(std::move(loc));
 }
 
@@ -332,7 +335,11 @@ static auto ReadJournalExportStream(std::istream &input, size_t max_line_length,
             ConsumeSkipped(stats, SkipReason::Malformed, std::move(loc), consume);
             continue;
         }
-        ConsumeFormatRecord({.text = std::move(record.message), .fields = std::move(record.fields), .field = "MESSAGE"},
+        JsonHeaderFields headers = ReadJournalHeaderFields(record.fields);
+        ConsumeFormatRecord({.text = std::move(record.message),
+                             .fields = std::move(record.fields),
+                             .field = "MESSAGE",
+                             .headers = std::move(headers)},
                             std::move(loc), max_line_length, stats, consume);
     }
     if (input.bad() || !input.eof())

@@ -913,8 +913,9 @@ auto Nesso::Search(const SearchRequest &request) const -> std::expected<TextResu
         return std::unexpected(std::move(error));
     };
 
-    if (const auto lexical_ready =
-            RequireLexicalReady(corpus->GetLexicalStatus(), corpus->CorpusLexicalTermsVersion(), request.mode);
+    // Following a trace reads the postings, in every mode.
+    if (const auto lexical_ready = RequireLexicalReady(corpus->GetLexicalStatus(), corpus->CorpusLexicalTermsVersion(),
+                                                       request.trace != 0 ? SearchMode::Lexical : request.mode);
         !lexical_ready)
     {
         Error error = lexical_ready.error();
@@ -962,20 +963,38 @@ auto Nesso::Search(const SearchRequest &request) const -> std::expected<TextResu
     }
     effective = MaybeLexicalFallback(effective, bm25.scores, lexical_fallback);
 
-    const std::vector<RankedLine> ranked = SelectSearchRanked(
-        *corpus, dense.scores, bm25, query_tokens,
-        {.effective = effective, .top_k = request.top_k, .threads = threads, .group = request.group});
+    const std::vector<RankedLine> ranked =
+        SelectSearchRanked(*corpus, dense.scores, bm25, query_tokens,
+                           {.effective = effective,
+                            .top_k = request.trace != 0 ? request.trace : request.top_k,
+                            .threads = threads,
+                            .group = request.group});
     if (ranked.empty())
     {
         return fail(ErrorKind::NoMatches, ErrorCause::None);
     }
 
-    return MaterializeSearchMatches(*corpus, ranked, line_meta.occurrences,
-                                    {.multiple_sources = line_meta.multiple_sources,
-                                     .policy_mismatch = policy_mismatch,
-                                     .lexical_fallback = lexical_fallback,
-                                     .group = request.group},
-                                    EffectiveModeName(effective), std::move(source_warnings));
+    TextResults results = MaterializeSearchMatches(*corpus, ranked, line_meta.occurrences,
+                                                   {.multiple_sources = line_meta.multiple_sources,
+                                                    .policy_mismatch = policy_mismatch,
+                                                    .lexical_fallback = lexical_fallback,
+                                                    .group = request.group},
+                                                   EffectiveModeName(effective), std::move(source_warnings));
+    std::vector<size_t> ordinals;
+    ordinals.reserve(ranked.size());
+    for (const RankedLine &hit : ranked)
+    {
+        ordinals.push_back(static_cast<size_t>(hit.ordinal));
+    }
+    if (request.trace != 0)
+    {
+        results.trace = detail::FollowCorpusTraces(*corpus, ordinals);
+    }
+    else if (request.json)
+    {
+        detail::AnnotateTraceIds(*corpus, ordinals, results.matches);
+    }
+    return results;
 }
 
 } // namespace nesso

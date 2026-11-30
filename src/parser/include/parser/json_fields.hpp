@@ -14,11 +14,13 @@
 namespace nesso::parser
 {
 
-/// Top-level JSON strings for the four `HeaderFields` slots.
+/// Strings a record names for the `HeaderFields` slots.
 ///
-/// A slot is empty when that key is missing, not a string, or an empty string.
-/// Nested keys, numbers, booleans, null, and arrays do not fill a slot.
-/// `ReadHeaderFields` does not read these. `ApplyJsonHeaderFields` points a
+/// `ReadJsonHeaderFields` fills `time`, `host`, `level`, and `process` from
+/// top-level strings of a JSON object: a slot is empty when that key is missing,
+/// not a string, or an empty string, and nested keys, numbers, booleans, null,
+/// and arrays do not fill it. An export format fills the slots from its own
+/// fields (`record_formats.hpp`). `ReadHeaderFields` does not read these. `ApplyJsonHeaderFields` points a
 /// non-empty slot at this storage, which must outlive the views.
 struct JsonHeaderFields
 {
@@ -28,6 +30,9 @@ struct JsonHeaderFields
     std::string host{};
     std::string level{};
     std::string process{};
+    std::string service{};
+    std::string trace_id{};
+    std::string span_id{};
     // NOLINTEND(readability-redundant-member-init)
 };
 

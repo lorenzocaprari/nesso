@@ -108,3 +108,18 @@ TEST_CASE("a JSON level overlays HeaderFields without a second cut", "[json_fiel
     CHECK(untouched.level == "ERROR");
     CHECK(untouched.host == named.host);
 }
+
+TEST_CASE("service and trace slots come only from a record's own fields", "[json_fields][parser][Unit]")
+{
+    HeaderFields fields = ReadHeaderFields("Jun 14 15:16:01 combo ERROR cron[12]: job failed");
+    CHECK(fields.service.empty());
+    ApplyJsonHeaderFields(fields, JsonHeaderFields{});
+    CHECK(fields.trace_id.empty());
+    CHECK(fields.span_id.empty());
+    const JsonHeaderFields json{.service = "checkout", .trace_id = "abc", .span_id = "def"};
+    ApplyJsonHeaderFields(fields, json);
+    CHECK(fields.service == "checkout");
+    CHECK(fields.trace_id == "abc");
+    CHECK(fields.span_id == "def");
+    CHECK(fields.level == "ERROR");
+}
