@@ -71,7 +71,7 @@ The view is on when stderr is a terminal, `TERM` is set and is not `dumb`, and `
 
 ## Version
 
-`nesso --version` reports the package version. Builds from an untagged commit also include `+g` and the first 12 characters of its commit SHA, for example `0.3.1+g0123456789ab`. A build from its matching `vX.Y.Z` release tag reports only `X.Y.Z`.
+`nesso --version` reports the package version. Builds from an untagged commit also include `+g` and the first 12 characters of its commit SHA, for example `0.4.0+g0123456789ab`. A build from its matching `vX.Y.Z` release tag reports only `X.Y.Z`.
 
 ## Threads
 
