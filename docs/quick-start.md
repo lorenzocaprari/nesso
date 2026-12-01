@@ -126,4 +126,4 @@ Directories, symlinks, hard links, other non-regular members, and binary members
 
 ## Next
 
-The full input contract is in [Usage](usage.md).
+The full input contract is in [Usage](usage.md). Export commands for OpenTelemetry, journald, Docker, Kubernetes, and other stacks are in [Recipes](recipes.md).

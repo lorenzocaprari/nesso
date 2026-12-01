@@ -109,7 +109,7 @@ For a short sosreport or tarball triage path, see [Quick start](quick-start.md).
 
 ## Export formats
 
-nesso reads OpenTelemetry, container, and journald exports. It recognizes them from the content, not the file name, so there is no flag. Each source (a file, a rotated file, a `.gz`, an archive member, or stdin) is recognized from its first nonblank record.
+nesso reads OpenTelemetry, container, and journald exports. Export-and-search commands for common stacks are in [Recipes](recipes.md). It recognizes them from the content, not the file name, so there is no flag. Each source (a file, a rotated file, a `.gz`, an archive member, or stdin) is recognized from its first nonblank record.
 
 | Format | Recognized by | Message |
 | --- | --- | --- |
