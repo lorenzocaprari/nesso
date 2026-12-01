@@ -13,6 +13,11 @@ target_link_libraries(nesso_fuzz_archive_source PRIVATE nesso_options
 add_executable(nesso_fuzz_corpus fuzz_corpus.cpp)
 target_link_libraries(nesso_fuzz_corpus PRIVATE nesso_options nesso_core)
 
+# The protocol layer and the stdio loop with a stub host: no model, no ONNX
+# Runtime.
+add_executable(nesso_fuzz_mcp fuzz_mcp.cpp)
+target_link_libraries(nesso_fuzz_mcp PRIVATE nesso_options nesso_mcp)
+
 add_executable(nesso_generate_corpus_seeds generate_corpus_seeds.cpp)
 target_link_libraries(nesso_generate_corpus_seeds
                       PRIVATE nesso_options nesso_core nesso_parser)

@@ -178,10 +178,12 @@ static constexpr const char *HELP_FOOTER = "Examples:\n"
                                            "  nesso index -o corpus.nesso app.log\n"
                                            "  nesso search \"payment timeout\" -i corpus.nesso\n"
                                            "  nesso overview app.log --by new\n"
+                                           "  nesso mcp   (experimental; started by an MCP client, see docs/usage.md)\n"
                                            "\n"
                                            "Exit codes: 0 matches printed or corpus written;\n"
                                            "1 nothing to search or index; 2 error.\n"
-                                           "overview: 0 event types printed; 1 nothing to list; 2 error.";
+                                           "overview: 0 event types printed; 1 nothing to list; 2 error.\n"
+                                           "mcp: 0 stdin closed; 2 protocol or I/O failure.";
 
 namespace
 {
@@ -371,6 +373,16 @@ static auto AddOverviewSubcommand(CLI::App &app, TextOptions &text) -> CLI::App 
     return cmd;
 }
 
+// Process-level options only. The query and the files come with each tool call.
+static auto AddMcpSubcommand(CLI::App &app, TextOptions &text) -> TextSubcommand
+{
+    auto *cmd = app.add_subcommand("mcp", "Experimental: serve tools over MCP on stdin and stdout. See docs/usage.md.");
+    return TextSubcommand{
+        .cmd = cmd,
+        .threads_opt = cmd->add_option("--threads", text.threads, THREADS_HELP)->check(MakeThreadCountValidator()),
+        .model_dir_opt = cmd->add_option("--model-dir", text.model_dir, MODEL_DIR_HELP)};
+}
+
 static auto MakeOverviewCommand(const TextOptions &text) -> ParsedCommand
 {
     return ParsedCommand{.config = Config{},
@@ -465,6 +477,7 @@ auto ParseCommandLine(int argc, char **argv) -> std::expected<ParsedCommand, int
     const TextSubcommand index = AddIndexSubcommand(app, text);
     const TextSubcommand search = AddSearchSubcommand(app, text);
     const CLI::App *overview = AddOverviewSubcommand(app, text);
+    const TextSubcommand mcp = AddMcpSubcommand(app, text);
 
     try
     {
@@ -498,11 +511,20 @@ auto ParseCommandLine(int argc, char **argv) -> std::expected<ParsedCommand, int
         threads_opt = search.threads_opt;
         model_dir_opt = search.model_dir_opt;
     }
+    else if (mcp.cmd->parsed())
+    {
+        threads_opt = mcp.threads_opt;
+        model_dir_opt = mcp.model_dir_opt;
+    }
 
     const auto threads = ResolveThreads(*threads_opt, text.threads);
     if (!threads)
     {
         return std::unexpected(threads.error());
+    }
+    if (mcp.cmd->parsed())
+    {
+        return ParsedCommand{.config = ConfigFrom(*model_dir_opt, text, *threads), .request = McpCommand{}};
     }
     return MakeParsedCommand(*grep.cmd, *index.cmd, *model_dir_opt, text, *threads);
 }

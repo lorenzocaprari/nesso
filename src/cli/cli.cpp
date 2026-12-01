@@ -6,6 +6,9 @@
 #include <cli/check_stdout.hpp>
 #include <cli/cli.hpp>
 #include <cli/live_view.hpp>
+#include <cli/mcp_protocol.hpp>
+#include <cli/mcp_serve.hpp>
+#include <cli/mcp_tools.hpp>
 #include <cli/render_json.hpp>
 #include <cli/render_text.hpp>
 
@@ -17,11 +20,16 @@
 #include <iostream>
 #include <memory>
 #include <print>
+#include <signal.h> // NOLINT(modernize-deprecated-headers): SIGPIPE is POSIX, not in <csignal>.
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <unistd.h>
 #include <vector>
+
+#ifndef NESSO_VERSION
+#define NESSO_VERSION "0.0.0"
+#endif
 
 namespace nesso::cli
 {
@@ -407,6 +415,16 @@ auto Execute(const Nesso & /*nesso*/, const OverviewCommand &command) -> int
 {
     const auto outcome = Overview(command.request);
     return outcome ? Render(*outcome, command.json) : RenderError(outcome.error(), FailureStatus(outcome.error()));
+}
+
+auto Execute(const Nesso &nesso, const McpCommand & /*command*/) -> int
+{
+    // A client that went away closes the pipe. That must be a failed write and
+    // exit 2, not a SIGPIPE.
+    static_cast<void>(::signal(SIGPIPE, SIG_IGN));
+    NessoToolHost host{nesso};
+    McpServer server{host, NESSO_VERSION};
+    return Serve(std::cin, std::cout, std::cerr, server);
 }
 
 } // namespace nesso::cli

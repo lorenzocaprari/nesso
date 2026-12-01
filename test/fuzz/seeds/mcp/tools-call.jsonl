@@ -1,0 +1,4 @@
+1{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"echo","arguments":{"query":"payment timeout","files":["app.log"],"top_k":3}}}
+{"jsonrpc":"2.0","id":"a","method":"tools/call","params":{"name":"bad","arguments":{}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"missing"}}
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"echo","arguments":[1]}}

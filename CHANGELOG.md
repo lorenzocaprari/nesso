@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `nesso mcp` (experimental) serves `overview`, `grep`, and `search` as tools over the Model Context Protocol (revision 2025-11-25), for an agent client that starts it as a subprocess. It speaks newline-delimited JSON-RPC on stdin and stdout only: no daemon, no port, no network listener. Stdout carries only protocol messages, and each tool result is the `--json` rows of the command (`schema_version` 2). The tools are read-only and there is no `index` tool, so run `nesso index` first for `search`. It takes `--model-dir` and `--threads`, exits 0 when stdin ends, and exits 2 when reading stdin or writing stdout fails. Tool names and arguments may change in a later minor release. See [docs/usage.md](docs/usage.md#mcp-server-experimental) and ADR 0009.
+
 ## [0.4.0] - 2026-12-01
 
 ### Added

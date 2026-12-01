@@ -1,5 +1,5 @@
 #!/bin/bash -eu
-# Parser, tokenizer, archive reader, and corpus reader. A full `conan install`
+# Parser, tokenizer, archive reader, corpus reader, and MCP protocol layer. A full `conan install`
 # also builds onnxruntime (boost, protobuf, eigen, ...) and the project
 # CMakeLists requires CMake >= 4.2 while base-builder ships 3.29.
 # nlohmann_json 3.11.3 is header-only and is the only dependency the tokenizer
@@ -153,6 +153,16 @@ flags="${CXXFLAGS:-} -std=c++26 -DNESSO_LIBFUZZER -U_LIBCPP_HARDENING_MODE -D_LI
   ${LIB_FUZZING_ENGINE} \
   -o "${OUT}/nesso_fuzz_corpus"
 
+# MCP protocol layer and stdio loop, with a stub tool host. Only nlohmann_json
+# (the header set up above) is needed: no model, no ONNX Runtime.
+"${CXX}" ${flags} \
+  -I"${root}/src/cli/include" \
+  "${root}/src/cli/mcp_protocol.cpp" \
+  "${root}/src/cli/mcp_serve.cpp" \
+  "${root}/test/fuzz/fuzz_mcp.cpp" \
+  ${LIB_FUZZING_ENGINE} \
+  -o "${OUT}/nesso_fuzz_mcp"
+
 python3 - "${root}/test/fuzz/seeds/parser" "${OUT}/nesso_fuzz_parser_seed_corpus.zip" <<'PY'
 import sys
 import zipfile
@@ -176,6 +186,17 @@ with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as archive:
 PY
 
 python3 - "${root}/test/fuzz/seeds/corpus" "${OUT}/nesso_fuzz_corpus_seed_corpus.zip" <<'PY'
+import sys
+import zipfile
+from pathlib import Path
+
+src, dest = Path(sys.argv[1]), Path(sys.argv[2])
+with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+    for path in sorted(item for item in src.iterdir() if item.is_file()):
+        archive.write(path, arcname=path.name)
+PY
+
+python3 - "${root}/test/fuzz/seeds/mcp" "${OUT}/nesso_fuzz_mcp_seed_corpus.zip" <<'PY'
 import sys
 import zipfile
 from pathlib import Path
