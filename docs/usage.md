@@ -112,7 +112,7 @@ Each result is a list of text blocks, one per row, each exactly a line of the co
 | `grep` | `query` and `files` (required), `top_k` (5), `mode` (`auto`, `hybrid`, `dense`, `lexical`), `group`, `json_field`, `trace` (1 to 1000) | match records, as `grep --json`; `trace_line` records with `trace` |
 | `search` | `query` and `index` (required), `top_k` (5), `mode`, `group`, `trace` | as `grep` |
 
-Argument names are the flag names with `_` for `-`. `top_k` has no server-side maximum, as for `-k`. `trace` cannot be combined with `top_k` or `group`, as for `--trace`. `-` (stdin) is not accepted as a file, because stdin carries the protocol. Archive limits keep their defaults. An unknown argument is an error result.
+Argument names are the flag names with `_` for `-`. `top_k` is at most 1000 rows (a larger value is an error result), which the CLI `-k` does not limit. `trace` follows at most 1000 hits, but returns every line of each trace. `trace` cannot be combined with `top_k` or `group`, as for `--trace`. `-` (stdin) is not accepted as a file, because stdin carries the protocol. Archive limits keep their defaults. An unknown argument is an error result.
 
 Every tool is read-only: it reads the files it is given and writes nothing. There is no `index` tool. `search` needs a corpus that you wrote before, with `nesso index -o corpus.nesso FILES`. The server is not sandboxed: a tool call can read any file the user running it can read, so rely on your client's tool approval.
 

@@ -208,10 +208,10 @@ TEST_CASE("bad overview arguments are error outcomes that name the problem", "[m
     CHECK(first_row(R"({"files":["-"]})") == "files cannot be - : stdin carries the MCP messages");
     CHECK(first_row(R"({"files":["/no/such/nesso/file.log"]})") == "file does not exist: /no/such/nesso/file.log");
     CHECK(first_row("{" + files + R"(,"mode":"dense"})") == "unknown argument: mode");
-    CHECK(first_row("{" + files + R"(,"top_k":0})") == "top_k must be a positive integer");
-    CHECK(first_row("{" + files + R"(,"top_k":-1})") == "top_k must be a positive integer");
-    CHECK(first_row("{" + files + R"(,"top_k":1.5})") == "top_k must be a positive integer");
-    CHECK(first_row("{" + files + R"(,"top_k":"3"})") == "top_k must be a positive integer");
+    CHECK(first_row("{" + files + R"(,"top_k":0})") == "top_k must be an integer from 1 to 1000");
+    CHECK(first_row("{" + files + R"(,"top_k":-1})") == "top_k must be an integer from 1 to 1000");
+    CHECK(first_row("{" + files + R"(,"top_k":1.5})") == "top_k must be an integer from 1 to 1000");
+    CHECK(first_row("{" + files + R"(,"top_k":"3"})") == "top_k must be an integer from 1 to 1000");
     CHECK(first_row("{" + files + R"(,"by":"old"})") == "by must be one of: rare, new");
     CHECK(first_row("{" + files + R"(,"by":3})") == "by must be a non-empty string");
     CHECK(first_row("{" + files + R"(,"json_field":""})") == "json_field must be a non-empty string");
@@ -464,4 +464,40 @@ TEST_CASE("a deeply nested argument is an argument error, not a crash", "[mcp_to
     CHECK(outcome.is_error);
     REQUIRE(outcome.rows.size() == 1);
     CHECK(outcome.rows[0] == "query is required and must be a string");
+}
+
+TEST_CASE("top_k is capped, and the schemas say so", "[mcp_tools]")
+{
+    Fixture fixture;
+    const std::string log = fixture.dir.Write("app.log", "payment timeout on node 1\ndisk sda is healthy\n");
+    const std::string files = R"("files":[)" + Quoted(log) + "]";
+    static_assert(nesso::cli::MAX_TOOL_TOP_K == 1000);
+
+    for (const nesso::cli::McpToolSpec &tool : fixture.host.Tools())
+    {
+        const Json properties = Json::parse(tool.input_schema)["properties"];
+        CHECK(properties["top_k"]["maximum"] == nesso::cli::MAX_TOOL_TOP_K);
+    }
+
+    const auto at_cap = fixture.Call("overview", "{" + files + R"(,"top_k":1000})");
+    CHECK_FALSE(at_cap.is_error);
+    const auto grep_at_cap =
+        fixture.Call("grep", R"({"query":"payment","mode":"lexical",)" + files + R"(,"top_k":1000})");
+    CHECK_FALSE(grep_at_cap.is_error);
+
+    for (const std::string_view tool : {"overview", "grep"})
+    {
+        std::string arguments = "{";
+        arguments += tool == "grep" ? R"("query":"payment",)" : "";
+        arguments += files;
+        arguments += R"(,"top_k":1001})";
+        const auto over = fixture.Call(tool, arguments);
+        CHECK(over.is_error);
+        CHECK(over.rows == std::vector<std::string>{"top_k must be an integer from 1 to 1000"});
+    }
+    const auto search = fixture.Call("search", R"({"query":"x","index":"corpus.nesso","top_k":1001})");
+    CHECK(search.is_error);
+    CHECK(search.rows == std::vector<std::string>{"top_k must be an integer from 1 to 1000"});
+    const auto huge = fixture.Call("overview", "{" + files + R"(,"top_k":18446744073709551615})");
+    CHECK(huge.is_error);
 }
