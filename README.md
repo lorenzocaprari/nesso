@@ -71,6 +71,8 @@ line 552: 3.4186: Oct  7 05:07:28 web-02 app[7872]: write /var/lib/app/queue.db:
 
 `--json` on `grep` and `search` prints one JSON object per match instead of these text lines. The keys, and how to pipe them, are in the quick start's [shell output](docs/quick-start.md#shell-output) section. `index` does not accept `--json`. `grep` and `search` default to `--mode auto`.
 
+An agent client can start `nesso mcp` as a subprocess and call `overview`, `grep`, and `search` as tools over stdin and stdout, with no port and no network. It is experimental; see [MCP server](docs/usage.md#mcp-server-experimental).
+
 ## Install
 
 Ubuntu 22.04+, Debian 12+, and RHEL/Rocky 9, amd64/x86_64 or arm64/aarch64. The `.deb` and `.rpm` install `/usr/bin/nesso` and the MiniLM files in `/usr/share/nesso`.

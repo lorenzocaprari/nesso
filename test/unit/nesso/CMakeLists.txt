@@ -111,6 +111,27 @@ add_test(NAME thread_count_test COMMAND thread_count_test)
 target_link_libraries(thread_count_test PRIVATE nesso_options nesso_cli
                                                 Catch2::Catch2WithMain)
 
+add_executable(mcp_protocol_test mcp_protocol_test.cpp)
+add_test(NAME mcp_protocol_test COMMAND mcp_protocol_test)
+target_link_libraries(mcp_protocol_test PRIVATE nesso_mcp
+                                                Catch2::Catch2WithMain)
+
+add_executable(mcp_serve_test mcp_serve_test.cpp)
+add_test(NAME mcp_serve_test COMMAND mcp_serve_test)
+target_link_libraries(mcp_serve_test PRIVATE nesso_mcp Catch2::Catch2WithMain)
+
+add_executable(mcp_tools_test mcp_tools_test.cpp)
+add_test(NAME mcp_tools_test COMMAND mcp_tools_test)
+target_link_libraries(
+  mcp_tools_test PRIVATE nesso_options nesso_cli nesso_embed nesso_core
+                         Catch2::Catch2WithMain)
+# Catch2 checks add uncoverable branches. The library code these call stays in
+# the floor.
+set_property(
+  TARGET mcp_protocol_test mcp_serve_test mcp_tools_test
+  PROPERTY CXX_COMPILER_LAUNCHER
+           "${CMAKE_CURRENT_SOURCE_DIR}/strip-coverage-flags")
+
 set_tests_properties(
   model_paths_test
   nesso_facade_test
@@ -128,6 +149,9 @@ set_tests_properties(
   grep_observer_test
   scan_threads_test
   thread_count_test
+  mcp_protocol_test
+  mcp_serve_test
+  mcp_tools_test
   PROPERTIES LABELS unit)
 # ctest -L tsan. The scan uses a stand-in embedder, not an ONNX Runtime session.
 set_property(

@@ -89,6 +89,18 @@ nesso reads OpenTelemetry Collector file JSON, Docker `json-file`, `journalctl -
 * **Corpus.** The format stays v3 and the policy keys do not change. A message that cannot be re-read from its file by range is stored with the existing stored-text flag.
 * **Not covered.** CRI partial lines are not joined, and `.zst` is not decompressed.
 
+## Amendment 2026-12-01 (mcp)
+
+`nesso mcp` is a fifth subcommand. A client starts it as a subprocess to call `overview`, `grep`, and `search` as Model Context Protocol tools (revision 2025-11-25) over stdio. [usage.md](../usage.md#mcp-server-experimental) lists the tools and the protocol behaviour.
+
+* **Options.** Only the process-level `--model-dir` and `--threads` (with `NESSO_MODEL_DIR` and `NESSO_THREADS`). It takes no query and no input files, so any other option or argument is a usage error (exit 2). The model loads on the first tool call that needs it.
+* **Stdout rule.** Unlike the other commands, stdout carries only JSON-RPC 2.0 messages: one per line, UTF-8, no newline inside a message, one response per request and none for a notification. Diagnostics go to stderr. No progress or provisional output is written, and `-` (stdin) is not a valid tool input.
+* **Exit codes.** 0 when stdin ends. 2 for a usage error, or when reading stdin or writing stdout fails. Input with no kept line (exit 1 on the command line) is a failing tool call; a search that ranks nothing is a result with a reason. A failing tool call, bad JSON, an unknown method, and an unknown tool do not end the session: a failing tool is a result with `isError: true`, and the others are JSON-RPC errors.
+* **Rows.** A tool result is one text block per row, each the line the command prints with `--json`, with the same keys in the same order. `schema_version` stays 2; this adds no key and changes no existing record.
+* **Protocol.** Revision 2025-11-25, and 2025-06-18 for a client that asks for it. A message line over 8 MiB gets one error response and is skipped.
+* **Experimental.** The tool names, their arguments, and the result shape are not part of the stable contract above and may change in a later minor release. The subcommand name and its options follow the rules above. Adding it is not breaking.
+* **Read-only.** The tools write nothing. There is no `index` tool; `search` reads a corpus written by `nesso index`. Options considered: an `index` tool that writes one corpus file; read-only tools (chosen). Consequence: an agent cannot build a corpus unless the user runs `index` first. The same inputs, binary, model, and messages print the same bytes ([ADR 0003](0003-byte-identical-determinism.md)), and nothing leaves the machine ([ADR 0005](0005-offline-local-data.md)).
+
 ## Pros and Cons of the Options
 
 ### JSON Lines: one object per match, each with `schema_version`

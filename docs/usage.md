@@ -61,6 +61,75 @@ A text row cites the type's first line and its line count: `SOURCE:line N (COUNT
 
 `overview` exits 0 when it prints rows, 1 when no line is kept, and 2 on a usage, parse, or archive error, or past 1,000,000 distinct event types. The same inputs print the same bytes on every run.
 
+## MCP server (experimental)
+
+`nesso mcp` lets an agent client call `overview`, `grep`, and `search` as tools over the [Model Context Protocol](https://modelcontextprotocol.io/specification/2025-11-25). The client starts `nesso mcp` as a subprocess and talks to it on stdin and stdout. There is no daemon, no port, no network listener, and no HTTP. It is offline like every other command.
+
+**Experimental.** The tool names, their arguments, and the shape of their results may change in a later minor release. The stable command-line contract of [ADR 0009](adr/0009-command-line-contract-and-json-lines.md) does not cover them yet. The rows inside a result are the `--json` rows of the commands, with their own `schema_version` (2).
+
+`nesso mcp` takes only process-level options: `--model-dir` and `--threads`, with the same defaults, `NESSO_MODEL_DIR`, and `NESSO_THREADS` as the other commands. It takes no query and no input files; the model loads on the first `grep` or `search` call, and `overview` never loads it. Any other option or argument exits 2.
+
+### Client configuration
+
+The `command` is the nesso binary and `args` is `["mcp"]`. In Claude Code:
+
+```bash
+claude mcp add nesso -- nesso mcp
+```
+
+or in a project's `.mcp.json`; Cursor (`.cursor/mcp.json`) and Claude Desktop (`claude_desktop_config.json`) use the same `mcpServers` shape:
+
+```json
+{
+  "mcpServers": {
+    "nesso": {
+      "command": "nesso",
+      "args": ["mcp", "--model-dir", "/usr/share/nesso"]
+    }
+  }
+}
+```
+
+A relative path in a tool call resolves against the working directory the client gave the process. Use absolute paths when you are not sure what it is.
+
+### Stdio behaviour
+
+- One JSON-RPC 2.0 message per line, UTF-8, `\n`-terminated, with no newline inside a message. A trailing `\r` and blank lines are ignored. A message that spans two lines is two parse errors.
+- Stdout carries only these messages. Diagnostics go to stderr. No progress or provisional output is written in this mode.
+- Protocol revision `2025-11-25`. A client that asks for `2025-06-18` gets that; any other revision gets `2025-11-25`. The server declares the `tools` capability only: no resources, prompts, sampling, or elicitation. It answers `initialize`, `ping`, `tools/list`, and `tools/call`, and accepts `notifications/initialized`. `tools/list` and `tools/call` before `initialize` are errors.
+- Bad JSON is error `-32700` with a null `id`. A message that is not one object (a batch included) is `-32600`, an unknown method is `-32601`, and an unknown tool or malformed `params` is `-32602`. A tool that cannot run, such as a missing file, a bad argument, or a model that does not load, is a normal result with `"isError": true` and the reason as text. The server keeps going after every one of these.
+- A line over 8 MiB gets one `-32600` response and is skipped.
+- A tool call runs to completion on the single input loop: there is no cancellation and no timeout, and the server answers nothing else until it ends. The first `grep` or `search` call also loads the model, so raise your client's tool timeout.
+- The same binary, model, and messages print the same bytes. Ranking does not depend on `--threads`.
+
+### Tools
+
+Each result is a list of text blocks, one per row, each exactly a line of the command's `--json` output. A call that ranks nothing (no match, or no hit with a `trace_id`) is not an error: its one block gives the reason. Input with no kept line is an error result (`isError: true`), with its reason as the one block.
+
+| Tool | Arguments | Rows |
+| --- | --- | --- |
+| `overview` | `files` (required, array), `top_k` (20), `by` (`rare` or `new`), `json_field` | `event_type` records, as `overview --json` |
+| `grep` | `query` and `files` (required), `top_k` (5), `mode` (`auto`, `hybrid`, `dense`, `lexical`), `group`, `json_field`, `trace` (1 to 1000) | match records, as `grep --json`; `trace_line` records with `trace` |
+| `search` | `query` and `index` (required), `top_k` (5), `mode`, `group`, `trace` | as `grep` |
+
+Argument names are the flag names with `_` for `-`. `top_k` has no server-side maximum, as for `-k`. `trace` cannot be combined with `top_k` or `group`, as for `--trace`. `-` (stdin) is not accepted as a file, because stdin carries the protocol. Archive limits keep their defaults. An unknown argument is an error result.
+
+Every tool is read-only: it reads the files it is given and writes nothing. There is no `index` tool. `search` needs a corpus that you wrote before, with `nesso index -o corpus.nesso FILES`. The server is not sandboxed: a tool call can read any file the user running it can read, so rely on your client's tool approval.
+
+### Try it by hand
+
+```bash
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}' \
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"overview","arguments":{"files":["app.log"]}}}' |
+  nesso mcp
+```
+
+### Exit codes
+
+`nesso mcp` exits 0 when stdin ends, and 2 on a usage error or when reading stdin or writing stdout fails. `nesso mcp --help` prints the help and exits 0 without reading stdin.
+
 ## Provisional results
 
 `grep` reads its input once, then embeds it one window of 1024 distinct lines at a time, the most promising window first: windows where a line contains the query (with surrounding quotes removed) come first, then windows whose best line contains more of the query's words, then windows with more lines that occur once, then input order. A window keeps the same lines in the same order as in input order, so every score, and the final output, is the same as when the windows are embedded in input order. While `grep` embeds, it keeps the best dense matches seen so far. On a terminal it draws them on stderr, above the progress line: a header such as `Provisional (dense) top-5 after 2048/9120 lines:`, then one row per match in the text format of the final output, escaped and cut to the terminal width. The block is redrawn after a window of 1024 distinct lines is embedded and the list changed, at most once every 100 ms. Its rows are always dense scores, also under `auto`, `hybrid`, and `lexical`, which rank only at the end. An identifier query under `auto` that has a BM25 hit does not embed, so that run draws no provisional rows and no `Embedded` progress line. When the scan ends, or fails, the block is erased and the progress line is drawn again, so the terminal ends as it does without the view. Stdout gets only the final matches, byte for byte the same.
@@ -174,5 +243,5 @@ Match records of `grep --json` and `search --json` add `trace_id` and `span_id` 
 
 ## What this is not
 
-- Not a hosted service. Text stays on the machine. There is no server, no cloud call, and no API key.
+- Not a hosted service. Text stays on the machine. There is no network server, no cloud call, and no API key. `nesso mcp` talks only over the stdin and stdout of the client that started it.
 - Linux only.

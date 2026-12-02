@@ -7,10 +7,14 @@
 #include <nesso/nesso.hpp>
 #include <nesso/overview.hpp>
 
+#include <cstddef>
 #include <optional>
 
 namespace nesso::cli
 {
+
+/// Most hits `--trace` follows.
+inline constexpr std::size_t MAX_TRACE_HITS = 1000;
 
 /// A `grep` request and the CLI choice of provisional output.
 struct GrepCommand
@@ -27,6 +31,11 @@ struct OverviewCommand
     bool json = false;
 };
 
+/// `mcp`: serve MCP over stdin and stdout. Takes no input files and no query.
+struct McpCommand
+{
+};
+
 /// Runs one request through the facade and renders the outcome. Returns the
 /// process exit code.
 [[nodiscard]] auto Execute(const Nesso &nesso, const GrepCommand &command) -> int;
@@ -34,6 +43,10 @@ struct OverviewCommand
 [[nodiscard]] auto Execute(const Nesso &nesso, const SearchRequest &request) -> int;
 /// Does not use `nesso`, so no model is loaded.
 [[nodiscard]] auto Execute(const Nesso &nesso, const OverviewCommand &command) -> int;
+/// Reads JSON-RPC lines from stdin until it ends and writes only JSON-RPC lines
+/// to stdout. Returns 0 when stdin ends, 2 on a read or write failure. The model
+/// loads on the first tool call that needs it.
+[[nodiscard]] auto Execute(const Nesso &nesso, const McpCommand &command) -> int;
 
 } // namespace nesso::cli
 
