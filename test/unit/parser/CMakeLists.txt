@@ -1,6 +1,7 @@
 add_executable(log_chunker_test log_chunker_test.cpp corpus_records_test.cpp)
 add_executable(json_fields_test json_fields_test.cpp)
 add_executable(template_mask_test template_mask_test.cpp)
+add_executable(privacy_mask_test privacy_mask_test.cpp)
 add_executable(line_header_test line_header_test.cpp)
 add_executable(line_structure_test line_structure_test.cpp)
 add_executable(record_formats_test record_formats_test.cpp)
@@ -30,6 +31,13 @@ target_link_libraries(template_mask_test PRIVATE nesso_options nesso_parser
 # through the instrumented nesso_parser library.
 target_compile_options(template_mask_test PRIVATE -fno-profile-arcs
                                                   -fno-test-coverage)
+add_test(NAME privacy_mask_test COMMAND privacy_mask_test)
+target_link_libraries(privacy_mask_test PRIVATE nesso_options nesso_parser
+                                                Catch2::Catch2WithMain)
+# Harness stays out of the coverage floor. privacy_mask.cpp is still measured
+# through the instrumented nesso_parser library.
+target_compile_options(privacy_mask_test PRIVATE -fno-profile-arcs
+                                                 -fno-test-coverage)
 add_test(NAME line_header_test COMMAND line_header_test)
 target_link_libraries(line_header_test PRIVATE nesso_options nesso_parser
                                                Catch2::Catch2WithMain)
@@ -71,6 +79,7 @@ set_tests_properties(
   log_chunker_test
   json_fields_test
   template_mask_test
+  privacy_mask_test
   line_header_test
   line_structure_test
   record_formats_test

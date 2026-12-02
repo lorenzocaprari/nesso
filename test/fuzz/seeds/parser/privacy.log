@@ -1,0 +1,3 @@
+2026-12-02T10:00:00Z dn228 sshd[4242]: accepted login for alice@example.org from 10.0.0.7
+mail from bob.smith+tag@mail.example.org to <*>@<*> failed; a@b@c q@.a@b ..x@y.z.
+login postgres@db as user=alice on db-primary id 123e4567-e89b-12d3-a456-426614174000

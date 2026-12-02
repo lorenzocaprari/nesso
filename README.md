@@ -71,6 +71,8 @@ line 552: 3.4186: Oct  7 05:07:28 web-02 app[7872]: write /var/lib/app/queue.db:
 
 `--json` on `grep` and `search` prints one JSON object per match instead of these text lines. The keys, and how to pipe them, are in the quick start's [shell output](docs/quick-start.md#shell-output) section. `index` does not accept `--json`. `grep` and `search` default to `--mode auto`.
 
+`--privacy` on `grep`, `search`, and `overview` prints masked templates (`<*>`) instead of IP addresses, ids, host names, and email addresses, so you can share event types and counts without the values; see [privacy mode](docs/usage.md#privacy-mode).
+
 An agent client can start `nesso mcp` as a subprocess and call `overview`, `grep`, and `search` as tools over stdin and stdout, with no port and no network. It is experimental; see [MCP server](docs/usage.md#mcp-server-experimental).
 
 ## Install

@@ -3,6 +3,7 @@
 
 #include <cli/live_view.hpp>
 #include <cli/render_text.hpp>
+#include <cli/value_display.hpp>
 
 #include <nesso/nesso.hpp>
 
@@ -67,7 +68,8 @@ auto CutToColumns(std::string_view text, std::size_t columns) noexcept -> std::s
     return text;
 }
 
-LiveView::LiveView(std::FILE *out, Clock clock, std::size_t width) : out_(out), clock_(std::move(clock)), width_(width)
+LiveView::LiveView(std::FILE *out, Clock clock, std::size_t width, ValueDisplay values)
+    : out_(out), clock_(std::move(clock)), width_(width), values_(values)
 {
 }
 
@@ -102,7 +104,7 @@ void LiveView::OnProvisional(const TextResults &results, size_t lines_done, size
     block.push_back('\n');
     for (const TextMatch &match : results.matches)
     {
-        const std::string row = FormatTextRow(results, match);
+        const std::string row = FormatTextRow(results, match, values_);
         block.append(CutToColumns(row, columns));
         block.push_back('\n');
     }
@@ -123,11 +125,11 @@ void LiveView::OnScanDone() noexcept
     rows_drawn_ = 0;
 }
 
-auto MakeStderrLiveView() -> std::unique_ptr<LiveView>
+auto MakeStderrLiveView(ValueDisplay values) -> std::unique_ptr<LiveView>
 {
     return std::make_unique<LiveView>(
         stderr, [] -> std::chrono::steady_clock::time_point { return std::chrono::steady_clock::now(); },
-        TerminalWidth(STDERR_FILENO));
+        TerminalWidth(STDERR_FILENO), values);
 }
 
 } // namespace nesso::cli

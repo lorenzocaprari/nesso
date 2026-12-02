@@ -4,6 +4,8 @@
 #include "nesso/nesso.hpp"
 #include "nesso/overview.hpp"
 #include <cli/render_json.hpp>
+#include <cli/value_display.hpp>
+#include <parser/privacy_mask.hpp>
 
 #include <cstddef>
 #include <memory>
@@ -37,6 +39,12 @@ static auto DumpString(std::string_view text) -> std::string
     return nlohmann::json(std::string{text}).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
+// The line as printed: as stored, or masked in privacy mode.
+static auto DumpText(std::string_view text, ValueDisplay values) -> std::string
+{
+    return DumpString(values == ValueDisplay::Masked ? nesso::parser::PrivacyMask(text) : std::string{text});
+}
+
 static void AppendOptionalFloat(std::string &out, std::optional<float> value)
 {
     if (!value)
@@ -47,7 +55,7 @@ static void AppendOptionalFloat(std::string &out, std::optional<float> value)
     out.append(FormatScore(*value));
 }
 
-auto RenderMatchJson(const TextMatch &match, std::size_t rank) -> std::string
+auto RenderMatchJson(const TextMatch &match, std::size_t rank, ValueDisplay values) -> std::string
 {
     std::string out;
     out.reserve(match.source.size() + match.text.size() + 128);
@@ -64,7 +72,7 @@ auto RenderMatchJson(const TextMatch &match, std::size_t rank) -> std::string
     out.append(",\"score\":");
     out.append(FormatScore(match.score));
     out.append(",\"text\":");
-    out.append(DumpString(match.text));
+    out.append(DumpText(match.text, values));
     out.append(",\"occurrences\":");
     out.append(std::format("{}", match.occurrences));
     out.append(",\"mode\":");
@@ -73,6 +81,11 @@ auto RenderMatchJson(const TextMatch &match, std::size_t rank) -> std::string
     AppendOptionalFloat(out, match.dense);
     out.append(",\"lexical\":");
     AppendOptionalFloat(out, match.lexical);
+    if (values == ValueDisplay::Masked)
+    {
+        out.push_back('}');
+        return out;
+    }
     if (!match.trace_id.empty())
     {
         out.append(",\"trace_id\":");
@@ -88,9 +101,10 @@ auto RenderMatchJson(const TextMatch &match, std::size_t rank) -> std::string
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): rank and refresh are both counts from 1.
-auto RenderProvisionalMatchJson(const TextMatch &match, std::size_t rank, std::size_t refresh) -> std::string
+auto RenderProvisionalMatchJson(const TextMatch &match, std::size_t rank, std::size_t refresh, ValueDisplay values)
+    -> std::string
 {
-    std::string out = RenderMatchJson(match, rank);
+    std::string out = RenderMatchJson(match, rank, values);
     out.pop_back();
     out.append(R"(,"final":false,"refresh":)");
     out.append(std::format("{}", refresh));
@@ -98,7 +112,8 @@ auto RenderProvisionalMatchJson(const TextMatch &match, std::size_t rank, std::s
     return out;
 }
 
-auto RenderTraceLineJson(const FollowedTrace &trace, std::size_t ordinal, std::size_t position) -> std::string
+auto RenderTraceLineJson(const FollowedTrace &trace, std::size_t ordinal, std::size_t position, ValueDisplay values)
+    -> std::string
 {
     const TraceRow &row = trace.rows[position - 1];
     std::string out;
@@ -118,7 +133,12 @@ auto RenderTraceLineJson(const FollowedTrace &trace, std::size_t ordinal, std::s
     out.append(",\"line\":");
     out.append(std::format("{}", row.line));
     out.append(",\"text\":");
-    out.append(DumpString(row.text));
+    out.append(DumpText(row.text, values));
+    if (values == ValueDisplay::Masked)
+    {
+        out.push_back('}');
+        return out;
+    }
     out.append(",\"trace_id\":");
     out.append(DumpString(trace.trace_id));
     out.append(",\"span_id\":");
@@ -127,7 +147,8 @@ auto RenderTraceLineJson(const FollowedTrace &trace, std::size_t ordinal, std::s
     return out;
 }
 
-auto RenderEventTypeJson(const OverviewResults &results, const EventTypeRow &row, std::size_t rank) -> std::string
+auto RenderEventTypeJson(const OverviewResults &results, const EventTypeRow &row, std::size_t rank, ValueDisplay values)
+    -> std::string
 {
     std::string out;
     out.reserve(row.source.size() + row.text.size() + row.key.size() + 192);
@@ -144,9 +165,9 @@ auto RenderEventTypeJson(const OverviewResults &results, const EventTypeRow &row
     out.append(",\"line\":");
     out.append(std::format("{}", row.line));
     out.append(",\"text\":");
-    out.append(DumpString(row.text));
+    out.append(DumpText(row.text, values));
     out.append(",\"key\":");
-    out.append(DumpString(row.key));
+    out.append(DumpString(values == ValueDisplay::Masked ? nesso::parser::MaskEmails(row.key) : row.key));
     out.append(",\"first_seen\":");
     out.append(std::format("{}", row.first_seen));
     out.append(",\"last_seen\":");

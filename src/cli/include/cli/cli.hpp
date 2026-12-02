@@ -4,6 +4,7 @@
 #ifndef NESSO_CLI_HPP
 #define NESSO_CLI_HPP
 
+#include <cli/value_display.hpp>
 #include <nesso/nesso.hpp>
 #include <nesso/overview.hpp>
 
@@ -22,6 +23,16 @@ struct GrepCommand
     GrepRequest request;
     /// `--provisional` (true), `--no-provisional` (false), or neither.
     std::optional<bool> provisional;
+    /// `Masked` with `--privacy` and no `--reveal-values`.
+    ValueDisplay values = ValueDisplay::Shown;
+};
+
+/// A `search` request and how its rows print values.
+struct SearchCommand
+{
+    SearchRequest request;
+    /// `Masked` with `--privacy` and no `--reveal-values`.
+    ValueDisplay values = ValueDisplay::Shown;
 };
 
 /// An `overview` request and the CLI choice of JSON Lines output.
@@ -29,18 +40,22 @@ struct OverviewCommand
 {
     OverviewRequest request;
     bool json = false;
+    /// `Masked` with `--privacy` and no `--reveal-values`.
+    ValueDisplay values = ValueDisplay::Shown;
 };
 
 /// `mcp`: serve MCP over stdin and stdout. Takes no input files and no query.
 struct McpCommand
 {
+    /// The `privacy` of a tool call that does not pass it. `--no-privacy` makes it false.
+    bool privacy = true;
 };
 
 /// Runs one request through the facade and renders the outcome. Returns the
 /// process exit code.
 [[nodiscard]] auto Execute(const Nesso &nesso, const GrepCommand &command) -> int;
 [[nodiscard]] auto Execute(const Nesso &nesso, const IndexRequest &request) -> int;
-[[nodiscard]] auto Execute(const Nesso &nesso, const SearchRequest &request) -> int;
+[[nodiscard]] auto Execute(const Nesso &nesso, const SearchCommand &command) -> int;
 /// Does not use `nesso`, so no model is loaded.
 [[nodiscard]] auto Execute(const Nesso &nesso, const OverviewCommand &command) -> int;
 /// Reads JSON-RPC lines from stdin until it ends and writes only JSON-RPC lines

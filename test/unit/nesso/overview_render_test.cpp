@@ -4,6 +4,7 @@
 #include <catch2/catch_all.hpp>
 #include <cli/render_json.hpp>
 #include <cli/render_text.hpp>
+#include <cli/value_display.hpp>
 #include <nesso/overview.hpp>
 
 #include <optional>
@@ -127,4 +128,22 @@ TEST_CASE("match json records keep no record key", "[overview][json]")
                                  .dense = std::nullopt,
                                  .lexical = std::nullopt};
     CHECK(!nesso::cli::RenderMatchJson(match, 1).contains("\"record\""));
+}
+
+TEST_CASE("masked event type json prints the template as text and key", "[overview][json][privacy]")
+{
+    const nesso::OverviewResults results = Totals();
+    const nesso::EventTypeRow row{.count = 3,
+                                  .source = "app.log",
+                                  .line = 12,
+                                  .array_element = false,
+                                  .text = "mail to alice@example.org failed 3 times",
+                                  .key = "mail to alice@example.org failed <*> times",
+                                  .first_seen = 7,
+                                  .last_seen = 90};
+    CHECK(
+        nesso::cli::RenderEventTypeJson(results, row, 1, nesso::cli::ValueDisplay::Masked) ==
+        R"({"schema_version":2,"record":"event_type","rank":1,"count":3,"source":"app.log","kind":"line","line":12,"text":"mail to <*> failed <*> times","key":"mail to <*> failed <*> times","first_seen":7,"last_seen":90,"lines":2000,"types":146})");
+    CHECK(nesso::cli::RenderEventTypeJson(results, row, 1, nesso::cli::ValueDisplay::Shown) ==
+          nesso::cli::RenderEventTypeJson(results, row, 1));
 }

@@ -3,6 +3,7 @@
 
 #include <catch2/catch_all.hpp>
 #include <cli/render_json.hpp>
+#include <cli/value_display.hpp>
 
 #include <clocale>
 #include <optional>
@@ -181,4 +182,43 @@ TEST_CASE("a match with ids appends them, and a trace row names its trace", "[js
         nesso::cli::RenderTraceLineJson(trace, 1, 1) ==
         R"({"schema_version":2,"record":"trace_line","trace":1,"rank":2,"position":1,"source":"a","kind":"element","line":3,"text":"x","trace_id":"abc","span_id":"def"})");
     CHECK(nesso::cli::RenderTraceLineJson(trace, 1, 2).ends_with(R"("trace_id":"abc","span_id":null})"));
+}
+
+TEST_CASE("masked json rows print the template and leave out the ids", "[json][privacy]")
+{
+    using nesso::cli::ValueDisplay;
+    nesso::TextMatch match{.source = "a",
+                           .line = 1,
+                           .score = 1.0F,
+                           .text = "login alice@example.org from 10.0.0.7 on dn228",
+                           .array_element = false,
+                           .occurrences = 2};
+    match.trace_id = "abc";
+    match.span_id = "def";
+    CHECK(nesso::cli::RenderMatchJson(match, 1, ValueDisplay::Shown) == nesso::cli::RenderMatchJson(match, 1));
+    CHECK(
+        nesso::cli::RenderMatchJson(match, 1, ValueDisplay::Masked) ==
+        R"({"schema_version":2,"rank":1,"source":"a","kind":"line","line":1,"score":1,"text":"login <*> from <*> on <*>","occurrences":2,"mode":"dense","dense":null,"lexical":null})");
+    CHECK(
+        nesso::cli::RenderProvisionalMatchJson(match, 1, 3, ValueDisplay::Masked) ==
+        R"({"schema_version":2,"rank":1,"source":"a","kind":"line","line":1,"score":1,"text":"login <*> from <*> on <*>","occurrences":2,"mode":"dense","dense":null,"lexical":null,"final":false,"refresh":3})");
+
+    const nesso::FollowedTrace trace{
+        .trace_id = "abc",
+        .rank = 2,
+        .rows = {{.source = "a", .line = 3, .array_element = true, .text = "user 42", .span_id = "def"}}};
+    CHECK(
+        nesso::cli::RenderTraceLineJson(trace, 1, 1, ValueDisplay::Masked) ==
+        R"({"schema_version":2,"record":"trace_line","trace":1,"rank":2,"position":1,"source":"a","kind":"element","line":3,"text":"user <*>"})");
+    CHECK(nesso::cli::RenderTraceLineJson(trace, 1, 1, ValueDisplay::Shown) ==
+          nesso::cli::RenderTraceLineJson(trace, 1, 1));
+}
+
+TEST_CASE("privacy is masked only without a reveal", "[json][privacy]")
+{
+    using nesso::cli::ValueDisplay;
+    using nesso::cli::ValueDisplayFor;
+    STATIC_CHECK(ValueDisplayFor(false, false) == ValueDisplay::Shown);
+    STATIC_CHECK(ValueDisplayFor(true, false) == ValueDisplay::Masked);
+    STATIC_CHECK(ValueDisplayFor(true, true) == ValueDisplay::Shown);
 }

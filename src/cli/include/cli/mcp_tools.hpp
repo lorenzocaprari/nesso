@@ -5,6 +5,7 @@
 #define NESSO_MCP_TOOLS_HPP
 
 #include <cli/mcp_protocol.hpp>
+#include <cli/value_display.hpp>
 #include <nesso/nesso.hpp>
 
 #include <nlohmann/json_fwd.hpp>
@@ -27,11 +28,17 @@ inline constexpr std::size_t MAX_TOOL_TOP_K = 1000;
 /// Argument names are the flag names with `_` for `-`. A bad argument is an
 /// error outcome, not a throw. The `-` input of the commands is refused,
 /// because stdin carries the protocol.
+///
+/// Each tool also takes `privacy` (default: the host's `privacy_default`) and
+/// `reveal_values` (default false). With privacy on and values not revealed,
+/// rows print as `ValueDisplay::Masked`. `reveal_values: true` with privacy off
+/// is an error outcome.
 class NessoToolHost final : public McpToolHost
 {
   public:
-    /// `nesso` must outlive the host.
-    explicit NessoToolHost(const Nesso &nesso);
+    /// `nesso` must outlive the host. `privacy_default` is the `privacy` of a
+    /// call that does not pass it (false with `nesso mcp --no-privacy`).
+    explicit NessoToolHost(const Nesso &nesso, bool privacy_default = true);
 
     [[nodiscard]] auto Tools() const -> const std::vector<McpToolSpec> & override;
     [[nodiscard]] auto Call(std::string_view name, const nlohmann::json &arguments) -> McpToolOutcome override;
@@ -39,6 +46,7 @@ class NessoToolHost final : public McpToolHost
   private:
     const Nesso *nesso_;
     std::vector<McpToolSpec> tools_;
+    bool privacy_default_;
 };
 
 // Exposed for tests, not part of the API.
@@ -49,7 +57,8 @@ namespace detail
 [[nodiscard]] auto OutcomeFromError(const Error &error) -> McpToolOutcome;
 
 /// One text block per `--json` row of `results`, or the reason when there is none. Not an error.
-[[nodiscard]] auto OutcomeFromResults(const TextResults &results) -> McpToolOutcome;
+[[nodiscard]] auto OutcomeFromResults(const TextResults &results, ValueDisplay values = ValueDisplay::Shown)
+    -> McpToolOutcome;
 } // namespace detail
 
 } // namespace nesso::cli

@@ -7,6 +7,7 @@
 #include <parser/line_header.hpp>
 #include <parser/line_structure.hpp>
 #include <parser/log_chunker.hpp>
+#include <parser/privacy_mask.hpp>
 #include <parser/record_formats.hpp>
 #include <parser/template_mask.hpp>
 
@@ -72,6 +73,39 @@ auto CheckedStructure(std::string_view text) -> std::size_t
         }
     }
     return structure.variables.size();
+}
+
+auto IsAddressByte(char byte) -> bool
+{
+    return (byte >= '0' && byte <= '9') || (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') || byte == '-';
+}
+
+// Aborts unless the privacy text is the template with addresses masked, masking
+// it again changes nothing, it never grows the template, and no `@` is left
+// between a local byte (or a placeholder) and a domain byte (or a placeholder).
+auto CheckedPrivacy(std::string_view text) -> std::size_t
+{
+    const std::string templ = nesso::parser::MaskTemplate(text);
+    const std::string masked = nesso::parser::PrivacyMask(text);
+    if (masked != nesso::parser::MaskEmails(templ) || nesso::parser::MaskEmails(masked) != masked ||
+        masked.size() > templ.size() || (!templ.contains('@') && masked != templ))
+    {
+        std::abort();
+    }
+    const std::string_view view{masked};
+    for (std::size_t sign = view.find('@'); sign != std::string_view::npos; sign = view.find('@', sign + 1))
+    {
+        const bool local =
+            sign > 0 && (IsAddressByte(view[sign - 1]) || view[sign - 1] == '_' || view[sign - 1] == '%' ||
+                         view[sign - 1] == '+' || view.substr(0, sign).ends_with(nesso::parser::MASKED_TOKEN));
+        const bool domain = sign + 1 < view.size() && (IsAddressByte(view[sign + 1]) ||
+                                                       view.substr(sign + 1).starts_with(nesso::parser::MASKED_TOKEN));
+        if (local && domain)
+        {
+            std::abort();
+        }
+    }
+    return masked.size();
 }
 
 auto IsBlank(std::string_view text) -> bool { return text.find_first_not_of(" \t\n\r\f\v") == std::string_view::npos; }
@@ -414,8 +448,8 @@ auto BytesFrom(const std::uint8_t *data, std::size_t size) -> std::string
 extern "C" auto LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size) -> int
 {
     const std::string bytes = BytesFrom(data, size);
-    volatile std::size_t sink =
-        nesso::parser::MaskTemplate(bytes).size() + CheckedSplit(bytes) + CheckedStructure(bytes);
+    volatile std::size_t sink = nesso::parser::MaskTemplate(bytes).size() + CheckedSplit(bytes) +
+                                CheckedStructure(bytes) + CheckedPrivacy(bytes);
     CheckDetectors(bytes);
 
     const auto dir = std::filesystem::temp_directory_path() / ("nesso-fuzz-parser-" + std::to_string(::getpid()));
@@ -436,7 +470,7 @@ extern "C" auto LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t siz
             for (const nesso::parser::ParsedChunk &chunk : *chunks)
             {
                 sink = sink + nesso::parser::MaskTemplate(chunk.text).size() + CheckedSplit(chunk.text) +
-                       CheckedStructure(chunk.text);
+                       CheckedStructure(chunk.text) + CheckedPrivacy(chunk.text);
             }
             if (HasFormatRecords(*chunks))
             {

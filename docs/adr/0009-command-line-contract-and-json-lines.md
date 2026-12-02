@@ -102,6 +102,17 @@ nesso reads OpenTelemetry Collector file JSON, Docker `json-file`, `journalctl -
 * **Experimental.** The tool names, their arguments, and the result shape are not part of the stable contract above and may change in a later minor release. The subcommand name and its options follow the rules above. Adding it is not breaking.
 * **Read-only.** The tools write nothing. There is no `index` tool; `search` reads a corpus written by `nesso index`. Options considered: an `index` tool that writes one corpus file; read-only tools (chosen). Consequence: an agent cannot build a corpus unless the user runs `index` first. The same inputs, binary, model, and messages print the same bytes ([ADR 0003](0003-byte-identical-determinism.md)), and nothing leaves the machine ([ADR 0005](0005-offline-local-data.md)).
 
+## Amendment 2026-12-02 (privacy)
+
+`grep`, `search`, and `overview` take `--privacy` and `--reveal-values`. [ADR 0019](0019-hide-variable-values-on-request.md) records what is masked and why.
+
+* **Options.** Both are flags, off by default. `--reveal-values` without `--privacy` is a usage error (exit 2). `index` takes neither. `nesso mcp` takes `--no-privacy` and neither of the others. Adding them is not breaking: without `--privacy`, and with `--privacy --reveal-values`, stdout is byte for byte what it was.
+* **Text.** With `--privacy`, the `text` of every row, and the text of a text-mode row, is the masked template of the line: `<*>` in place of each variable. That includes `--group` and `overview` rows, which no longer cite the first raw line. `source`, line numbers, counts, `rank`, `score`, `dense`, `lexical`, `mode`, `occurrences`, `first_seen`, `last_seen`, `lines`, and `types` are unchanged. The `overview` `key` gets the same display rule and equals `text`.
+* **Keys.** `schema_version` stays 2 and no key is added. Match records leave out `trace_id` and `span_id`; their keys end at `lexical`, or at `refresh` for a provisional record. `trace_line` records leave out both, so their keys, in order, are `schema_version`, `record`, `trace`, `rank`, `position`, `source`, `kind`, `line`, `text`. `event_type` keys do not change.
+* **Trace text.** The header of a followed trace is `trace N (rank R):`, with the trace's number from 1 in place of its id. The stderr summary names it the same way.
+* **MCP.** Each tool takes `privacy` (boolean, default true, or false under `nesso mcp --no-privacy`) and `reveal_values` (boolean, default false). They are in each tool's `inputSchema`; with `additionalProperties: false`, any other key is still an error result. `reveal_values: true` with privacy off is an error result. With privacy, a tool returns the rows `--privacy` prints. This changes the default rows of the experimental tools.
+* **Stable.** The two flags, their meaning, and the usage error are stable like other options. The set of masked classes is not part of the stable contract: a later release may mask more, and then says so in `CHANGELOG.md`.
+
 ## Pros and Cons of the Options
 
 ### JSON Lines: one object per match, each with `schema_version`
