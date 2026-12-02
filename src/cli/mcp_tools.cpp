@@ -40,7 +40,7 @@ constexpr std::string_view JSON_FIELD_SCHEMA =
 constexpr std::string_view QUERY_SCHEMA =
     R"("query":{"type":"string","description":"Natural-language query, or an identifier such as a UUID or request id."})";
 constexpr std::string_view TOP_K_SCHEMA =
-    R"("top_k":{"type":"integer","minimum":1,"default":5,"description":"Maximum number of matches, or of groups with group. Not with trace."})";
+    R"("top_k":{"type":"integer","minimum":1,"maximum":1000,"default":5,"description":"Maximum number of matches, or of groups with group. Not with trace."})";
 constexpr std::string_view MODE_SCHEMA =
     R"("mode":{"type":"string","enum":["auto","hybrid","dense","lexical"],"default":"auto","description":"Ranking mode."})";
 constexpr std::string_view GROUP_SCHEMA =
@@ -79,7 +79,7 @@ static auto MakeTools() -> std::vector<McpToolSpec>
                         "(schema_version 2, record event_type).",
          .input_schema = Object(
              {FILES_SCHEMA,
-              R"("top_k":{"type":"integer","minimum":1,"default":20,"description":"Maximum number of event types."})",
+              R"("top_k":{"type":"integer","minimum":1,"maximum":1000,"default":20,"description":"Maximum number of event types."})",
               R"("by":{"type":"string","enum":["rare","new"],"default":"rare","description":"rare: fewest lines first. new: latest first appearance first. Pass files oldest first."})",
               JSON_FIELD_SCHEMA},
              R"(["files"])")});
@@ -199,9 +199,7 @@ static auto OptionalCount(const Json &arguments, std::string_view key, std::size
     }
     if (!member->is_number_unsigned() || member->get<std::uint64_t>() == 0 || member->get<std::uint64_t>() > maximum)
     {
-        return std::unexpected(std::string{key} + (maximum == SIZE_MAX
-                                                       ? " must be a positive integer"
-                                                       : " must be an integer from 1 to " + std::to_string(maximum)));
+        return std::unexpected(std::string{key} + " must be an integer from 1 to " + std::to_string(maximum));
     }
     return member->get<std::size_t>();
 }
@@ -295,7 +293,7 @@ static auto ParseRank(const Json &arguments) -> Parsed<RankArguments>
     {
         return std::unexpected(query.error());
     }
-    auto top_k = OptionalCount(arguments, "top_k", DEFAULT_TEXT_TOP_K, SIZE_MAX);
+    auto top_k = OptionalCount(arguments, "top_k", DEFAULT_TEXT_TOP_K, MAX_TOOL_TOP_K);
     if (!top_k)
     {
         return std::unexpected(top_k.error());
@@ -352,7 +350,7 @@ static auto RunOverview(const Json &arguments) -> McpToolOutcome
         return Failure(keys.error());
     }
     auto files = ParseFiles(arguments);
-    auto top_k = OptionalCount(arguments, "top_k", DEFAULT_OVERVIEW_TOP_K, SIZE_MAX);
+    auto top_k = OptionalCount(arguments, "top_k", DEFAULT_OVERVIEW_TOP_K, MAX_TOOL_TOP_K);
     auto order = OptionalChoice(arguments, "by", "rare", {"rare", "new"});
     auto json_field = OptionalString(arguments, "json_field", "message");
     for (const std::string *problem : {files ? nullptr : &files.error(), top_k ? nullptr : &top_k.error(),

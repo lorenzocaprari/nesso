@@ -260,6 +260,34 @@ Feature: MCP server over stdio (experimental)
     And stdout line 2 has "result.isError" equal to "true"
     And stdout line 2 has 1 content blocks
 
+  Scenario: top_k over the cap is an error result, and the cap itself is accepted
+    Given a file "app.log" with:
+      """
+      disk sda is healthy
+      kernel panic on dn228
+      """
+    And stdin is:
+      """
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"overview","arguments":{"files":["app.log"],"top_k":1000}}}
+      {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"overview","arguments":{"files":["app.log"],"top_k":1001}}}
+      {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"grep","arguments":{"query":"x","files":["app.log"],"top_k":1001}}}
+      {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"search","arguments":{"query":"x","index":"corpus.nesso","top_k":1001}}}
+      {"jsonrpc":"2.0","id":6,"method":"tools/list"}
+      """
+    When I run nesso with arguments mcp
+    Then the exit code is 0
+    And every stdout line is a JSON-RPC message
+    And stdout line 2 has "result.isError" equal to "false"
+    And stdout line 2 has 2 content blocks
+    And stdout line 3 has "result.isError" equal to "true"
+    And stdout line 3 has "result.content.0.text" equal to "top_k must be an integer from 1 to 1000"
+    And stdout line 4 has "result.content.0.text" equal to "top_k must be an integer from 1 to 1000"
+    And stdout line 5 has "result.content.0.text" equal to "top_k must be an integer from 1 to 1000"
+    And stdout line 6 has "result.tools.0.inputSchema.properties.top_k.maximum" equal to "1000"
+    And stdout line 6 has "result.tools.1.inputSchema.properties.top_k.maximum" equal to "1000"
+    And stdout line 6 has "result.tools.2.inputSchema.properties.top_k.maximum" equal to "1000"
+
   Scenario: a model that cannot load is a tool error, not a dead server
     Given a directory "empty-models"
     And the environment variable "NESSO_MODEL_DIR" is "empty-models"

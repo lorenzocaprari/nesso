@@ -9,11 +9,15 @@
 
 #include <nlohmann/json_fwd.hpp>
 
+#include <cstddef>
 #include <string_view>
 #include <vector>
 
 namespace nesso::cli
 {
+
+/// Most rows `top_k` can ask a tool call for. The schemas say the same number.
+inline constexpr std::size_t MAX_TOOL_TOP_K = 1000;
 
 /// The tools `overview`, `grep`, and `search`, in that order. Each wraps the
 /// command of the same name and returns its `--json` rows, one text block per
