@@ -193,6 +193,30 @@ Feature: MCP server over stdio (experimental)
     And stdout line 2 content block 2 contains "\"text\":\"gateway received charge\""
     And stdout line 2 content block 3 contains "\"text\":\"payment timeout waiting for the bank\""
 
+  Scenario: following a trace when no hit has a trace id is a result with a reason
+    Given a file "app.log" with:
+      """
+      disk sda is healthy
+      payment timeout on node 1
+      """
+    When I run nesso with arguments index -o corpus.nesso app.log
+    Then the exit code is 0
+    And stdin is:
+      """
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"grep","arguments":{"query":"payment timeout","files":["app.log"],"mode":"lexical","trace":1}}}
+      {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search","arguments":{"query":"payment timeout","index":"corpus.nesso","mode":"lexical","trace":1}}}
+      """
+    When I run nesso with arguments mcp
+    Then the exit code is 0
+    And every stdout line is a JSON-RPC message
+    And stdout line 2 has "result.isError" equal to "false"
+    And stdout line 2 has 1 content blocks
+    And stdout line 2 content block 1 contains "No hit has a trace_id"
+    And stdout line 3 has "result.isError" equal to "false"
+    And stdout line 3 has 1 content blocks
+    And stdout line 3 content block 1 contains "No hit has a trace_id"
+
   Scenario: a tool that fails is a result with isError, and the server keeps going
     Given a file "app.log" with:
       """

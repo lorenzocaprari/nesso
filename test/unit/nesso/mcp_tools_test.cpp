@@ -26,7 +26,7 @@
 namespace
 {
 
-using Json = nlohmann::ordered_json;
+using Json = nlohmann::json;
 
 class TempDir
 {
@@ -364,4 +364,104 @@ TEST_CASE("search needs an existing corpus and valid arguments", "[mcp_tools]")
     const auto corrupt = fixture.Call("search", R"({"query":"q","index":)" + Quoted(log) + "}");
     CHECK(corrupt.is_error);
     CHECK_FALSE(corrupt.rows.empty());
+}
+
+static auto ErrorOf(nesso::ErrorKind kind, nesso::ErrorCause cause = nesso::ErrorCause::None) -> nesso::Error
+{
+    nesso::Error error;
+    error.kind = kind;
+    error.cause = cause;
+    return error;
+}
+
+TEST_CASE("no match is a result with its reason, and no kept line is a failure", "[mcp_tools]")
+{
+    const auto no_matches = nesso::cli::detail::OutcomeFromError(ErrorOf(nesso::ErrorKind::NoMatches));
+    CHECK_FALSE(no_matches.is_error);
+    CHECK(no_matches.rows == std::vector<std::string>{"No matches."});
+
+    const auto no_input =
+        nesso::cli::detail::OutcomeFromError(ErrorOf(nesso::ErrorKind::EmptyInput, nesso::ErrorCause::EmptyFile));
+    CHECK(no_input.is_error);
+    CHECK(no_input.rows.size() == 1);
+    CHECK_FALSE(no_input.rows[0].empty());
+
+    const auto bare_input = nesso::cli::detail::OutcomeFromError(ErrorOf(nesso::ErrorKind::EmptyInput));
+    CHECK(bare_input.is_error);
+    CHECK(bare_input.rows.size() == 1);
+    CHECK_FALSE(bare_input.rows[0].empty());
+
+    const auto corrupt =
+        nesso::cli::detail::OutcomeFromError(ErrorOf(nesso::ErrorKind::CorpusLoad, nesso::ErrorCause::CorruptFile));
+    CHECK(corrupt.is_error);
+    CHECK(corrupt.rows.size() == 1);
+
+    const auto bare = nesso::cli::detail::OutcomeFromError(ErrorOf(nesso::ErrorKind::Search));
+    CHECK(bare.is_error);
+    CHECK(bare.rows.size() == 1);
+}
+
+TEST_CASE("results with no match or no trace give one reason block and no error", "[mcp_tools]")
+{
+    nesso::TextResults none;
+    const auto empty = nesso::cli::detail::OutcomeFromResults(none);
+    CHECK_FALSE(empty.is_error);
+    CHECK(empty.rows == std::vector<std::string>{"No matches."});
+
+    nesso::TextResults untraced;
+    untraced.trace = nesso::TraceResults{};
+    const auto no_trace = nesso::cli::detail::OutcomeFromResults(untraced);
+    CHECK_FALSE(no_trace.is_error);
+    CHECK(no_trace.rows == std::vector<std::string>{"No hit has a trace_id to follow."});
+
+    nesso::TextResults ranked;
+    nesso::TextMatch match;
+    match.source = "app.log";
+    match.line = 1;
+    match.score = 0.5F;
+    match.text = "x";
+    ranked.matches.push_back(match);
+    const auto rows = nesso::cli::detail::OutcomeFromResults(ranked);
+    CHECK_FALSE(rows.is_error);
+    CHECK(rows.rows == std::vector<std::string>{nesso::cli::RenderMatchJson(ranked.matches[0], 1)});
+}
+
+TEST_CASE("search with trace follows the trace of a corpus that has trace ids", "[mcp_tools]")
+{
+    Fixture fixture;
+    const std::string first = fixture.dir.Write("svc-a.jsonl", OTEL_A);
+    const std::string second = fixture.dir.Write("svc-b.jsonl", OTEL_B);
+    const std::string corpus = fixture.dir.Path("traces.nesso");
+    REQUIRE(fixture.app.Index(nesso::IndexRequest{.files = {first, second}, .output = corpus}));
+
+    const auto outcome = fixture.Call("search", R"({"query":"payment timeout","index":)" + Quoted(corpus) +
+                                                    R"(,"mode":"lexical","trace":1})");
+    CHECK_FALSE(outcome.is_error);
+    REQUIRE(outcome.rows.size() == 3);
+    CHECK(Json::parse(outcome.rows[0])["record"] == "trace_line");
+}
+
+TEST_CASE("search with trace and no trace id says so without failing", "[mcp_tools]")
+{
+    Fixture fixture;
+    const std::string log = fixture.dir.Write("app.log", "payment timeout on node 1\ndisk sda is healthy\n");
+    const std::string corpus = fixture.dir.Path("plain.nesso");
+    REQUIRE(fixture.app.Index(nesso::IndexRequest{.files = {log}, .output = corpus}));
+
+    const auto outcome = fixture.Call("search", R"({"query":"payment timeout","index":)" + Quoted(corpus) +
+                                                    R"(,"mode":"lexical","trace":2})");
+    CHECK_FALSE(outcome.is_error);
+    CHECK(outcome.rows == std::vector<std::string>{"No hit has a trace_id to follow."});
+}
+
+TEST_CASE("a deeply nested argument is an argument error, not a crash", "[mcp_tools]")
+{
+    constexpr std::size_t depth = 100'000;
+    Fixture fixture;
+    const auto outcome =
+        fixture.host.Call("grep", Json::parse(R"({"query":)" + std::string(depth, '[') + std::string(depth, ']') +
+                                              R"(,"files":["x"],"top_k":1})"));
+    CHECK(outcome.is_error);
+    REQUIRE(outcome.rows.size() == 1);
+    CHECK(outcome.rows[0] == "query is required and must be a string");
 }

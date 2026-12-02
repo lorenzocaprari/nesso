@@ -19,7 +19,10 @@
 namespace nesso::cli
 {
 
+// What the server writes: keys keep their order. Input is `nlohmann::json`, not this: an ordered object
+// is a vector of pairs, and adding a key after a deeply nested value copies that value, which recurses.
 using Json = nlohmann::ordered_json;
+using Input = nlohmann::json;
 
 constexpr std::array<std::string_view, 2> SUPPORTED_PROTOCOLS = {"2025-11-25", "2025-06-18"};
 
@@ -118,7 +121,7 @@ static auto CallResult(const McpToolOutcome &outcome) -> Json
     return result;
 }
 
-static auto StringMember(const Json &object, std::string_view key) -> const std::string *
+static auto StringMember(const Input &object, std::string_view key) -> const std::string *
 {
     if (!object.is_object())
     {
@@ -141,7 +144,7 @@ struct Request
     Json id;
     bool notification = false;
     const std::string *method = nullptr;
-    const Json *params = nullptr;
+    const Input *params = nullptr;
 };
 } // namespace
 
@@ -149,7 +152,7 @@ struct Request
 // to send, as for a response from the client, is an empty optional.
 using Rejection = std::optional<std::string>;
 
-static auto ReadRequest(const Json &message) -> std::expected<Request, Rejection>
+static auto ReadRequest(const Input &message) -> std::expected<Request, Rejection>
 {
     if (message.is_discarded())
     {
@@ -168,7 +171,7 @@ static auto ReadRequest(const Json &message) -> std::expected<Request, Rejection
         {
             return std::unexpected(McpErrorLine(JSONRPC_INVALID_REQUEST, "id must be a string or an integer"));
         }
-        request.id = *id_member;
+        request.id = Json(*id_member);
     }
     const std::string *jsonrpc = StringMember(message, "jsonrpc");
     if (jsonrpc == nullptr || *jsonrpc != "2.0")
@@ -185,7 +188,7 @@ static auto ReadRequest(const Json &message) -> std::expected<Request, Rejection
         }
         return std::unexpected(ErrorResponse(request.id, JSONRPC_INVALID_REQUEST, "method must be a string"));
     }
-    static const Json NO_PARAMS = Json::object();
+    static const Input NO_PARAMS = Input::object();
     const auto params = message.find("params");
     request.params = params == message.end() ? &NO_PARAMS : &*params;
     return request;
@@ -226,14 +229,17 @@ static auto ToolsCallReply(const Request &request, McpToolHost &host) -> std::st
         return ErrorResponse(request.id, JSONRPC_INVALID_PARAMS, "tools/call needs params.name");
     }
     const auto arguments_member = request.params->find("arguments");
-    Json arguments = Json::object();
-    if (arguments_member != request.params->end())
+    // Bound, not copied: copying a deeply nested value recurses and can overflow the stack. The
+    // parsed message outlives the call.
+    static const Input NO_ARGUMENTS = Input::object();
+    const Input *arguments = &NO_ARGUMENTS;
+    if (arguments_member != request.params->end() && !arguments_member->is_null())
     {
         if (!arguments_member->is_object())
         {
             return ErrorResponse(request.id, JSONRPC_INVALID_PARAMS, "params.arguments must be an object");
         }
-        arguments = *arguments_member;
+        arguments = &*arguments_member;
     }
     const std::vector<McpToolSpec> &tools = host.Tools();
     if (std::ranges::none_of(tools, [name](const McpToolSpec &spec) -> bool { return spec.name == *name; }))
@@ -243,7 +249,7 @@ static auto ToolsCallReply(const Request &request, McpToolHost &host) -> std::st
     McpToolOutcome outcome;
     try
     {
-        outcome = host.Call(*name, arguments);
+        outcome = host.Call(*name, *arguments);
     }
     catch (const std::exception &error)
     {
@@ -262,7 +268,7 @@ auto McpErrorLine(int code, std::string_view message) -> std::string
 auto McpServer::Handle(std::string_view message) -> std::optional<std::string>
 {
     // The request points into the parsed message, which must outlive it.
-    const Json parsed = Json::parse(message, nullptr, false);
+    const Input parsed = Input::parse(message, nullptr, false);
     const auto request = ReadRequest(parsed);
     if (!request)
     {

@@ -3,6 +3,7 @@
 
 #include "nesso/nesso.hpp"
 #include "nesso/overview.hpp"
+#include <cli/cli.hpp>
 #include <cli/mcp_protocol.hpp>
 #include <cli/mcp_tools.hpp>
 #include <cli/render_json.hpp>
@@ -26,11 +27,10 @@
 namespace nesso::cli
 {
 
-using Json = nlohmann::ordered_json;
+// Arguments are only read. Plain json: an ordered one copies a deeply nested value when a key follows it.
+using Json = nlohmann::json;
 
 template <typename Value> using Parsed = std::expected<Value, std::string>;
-
-constexpr std::size_t MAX_TRACE_HITS = 1000;
 
 constexpr std::string_view FILES_SCHEMA =
     R"("files":{"type":"array","items":{"type":"string"},"minItems":1,)"
@@ -83,17 +83,18 @@ static auto MakeTools() -> std::vector<McpToolSpec>
               R"("by":{"type":"string","enum":["rare","new"],"default":"rare","description":"rare: fewest lines first. new: latest first appearance first. Pass files oldest first."})",
               JSON_FIELD_SCHEMA},
              R"(["files"])")});
-    tools.push_back({.name = "grep",
-                     .title = "Search files by meaning",
-                     .description =
-                         "Rank the lines of log files against a natural-language query, by meaning and by words. Loads "
-                         "the local model and embeds the files on every call, so use search on a corpus for repeated "
-                         "queries. Each result block is one JSON row (schema_version 2: rank, source, kind, line, "
-                         "score, text, occurrences, mode, dense, lexical, and trace_id and span_id when the line has "
-                         "them). With trace the rows are trace_line records.",
-                     .input_schema = Object({QUERY_SCHEMA, FILES_SCHEMA, TOP_K_SCHEMA, MODE_SCHEMA, GROUP_SCHEMA,
-                                             JSON_FIELD_SCHEMA, TRACE_SCHEMA},
-                                            R"(["query","files"])")});
+    tools.push_back(
+        {.name = "grep",
+         .title = "Search files by meaning",
+         .description = "Rank the lines of log files against a natural-language query, by meaning and by words. Embeds "
+                        "the files on every call (the local model loads once, on the first call), so use search on "
+                        "a corpus for repeated queries. Each result block is one JSON row (schema_version 2: rank, "
+                        "source, kind, line, "
+                        "score, text, occurrences, mode, dense, lexical, and trace_id and span_id when the line has "
+                        "them). With trace the rows are trace_line records.",
+         .input_schema = Object(
+             {QUERY_SCHEMA, FILES_SCHEMA, TOP_K_SCHEMA, MODE_SCHEMA, GROUP_SCHEMA, JSON_FIELD_SCHEMA, TRACE_SCHEMA},
+             R"(["query","files"])")});
     tools.push_back(
         {.name = "search",
          .title = "Search a corpus by meaning",
@@ -119,7 +120,7 @@ static auto Empty(std::string reason) -> McpToolOutcome
     return McpToolOutcome{.rows = {std::move(reason)}, .is_error = false};
 }
 
-static auto FromError(const Error &error) -> McpToolOutcome
+auto detail::OutcomeFromError(const Error &error) -> McpToolOutcome
 {
     std::string text = FormatErrorMessage(error);
     // Nothing ranked is a result. No kept line to rank is a failure, with its reason.
@@ -322,7 +323,7 @@ static auto ParseRank(const Json &arguments) -> Parsed<RankArguments>
         .query = std::move(*query), .top_k = *top_k, .mode = ToSearchMode(*mode), .group = *group, .trace = *trace};
 }
 
-static auto Rows(const TextResults &results) -> McpToolOutcome
+auto detail::OutcomeFromResults(const TextResults &results) -> McpToolOutcome
 {
     McpToolOutcome outcome;
     if (results.trace)
@@ -370,14 +371,14 @@ static auto RunOverview(const Json &arguments) -> McpToolOutcome
                                                   .max_types = DEFAULT_MAX_EVENT_TYPES});
     if (!results)
     {
-        return FromError(results.error());
+        return detail::OutcomeFromError(results.error());
     }
     McpToolOutcome outcome;
     for (std::size_t index = 0; index < results->rows.size(); ++index)
     {
         outcome.rows.push_back(RenderEventTypeJson(*results, results->rows[index], index + 1));
     }
-    return outcome.rows.empty() ? Empty("No event types.") : outcome;
+    return outcome;
 }
 
 static auto RunGrep(const Nesso &nesso, const Json &arguments) -> McpToolOutcome
@@ -410,7 +411,7 @@ static auto RunGrep(const Nesso &nesso, const Json &arguments) -> McpToolOutcome
                                                 .trace = rank->trace,
                                                 .archive_limits = {},
                                                 .observer = nullptr});
-    return results ? Rows(*results) : FromError(results.error());
+    return results ? detail::OutcomeFromResults(*results) : detail::OutcomeFromError(results.error());
 }
 
 static auto RunSearch(const Nesso &nesso, const Json &arguments) -> McpToolOutcome
@@ -440,7 +441,7 @@ static auto RunSearch(const Nesso &nesso, const Json &arguments) -> McpToolOutco
                                                     .mode = rank->mode,
                                                     .group = rank->group,
                                                     .trace = rank->trace});
-    return results ? Rows(*results) : FromError(results.error());
+    return results ? detail::OutcomeFromResults(*results) : detail::OutcomeFromError(results.error());
 }
 
 NessoToolHost::NessoToolHost(const Nesso &nesso) : nesso_(&nesso), tools_(MakeTools()) {}

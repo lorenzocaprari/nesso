@@ -99,6 +99,7 @@ A relative path in a tool call resolves against the working directory the client
 - Protocol revision `2025-11-25`. A client that asks for `2025-06-18` gets that; any other revision gets `2025-11-25`. The server declares the `tools` capability only: no resources, prompts, sampling, or elicitation. It answers `initialize`, `ping`, `tools/list`, and `tools/call`, and accepts `notifications/initialized`. `tools/list` and `tools/call` before `initialize` are errors.
 - Bad JSON is error `-32700` with a null `id`. A message that is not one object (a batch included) is `-32600`, an unknown method is `-32601`, and an unknown tool or malformed `params` is `-32602`. A tool that cannot run, such as a missing file, a bad argument, or a model that does not load, is a normal result with `"isError": true` and the reason as text. The server keeps going after every one of these.
 - A line over 8 MiB gets one `-32600` response and is skipped.
+- A tool call runs to completion on the single input loop: there is no cancellation and no timeout, and the server answers nothing else until it ends. The first `grep` or `search` call also loads the model, so raise your client's tool timeout.
 - The same binary, model, and messages print the same bytes. Ranking does not depend on `--threads`.
 
 ### Tools
@@ -111,7 +112,7 @@ Each result is a list of text blocks, one per row, each exactly a line of the co
 | `grep` | `query` and `files` (required), `top_k` (5), `mode` (`auto`, `hybrid`, `dense`, `lexical`), `group`, `json_field`, `trace` (1 to 1000) | match records, as `grep --json`; `trace_line` records with `trace` |
 | `search` | `query` and `index` (required), `top_k` (5), `mode`, `group`, `trace` | as `grep` |
 
-Argument names are the flag names with `_` for `-`. `trace` cannot be combined with `top_k` or `group`, as for `--trace`. `-` (stdin) is not accepted as a file, because stdin carries the protocol. Archive limits keep their defaults. An unknown argument is an error result.
+Argument names are the flag names with `_` for `-`. `top_k` has no server-side maximum, as for `-k`. `trace` cannot be combined with `top_k` or `group`, as for `--trace`. `-` (stdin) is not accepted as a file, because stdin carries the protocol. Archive limits keep their defaults. An unknown argument is an error result.
 
 Every tool is read-only: it reads the files it is given and writes nothing. There is no `index` tool. `search` needs a corpus that you wrote before, with `nesso index -o corpus.nesso FILES`. The server is not sandboxed: a tool call can read any file the user running it can read, so rely on your client's tool approval.
 

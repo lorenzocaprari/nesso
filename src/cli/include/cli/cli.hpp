@@ -7,10 +7,14 @@
 #include <nesso/nesso.hpp>
 #include <nesso/overview.hpp>
 
+#include <cstddef>
 #include <optional>
 
 namespace nesso::cli
 {
+
+/// Most hits `--trace` follows.
+inline constexpr std::size_t MAX_TRACE_HITS = 1000;
 
 /// A `grep` request and the CLI choice of provisional output.
 struct GrepCommand

@@ -6,6 +6,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstddef>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -15,7 +16,7 @@
 namespace
 {
 
-using Json = nlohmann::ordered_json;
+using Json = nlohmann::json;
 
 class FakeHost final : public nesso::cli::McpToolHost
 {
@@ -33,7 +34,10 @@ class FakeHost final : public nesso::cli::McpToolHost
     [[nodiscard]] auto Call(std::string_view name, const Json &arguments) -> nesso::cli::McpToolOutcome override
     {
         last_name = std::string{name};
-        last_arguments = arguments;
+        // Neither copied nor dumped: both recurse, and a test nests arguments deeply.
+        last_was_object = arguments.is_object();
+        last_argument_count = arguments.size();
+        last_a = arguments.contains("a") && arguments["a"].is_number_integer() ? arguments["a"].get<int>() : -1;
         if (arguments.contains("throw"))
         {
             throw std::runtime_error("boom");
@@ -46,7 +50,9 @@ class FakeHost final : public nesso::cli::McpToolHost
     }
 
     std::string last_name;
-    Json last_arguments;
+    bool last_was_object = false;
+    std::size_t last_argument_count = 0;
+    int last_a = -1;
 
   private:
     std::vector<nesso::cli::McpToolSpec> tools_;
@@ -161,7 +167,8 @@ TEST_CASE("tools/call returns one text block per row", "[mcp]")
             R"({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"echo","arguments":{"a":1}}})") ==
         R"({"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"row one"},{"type":"text","text":"row \"two\"\n"}],"isError":false}})");
     CHECK(session.host.last_name == "echo");
-    CHECK(session.host.last_arguments == Json::parse(R"({"a":1})"));
+    CHECK(session.host.last_argument_count == 1);
+    CHECK(session.host.last_a == 1);
 }
 
 TEST_CASE("tools/call without arguments passes an empty object", "[mcp]")
@@ -169,7 +176,7 @@ TEST_CASE("tools/call without arguments passes an empty object", "[mcp]")
     Session session;
     session.Initialize();
     static_cast<void>(session.Send(R"({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"echo"}})"));
-    CHECK(session.host.last_arguments == Json::object());
+    CHECK(session.host.last_argument_count == 0);
 }
 
 TEST_CASE("a failing tool is a result with isError, not a protocol error", "[mcp]")
@@ -301,4 +308,45 @@ TEST_CASE("the same messages give the same bytes", "[mcp]")
         return out;
     };
     CHECK(run() == run());
+}
+
+TEST_CASE("tools/call accepts null arguments as an empty object", "[mcp]")
+{
+    Session session;
+    session.Initialize();
+    static_cast<void>(
+        session.Send(R"({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"echo","arguments":null}})"));
+    CHECK(session.host.last_was_object);
+    CHECK(session.host.last_argument_count == 0);
+    CHECK(session.Send(R"({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"echo","arguments":3}})") ==
+          R"({"jsonrpc":"2.0","id":4,"error":{"code":-32602,"message":"params.arguments must be an object"}})");
+}
+
+TEST_CASE("deeply nested arguments are passed on without a copy and do not end the session", "[mcp]")
+{
+    constexpr std::size_t depth = 200'000;
+    Session session;
+    session.Initialize();
+    const std::string deep = std::string(depth, '[') + std::string(depth, ']');
+    // Keys follow the deep value at every level: an ordered object copies it when one is added.
+    const std::string call = R"({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"arguments":{"d":)" + deep +
+                             R"(,"e":1},"name":"echo"},"extra":1})";
+    CHECK(
+        session.Send(call) ==
+        R"({"jsonrpc":"2.0","id":5,"result":{"content":[{"type":"text","text":"row one"},{"type":"text","text":"row \"two\"\n"}],"isError":false}})");
+    CHECK(session.host.last_was_object);
+    CHECK(session.host.last_argument_count == 2);
+    CHECK(session.Send(R"({"jsonrpc":"2.0","id":6,"method":"ping"})") == R"({"jsonrpc":"2.0","id":6,"result":{}})");
+}
+
+TEST_CASE("a deeply nested value anywhere in a message does not end the session", "[mcp]")
+{
+    constexpr std::size_t depth = 200'000;
+    Session session;
+    const std::string deep = std::string(depth, '[') + std::string(depth, ']');
+    CHECK(session.Send(R"({"params":{"x":)" + deep + R"(,"y":1},"jsonrpc":"2.0","id":1,"method":"ping"})") ==
+          R"({"jsonrpc":"2.0","id":1,"result":{}})");
+    CHECK(session.Send(R"({"jsonrpc":"2.0","id":2,"method":"nope","params":)" + deep + R"(,"z":1})") ==
+          R"({"jsonrpc":"2.0","id":2,"error":{"code":-32601,"message":"method not found: nope"}})");
+    CHECK(session.Send(R"({"jsonrpc":"2.0","id":3,"method":"ping"})") == R"({"jsonrpc":"2.0","id":3,"result":{}})");
 }

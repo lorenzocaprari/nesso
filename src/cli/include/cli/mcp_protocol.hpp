@@ -57,9 +57,9 @@ class McpToolHost
     [[nodiscard]] virtual auto Tools() const -> const std::vector<McpToolSpec> & = 0;
 
     /// Runs the tool `name`, which `Tools()` lists, with `arguments`, always a
-    /// JSON object. Bad arguments are an outcome with `is_error`, not a throw.
-    [[nodiscard]] virtual auto Call(std::string_view name, const nlohmann::ordered_json &arguments)
-        -> McpToolOutcome = 0;
+    /// JSON object. The client's value can be nested very deeply: read it, and
+    /// never copy or dump it, which recurse. Bad arguments are an outcome with `is_error`, not a throw.
+    [[nodiscard]] virtual auto Call(std::string_view name, const nlohmann::json &arguments) -> McpToolOutcome = 0;
 
   protected:
     McpToolHost() = default;

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 
@@ -41,7 +42,8 @@ func decodeObject(line string) (map[string]any, error) {
 	if err := decoder.Decode(&value); err != nil {
 		return nil, fmt.Errorf("not JSON: %s", line)
 	}
-	if decoder.More() {
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("trailing data after the JSON value: %s", line)
 	}
 	object, ok := value.(map[string]any)
@@ -188,11 +190,15 @@ func (b *bindings) block(number, position string) (string, error) {
 	if err != nil || kind != "text" {
 		return "", fmt.Errorf("stdout line %s has no text block %s", number, position)
 	}
-	text, err := lookup(message, fmt.Sprintf("result.content.%d.text", index-1))
+	value, err := lookup(message, fmt.Sprintf("result.content.%d.text", index-1))
 	if err != nil {
 		return "", err
 	}
-	return asText(text), nil
+	text, ok := value.(string)
+	if !ok {
+		return "", fmt.Errorf("stdout line %s content block %s has a text that is not a string", number, position)
+	}
+	return text, nil
 }
 
 func (b *bindings) blockIsMatch(number, position, rank string) error {

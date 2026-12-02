@@ -22,6 +22,9 @@ namespace
 
 // Small enough that the fuzzer reaches the line cap with a short input.
 constexpr std::size_t MAX_LINE_BYTES = 256;
+// For the deep-nesting mode: room for a call nested about 500,000 levels deep.
+constexpr std::size_t DEEP_MAX_LINE_BYTES = std::size_t{4} * 1024 * 1024;
+constexpr std::size_t DEEP_STEP = 8;
 
 constexpr std::string_view INITIALIZE =
     "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\"}}\n";
@@ -39,33 +42,34 @@ class StubHost final : public nesso::cli::McpToolHost
 
     [[nodiscard]] auto Tools() const -> const std::vector<nesso::cli::McpToolSpec> & override { return tools_; }
 
-    [[nodiscard]] auto Call(std::string_view name, const nlohmann::ordered_json &arguments)
+    [[nodiscard]] auto Call(std::string_view name, const nlohmann::json &arguments)
         -> nesso::cli::McpToolOutcome override
     {
         if (!arguments.is_object())
         {
             std::abort();
         }
-        const std::string text = arguments.dump(-1, ' ', false, nlohmann::ordered_json::error_handler_t::replace);
+        // The arguments are neither copied nor dumped: both recurse, and a client can nest them deeply.
+        const std::string count = std::to_string(arguments.size());
         if (name == "bad")
         {
-            return {.rows = {text, "line\nbreak \xFF"}, .is_error = true};
+            return {.rows = {count, "line\nbreak \xFF"}, .is_error = true};
         }
-        return {.rows = {text}, .is_error = false};
+        return {.rows = {count}, .is_error = false};
     }
 
   private:
     std::vector<nesso::cli::McpToolSpec> tools_;
 };
 
-auto Session(std::string_view input) -> std::string
+auto Session(std::string_view input, std::size_t max_line_bytes) -> std::string
 {
     StubHost host;
     nesso::cli::McpServer server{host, "fuzz"};
     std::istringstream in{std::string{input}};
     std::ostringstream out;
     std::ostringstream err;
-    if (nesso::cli::Serve(in, out, err, server, MAX_LINE_BYTES) != 0 || !err.str().empty())
+    if (nesso::cli::Serve(in, out, err, server, max_line_bytes) != 0 || !err.str().empty())
     {
         std::abort();
     }
@@ -104,27 +108,49 @@ void CheckResponses(const std::string &output)
     }
 }
 
+// A tools/call whose arguments hold `depth` nested arrays, as one line.
+auto DeepCall(std::size_t depth) -> std::string
+{
+    return "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"arguments\":{\"d\":" +
+           std::string(depth, '[') + std::string(depth, ']') + ",\"e\":1},\"name\":\"echo\"}}\n";
+}
+
 } // namespace
 
 extern "C" auto LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size) -> int
 {
     std::string_view bytes{reinterpret_cast<const char *>(data), size};
-    // A leading '1' starts the session with a valid initialize, so tools/list
-    // and tools/call are reachable. The byte is not part of the input.
-    std::string input;
-    if (!bytes.empty() && bytes.front() == '1')
-    {
-        input = std::string{INITIALIZE};
-    }
+    // The first byte picks the mode and is not part of the input. '1' starts the
+    // session with a valid initialize, so tools/list and tools/call are
+    // reachable. '2' also sends a tools/call nested as deep as the next two
+    // bytes say (up to about 500,000 levels), with a line cap that allows it.
+    const char mode = bytes.empty() ? '0' : bytes.front();
     if (!bytes.empty())
     {
         bytes.remove_prefix(1);
     }
+    std::string input;
+    std::size_t max_line_bytes = MAX_LINE_BYTES;
+    if (mode == '1' || mode == '2')
+    {
+        input = std::string{INITIALIZE};
+    }
+    if (mode == '2')
+    {
+        std::size_t depth = 0;
+        for (std::size_t index = 0; index < 2 && !bytes.empty(); ++index)
+        {
+            depth = depth * 256 + static_cast<unsigned char>(bytes.front());
+            bytes.remove_prefix(1);
+        }
+        input += DeepCall(depth * DEEP_STEP);
+        max_line_bytes = DEEP_MAX_LINE_BYTES;
+    }
     input.append(bytes);
 
-    const std::string first = Session(input);
+    const std::string first = Session(input, max_line_bytes);
     CheckResponses(first);
-    if (Session(input) != first)
+    if (Session(input, max_line_bytes) != first)
     {
         std::abort();
     }

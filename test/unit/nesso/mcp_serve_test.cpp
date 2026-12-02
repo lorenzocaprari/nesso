@@ -24,7 +24,7 @@ class NoTools final : public nesso::cli::McpToolHost
   public:
     [[nodiscard]] auto Tools() const -> const std::vector<nesso::cli::McpToolSpec> & override { return tools_; }
 
-    [[nodiscard]] auto Call(std::string_view /*name*/, const nlohmann::ordered_json & /*arguments*/)
+    [[nodiscard]] auto Call(std::string_view /*name*/, const nlohmann::json & /*arguments*/)
         -> nesso::cli::McpToolOutcome override
     {
         return {};

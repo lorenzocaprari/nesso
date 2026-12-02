@@ -6,6 +6,7 @@
 #include "nesso/overview.hpp"
 #include <cli/cli.hpp>
 #include <cli/cli_parser.hpp>
+#include <cli/version.hpp>
 
 #include <expected>
 #include <filesystem>
@@ -26,10 +27,6 @@
 #include <string_view>
 #include <system_error>
 #include <vector>
-
-#ifndef NESSO_VERSION
-#define NESSO_VERSION "0.0.0"
-#endif
 
 namespace nesso::cli
 {
@@ -69,7 +66,6 @@ static auto PositiveCount() -> CLI::Validator
 
 static constexpr const char *TRACE_HELP = "Print every line that shares a trace_id with the top N hits "
                                           "(--trace=N, default 1) instead of the matches";
-static constexpr std::size_t MAX_TRACE_HITS = 1000;
 
 static auto TraceHitCount() -> CLI::Validator
 {
@@ -183,7 +179,7 @@ static constexpr const char *HELP_FOOTER = "Examples:\n"
                                            "Exit codes: 0 matches printed or corpus written;\n"
                                            "1 nothing to search or index; 2 error.\n"
                                            "overview: 0 event types printed; 1 nothing to list; 2 error.\n"
-                                           "mcp: 0 stdin closed; 2 protocol or I/O failure.";
+                                           "mcp: 0 stdin closed; 2 usage error or I/O failure.";
 
 namespace
 {
@@ -275,7 +271,7 @@ static void ConfigureAppVersion(CLI::App &app, bool &verbose)
                                  throw CLI::RuntimeError(2);
                              }
                              const size_t threads = *from_env;
-                             std::string version{NESSO_VERSION};
+                             std::string version{VERSION_TEXT};
                              if (verbose)
                              {
                                  version.push_back('\n');

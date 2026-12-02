@@ -112,3 +112,21 @@ func TestContentBlocks(t *testing.T) {
 		t.Error("an error response has no content")
 	}
 }
+
+func TestDecodeObjectRejectsTrailingData(t *testing.T) {
+	for _, line := range []string{`{"a":1} {"b":2}`, `{"a":1}x`, `{"a":1} 7`} {
+		if _, err := decodeObject(line); err == nil {
+			t.Errorf("%s: expected an error", line)
+		}
+	}
+	if _, err := decodeObject(`{"a":1}`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBlockTextMustBeAString(t *testing.T) {
+	b := ranWith(`{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":7}],"isError":false}}` + "\n")
+	if err := b.blockContains("1", "1", "7"); err == nil {
+		t.Error("a text that is not a string should fail")
+	}
+}
