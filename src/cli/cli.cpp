@@ -11,6 +11,7 @@
 #include <cli/mcp_tools.hpp>
 #include <cli/render_json.hpp>
 #include <cli/render_text.hpp>
+#include <cli/value_display.hpp>
 #include <cli/version.hpp>
 
 #include <cstddef>
@@ -170,44 +171,56 @@ static auto MakeLineReport(const Error &error) -> LineReport
             .bundle_skips = error.bundle_skips};
 }
 
-static auto RenderText(const TextResults &results) -> int
+namespace
+{
+// How `grep` and `search` print their rows.
+struct RowFormat
+{
+    bool json = false;
+    ValueDisplay values = ValueDisplay::Shown;
+};
+} // namespace
+
+static auto RenderText(const TextResults &results, ValueDisplay values) -> int
 {
     for (const TextMatch &match : results.matches)
     {
-        std::println("{}", FormatTextRow(results, match));
+        std::println("{}", FormatTextRow(results, match, values));
     }
     return 0;
 }
 
-static auto RenderJson(const TextResults &results) -> int
+static auto RenderJson(const TextResults &results, ValueDisplay values) -> int
 {
     for (size_t index = 0; index < results.matches.size(); ++index)
     {
-        std::println("{}", RenderMatchJson(results.matches[index], index + 1));
+        std::println("{}", RenderMatchJson(results.matches[index], index + 1, values));
     }
     return 0;
 }
 
-static void RenderTrace(const TextResults &results, const TraceResults &followed, bool json)
+static void RenderTrace(const TextResults &results, const TraceResults &followed, RowFormat format)
 {
     const std::vector<FollowedTrace> &traces = followed.traces;
     for (std::size_t index = 0; index < traces.size(); ++index)
     {
         const FollowedTrace &trace = traces[index];
-        if (!json)
+        if (!format.json)
         {
-            std::println("{}", FormatTraceHeader(trace));
+            std::println("{}", format.values == ValueDisplay::Masked ? FormatMaskedTraceHeader(trace, index + 1)
+                                                                     : FormatTraceHeader(trace));
         }
         for (std::size_t position = 0; position < trace.rows.size(); ++position)
         {
-            std::println("{}", json ? RenderTraceLineJson(trace, index + 1, position + 1)
-                                    : FormatTraceRow(results, trace.rows[position]));
+            std::println("{}", format.json ? RenderTraceLineJson(trace, index + 1, position + 1, format.values)
+                                           : FormatTraceRow(results, trace.rows[position], format.values));
         }
     }
 }
 
-// What was followed and what was left out, on stderr.
-static void RenderTraceSummary(const TraceResults &trace)
+// What was followed and what was left out, on stderr. Privacy mode names a
+// trace by its number, not its id.
+static void RenderTraceSummary(const TraceResults &trace, ValueDisplay values)
 {
     for (const UnfollowedHit &hit : trace.unfollowed)
     {
@@ -221,13 +234,15 @@ static void RenderTraceSummary(const TraceResults &trace)
             std::println(std::cerr, "Hit at rank {} has no trace_id.", hit.rank);
         }
     }
-    for (const FollowedTrace &followed : trace.traces)
+    for (std::size_t index = 0; index < trace.traces.size(); ++index)
     {
-        std::println(std::cerr, "Followed trace {}: {} in {}; {} without a trace_id {} not considered.",
-                     EscapeTerminalControls(followed.trace_id), CountPhrase(followed.rows.size(), "line", "lines"),
-                     CountPhrase(followed.sources, "source", "sources"),
-                     CountPhrase(trace.lines_without_trace, "line", "lines"),
-                     trace.lines_without_trace == 1 ? "was" : "were");
+        const FollowedTrace &followed = trace.traces[index];
+        const std::string name =
+            values == ValueDisplay::Masked ? std::format("{}", index + 1) : EscapeTerminalControls(followed.trace_id);
+        std::println(
+            std::cerr, "Followed trace {}: {} in {}; {} without a trace_id {} not considered.", name,
+            CountPhrase(followed.rows.size(), "line", "lines"), CountPhrase(followed.sources, "source", "sources"),
+            CountPhrase(trace.lines_without_trace, "line", "lines"), trace.lines_without_trace == 1 ? "was" : "were");
         if (followed.untimed > 0)
         {
             std::println(std::cerr, "{} in it without a timestamp, listed after the timed lines.",
@@ -241,7 +256,7 @@ static void RenderTraceSummary(const TraceResults &trace)
     }
 }
 
-static auto Render(const TextResults &results, bool json) -> int
+static auto Render(const TextResults &results, RowFormat format) -> int
 {
     RenderLineCounts(MakeLineReport(results));
     RenderPolicyWarning(results.policy_mismatch);
@@ -252,22 +267,22 @@ static auto Render(const TextResults &results, bool json) -> int
     }
     if (results.trace)
     {
-        RenderTraceSummary(*results.trace);
+        RenderTraceSummary(*results.trace, format.values);
     }
     bool write_threw = false;
     try
     {
         if (results.trace)
         {
-            RenderTrace(results, *results.trace, json);
+            RenderTrace(results, *results.trace, format);
         }
-        else if (json)
+        else if (format.json)
         {
-            RenderJson(results);
+            RenderJson(results, format.values);
         }
         else
         {
-            RenderText(results);
+            RenderText(results, format.values);
         }
     }
     catch (const std::system_error &)
@@ -283,7 +298,7 @@ static auto Render(const TextResults &results, bool json) -> int
     return results.trace && results.trace->traces.empty() ? 1 : 0;
 }
 
-static auto Render(const OverviewResults &results, bool json) -> int
+static auto Render(const OverviewResults &results, bool json, ValueDisplay values) -> int
 {
     RenderLineCounts(MakeLineReport(results));
     std::println(std::cerr, "Listed {} of {} in {}.", results.rows.size(),
@@ -294,7 +309,8 @@ static auto Render(const OverviewResults &results, bool json) -> int
         for (size_t index = 0; index < results.rows.size(); ++index)
         {
             const EventTypeRow &row = results.rows[index];
-            std::println("{}", json ? RenderEventTypeJson(results, row, index + 1) : FormatEventTypeRow(row));
+            std::println("{}",
+                         json ? RenderEventTypeJson(results, row, index + 1, values) : FormatEventTypeRow(row, values));
         }
     }
     catch (const std::system_error &)
@@ -352,14 +368,14 @@ namespace
 class ProvisionalJson final : public GrepObserver
 {
   public:
-    ProvisionalJson() = default;
+    explicit ProvisionalJson(ValueDisplay values) : values_(values) {}
 
     void OnProvisional(const TextResults &results, size_t /*lines_done*/, size_t /*lines_total*/) override
     {
         ++refresh_;
         for (size_t index = 0; index < results.matches.size(); ++index)
         {
-            const std::string record = RenderProvisionalMatchJson(results.matches[index], index + 1, refresh_);
+            const std::string record = RenderProvisionalMatchJson(results.matches[index], index + 1, refresh_, values_);
             static_cast<void>(std::fputs(record.c_str(), stdout));
             static_cast<void>(std::fputc('\n', stdout));
         }
@@ -369,6 +385,7 @@ class ProvisionalJson final : public GrepObserver
     void OnScanDone() noexcept override {}
 
   private:
+    ValueDisplay values_;
     std::size_t refresh_ = 0;
 };
 } // namespace
@@ -376,7 +393,7 @@ class ProvisionalJson final : public GrepObserver
 auto Execute(const Nesso &nesso, const GrepCommand &command) -> int
 {
     GrepRequest request = command.request;
-    ProvisionalJson json;
+    ProvisionalJson json{command.values};
     std::unique_ptr<LiveView> view;
     if (request.json && command.provisional.value_or(false))
     {
@@ -389,11 +406,12 @@ auto Execute(const Nesso &nesso, const GrepCommand &command) -> int
                               // thread. NOLINTNEXTLINE(concurrency-mt-unsafe)
                               .term = std::getenv("TERM")}))
     {
-        view = MakeStderrLiveView();
+        view = MakeStderrLiveView(command.values);
         request.observer = view.get();
     }
     const auto outcome = nesso.Grep(request);
-    return outcome ? Render(*outcome, request.json) : RenderError(outcome.error(), FailureStatus(outcome.error()));
+    return outcome ? Render(*outcome, RowFormat{.json = request.json, .values = command.values})
+                   : RenderError(outcome.error(), FailureStatus(outcome.error()));
 }
 
 auto Execute(const Nesso &nesso, const IndexRequest &request) -> int
@@ -402,24 +420,26 @@ auto Execute(const Nesso &nesso, const IndexRequest &request) -> int
     return Report(outcome, outcome ? 0 : FailureStatus(outcome.error()), request);
 }
 
-auto Execute(const Nesso &nesso, const SearchRequest &request) -> int
+auto Execute(const Nesso &nesso, const SearchCommand &command) -> int
 {
-    const auto outcome = nesso.Search(request);
-    return outcome ? Render(*outcome, request.json) : RenderError(outcome.error(), FailureStatus(outcome.error()));
+    const auto outcome = nesso.Search(command.request);
+    return outcome ? Render(*outcome, RowFormat{.json = command.request.json, .values = command.values})
+                   : RenderError(outcome.error(), FailureStatus(outcome.error()));
 }
 
 auto Execute(const Nesso & /*nesso*/, const OverviewCommand &command) -> int
 {
     const auto outcome = Overview(command.request);
-    return outcome ? Render(*outcome, command.json) : RenderError(outcome.error(), FailureStatus(outcome.error()));
+    return outcome ? Render(*outcome, command.json, command.values)
+                   : RenderError(outcome.error(), FailureStatus(outcome.error()));
 }
 
-auto Execute(const Nesso &nesso, const McpCommand & /*command*/) -> int
+auto Execute(const Nesso &nesso, const McpCommand &command) -> int
 {
     // A client that went away closes the pipe. That must be a failed write and
     // exit 2, not a SIGPIPE.
     static_cast<void>(::signal(SIGPIPE, SIG_IGN));
-    NessoToolHost host{nesso};
+    NessoToolHost host{nesso, command.privacy};
     McpServer server{host, std::string{VERSION_TEXT}};
     return Serve(std::cin, std::cout, std::cerr, server);
 }

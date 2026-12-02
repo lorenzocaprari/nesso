@@ -108,6 +108,15 @@ func TestContentBlocks(t *testing.T) {
 	if err := b.blockContains("1", "2", "third"); err == nil {
 		t.Error("expected a missing fragment")
 	}
+	if err := b.blockOmits("1", "2", "third"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.blockOmits("1", "2", "second"); err == nil {
+		t.Error("expected the fragment to be found")
+	}
+	if err := b.blockOmits("1", "3", "x"); err == nil {
+		t.Error("a missing block should fail")
+	}
 	if err := ranWith(`{"jsonrpc":"2.0","id":2,"error":{"code":1,"message":"x"}}`+"\n").stdoutLineHasBlocks("1", "1"); err == nil {
 		t.Error("an error response has no content")
 	}

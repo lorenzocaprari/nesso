@@ -3,6 +3,7 @@
 
 #include <catch2/catch_all.hpp>
 #include <cli/live_view.hpp>
+#include <cli/value_display.hpp>
 #include <nesso/nesso.hpp>
 
 #include <algorithm>
@@ -202,6 +203,22 @@ TEST_CASE("rows escape terminal controls from the log text", "[live_view]")
     CHECK(!written.contains('\x07'));
 }
 
+TEST_CASE("privacy mode draws masked rows", "[live_view][privacy]")
+{
+    Capture capture;
+    FakeClock clock;
+    nesso::cli::LiveView view{capture.Stream(), clock.Function(), 200, nesso::cli::ValueDisplay::Masked};
+    nesso::TextResults results;
+    results.matches.push_back(
+        {.source = "app.log", .line = 1, .score = 1.0F, .text = "login alice@example.org from 10.0.0.7 on dn228"});
+    view.OnProvisional(results, 1, 1);
+    const std::string written = capture.Next();
+    CHECK(written.contains("line 1: 1.0000: login <*> from <*> on <*>\n"));
+    CHECK_FALSE(written.contains("10.0.0.7"));
+    CHECK_FALSE(written.contains("alice"));
+    CHECK_FALSE(written.contains("dn228"));
+}
+
 TEST_CASE("the view is on only for an interactive terminal", "[live_view]")
 {
     using nesso::cli::LiveViewEnabled;
@@ -234,5 +251,6 @@ TEST_CASE("the width falls back to 80 columns off a terminal", "[live_view]")
     static_cast<void>(::close(pipe_ends[0]));
     static_cast<void>(::close(pipe_ends[1]));
     CHECK(nesso::cli::TerminalWidth(-1) == nesso::cli::FALLBACK_TERMINAL_WIDTH);
-    CHECK(nesso::cli::MakeStderrLiveView() != nullptr);
+    CHECK(nesso::cli::MakeStderrLiveView(nesso::cli::ValueDisplay::Shown) != nullptr);
+    CHECK(nesso::cli::MakeStderrLiveView(nesso::cli::ValueDisplay::Masked) != nullptr);
 }

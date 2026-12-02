@@ -86,6 +86,7 @@ func InitializeScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^stdout line (\d+) has (\d+) content blocks$`, b.stdoutLineHasBlocks)
 	sc.Step(`^stdout line (\d+) content block (\d+) is a schema_version 2 match of rank (\d+)$`, b.blockIsMatch)
 	sc.Step(`^stdout line (\d+) content block (\d+) contains "(.*)"$`, b.blockContains)
+	sc.Step(`^stdout line (\d+) content block (\d+) does not contain "(.*)"$`, b.blockOmits)
 	sc.Step(`^stdout line (\d+) content block (\d+) is:$`, b.blockIs)
 	sc.Step(`^stdout is:$`, b.stdoutIs)
 	sc.Step(`^provisional refresh (\d+) contains "(.*)"$`, b.provisionalRefreshContains)

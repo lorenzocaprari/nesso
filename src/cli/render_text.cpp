@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <cli/render_text.hpp>
+#include <cli/value_display.hpp>
 
 #include <nesso/nesso.hpp>
 #include <nesso/overview.hpp>
+#include <parser/privacy_mask.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -140,6 +142,16 @@ auto FormatErrorMessage(const Error &error) -> std::string
     return Message(escaped);
 }
 
+// The line as printed and escaped: as stored, or masked in privacy mode.
+static auto EscapeText(std::string_view text, ValueDisplay values) -> std::string
+{
+    if (values == ValueDisplay::Masked)
+    {
+        return EscapeTerminalControls(nesso::parser::PrivacyMask(text));
+    }
+    return EscapeTerminalControls(text);
+}
+
 // Archive labels are `bundle:entry`. A single member still prints that label.
 static auto PrintsSource(const TextResults &results, const std::string &source) -> bool
 {
@@ -151,43 +163,48 @@ auto FormatTraceHeader(const FollowedTrace &trace) -> std::string
     return std::format("trace {} (rank {}):", EscapeTerminalControls(trace.trace_id), trace.rank);
 }
 
-auto FormatTraceRow(const TextResults &results, const TraceRow &row) -> std::string
+auto FormatMaskedTraceHeader(const FollowedTrace &trace, std::size_t ordinal) -> std::string
+{
+    return std::format("trace {} (rank {}):", ordinal, trace.rank);
+}
+
+auto FormatTraceRow(const TextResults &results, const TraceRow &row, ValueDisplay values) -> std::string
 {
     const char *place = row.array_element ? "element" : "line";
     if (PrintsSource(results, row.source))
     {
         return std::format("{}:{} {}: {}", EscapeTerminalControls(row.source), place, row.line,
-                           EscapeTerminalControls(row.text));
+                           EscapeText(row.text, values));
     }
-    return std::format("{} {}: {}", place, row.line, EscapeTerminalControls(row.text));
+    return std::format("{} {}: {}", place, row.line, EscapeText(row.text, values));
 }
 
-auto FormatTextRow(const TextResults &results, const TextMatch &match) -> std::string
+auto FormatTextRow(const TextResults &results, const TextMatch &match, ValueDisplay values) -> std::string
 {
     const char *place = match.array_element ? "element" : "line";
     const bool prefixed = PrintsSource(results, match.source);
+    const std::string text = EscapeText(match.text, values);
     if (!results.grouped)
     {
         if (prefixed)
         {
             return std::format("{}:{} {}: {:.4f}: {}", EscapeTerminalControls(match.source), place, match.line,
-                               match.score, EscapeTerminalControls(match.text));
+                               match.score, text);
         }
-        return std::format("{} {}: {:.4f}: {}", place, match.line, match.score, EscapeTerminalControls(match.text));
+        return std::format("{} {}: {:.4f}: {}", place, match.line, match.score, text);
     }
     if (prefixed)
     {
         return std::format("{}:{} {} ({}): {:.4f}: {}", EscapeTerminalControls(match.source), place, match.line,
-                           match.occurrences, match.score, EscapeTerminalControls(match.text));
+                           match.occurrences, match.score, text);
     }
-    return std::format("{} {} ({}): {:.4f}: {}", place, match.line, match.occurrences, match.score,
-                       EscapeTerminalControls(match.text));
+    return std::format("{} {} ({}): {:.4f}: {}", place, match.line, match.occurrences, match.score, text);
 }
 
-auto FormatEventTypeRow(const EventTypeRow &row) -> std::string
+auto FormatEventTypeRow(const EventTypeRow &row, ValueDisplay values) -> std::string
 {
     return std::format("{}:{} {} ({}): {}", EscapeTerminalControls(row.source), row.array_element ? "element" : "line",
-                       row.line, row.count, EscapeTerminalControls(row.text));
+                       row.line, row.count, EscapeText(row.text, values));
 }
 
 } // namespace nesso::cli

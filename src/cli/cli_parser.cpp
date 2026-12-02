@@ -6,6 +6,7 @@
 #include "nesso/overview.hpp"
 #include <cli/cli.hpp>
 #include <cli/cli_parser.hpp>
+#include <cli/value_display.hpp>
 #include <cli/version.hpp>
 
 #include <expected>
@@ -93,6 +94,16 @@ static void AddTraceOption(CLI::App *command, std::size_t &trace, CLI::Option *t
         ->check(TraceHitCount())
         ->excludes(top_k)
         ->excludes(group);
+}
+
+static constexpr const char *PRIVACY_HELP =
+    "Print masked templates instead of variable values (IPs, ids, hosts, addresses). See docs/usage.md";
+static constexpr const char *REVEAL_VALUES_HELP = "With --privacy, print the values after all";
+
+static void AddPrivacyFlags(CLI::App *command, bool &privacy, bool &reveal_values)
+{
+    auto *privacy_opt = command->add_flag("--privacy", privacy, PRIVACY_HELP);
+    command->add_flag("--reveal-values", reveal_values, REVEAL_VALUES_HELP)->needs(privacy_opt);
 }
 
 static constexpr const char *MODEL_DIR_HELP = "Directory containing model.onnx and vocab.txt. "
@@ -196,6 +207,9 @@ struct TextOptions
     bool json = false;
     bool group = false;
     bool provisional = false;
+    bool privacy = false;
+    bool reveal_values = false;
+    bool no_privacy = false;
     std::size_t trace = 0;
     const CLI::Option *provisional_opt = nullptr;
     size_t threads = 0;
@@ -305,6 +319,7 @@ static auto AddGrepSubcommand(CLI::App &app, TextOptions &text) -> TextSubcomman
     cmd->add_flag("--json", text.json, "Print one JSON object per match");
     auto *group = cmd->add_flag("--group", text.group, "Print one row per masked dedup group");
     AddTraceOption(cmd, text.trace, top_k, group);
+    AddPrivacyFlags(cmd, text.privacy, text.reveal_values);
     text.provisional_opt = cmd->add_flag("--provisional,!--no-provisional", text.provisional,
                                          "Show the running dense top-k while embedding. Default on a terminal");
     cmd->add_option("--mode", text.mode, "Ranking mode: auto, hybrid, dense, or lexical")
@@ -343,6 +358,7 @@ static auto AddSearchSubcommand(CLI::App &app, TextOptions &text) -> TextSubcomm
     cmd->add_flag("--json", text.json, "Print one JSON object per match");
     auto *group = cmd->add_flag("--group", text.group, "Print one row per masked dedup group");
     AddTraceOption(cmd, text.trace, top_k, group);
+    AddPrivacyFlags(cmd, text.privacy, text.reveal_values);
     cmd->add_option("--mode", text.mode, "Ranking mode: auto, hybrid, dense, or lexical")
         ->default_val("auto")
         ->check(CLI::IsMember({"auto", "hybrid", "dense", "lexical"}));
@@ -365,6 +381,7 @@ static auto AddOverviewSubcommand(CLI::App &app, TextOptions &text) -> CLI::App 
     cmd->add_option("--by", text.order, "Order: rare (fewest lines first) or new (latest first appearance first)")
         ->default_val("rare")
         ->check(CLI::IsMember({"rare", "new"}));
+    AddPrivacyFlags(cmd, text.privacy, text.reveal_values);
     AddArchiveLimits(cmd, text.overview_archive_limits);
     return cmd;
 }
@@ -373,6 +390,8 @@ static auto AddOverviewSubcommand(CLI::App &app, TextOptions &text) -> CLI::App 
 static auto AddMcpSubcommand(CLI::App &app, TextOptions &text) -> TextSubcommand
 {
     auto *cmd = app.add_subcommand("mcp", "Experimental: serve tools over MCP on stdin and stdout. See docs/usage.md.");
+    cmd->add_flag("--no-privacy", text.no_privacy,
+                  "Print variable values in tool results unless a call passes privacy: true");
     return TextSubcommand{
         .cmd = cmd,
         .threads_opt = cmd->add_option("--threads", text.threads, THREADS_HELP)->check(MakeThreadCountValidator()),
@@ -390,7 +409,8 @@ static auto MakeOverviewCommand(const TextOptions &text) -> ParsedCommand
                                                                                                      : EventOrder::Rare,
                                                                         .archive_limits = text.overview_archive_limits,
                                                                         .max_types = DEFAULT_MAX_EVENT_TYPES},
-                                             .json = text.json}};
+                                             .json = text.json,
+                                             .values = ValueDisplayFor(text.privacy, text.reveal_values)}};
 }
 
 static auto ResolveThreads(const CLI::Option &threads_opt, size_t flagged) -> std::expected<size_t, int>
@@ -430,7 +450,8 @@ static auto MakeParsedCommand(const CLI::App &grep_cmd, const CLI::App &index_cm
                                                                            .trace = text.trace,
                                                                            .archive_limits = text.grep_archive_limits,
                                                                            .observer = nullptr},
-                                                    .provisional = provisional}};
+                                                    .provisional = provisional,
+                                                    .values = ValueDisplayFor(text.privacy, text.reveal_values)}};
     }
     if (index_cmd.parsed())
     {
@@ -442,13 +463,14 @@ static auto MakeParsedCommand(const CLI::App &grep_cmd, const CLI::App &index_cm
                                                      .archive_limits = text.index_archive_limits}};
     }
     return ParsedCommand{.config = ConfigFrom(model_dir_opt, text, threads),
-                         .request = SearchRequest{.query = text.query,
-                                                  .index = text.index,
-                                                  .top_k = text.top_k,
-                                                  .json = text.json,
-                                                  .mode = ParseSearchMode(text.mode),
-                                                  .group = text.group,
-                                                  .trace = text.trace}};
+                         .request = SearchCommand{.request = SearchRequest{.query = text.query,
+                                                                           .index = text.index,
+                                                                           .top_k = text.top_k,
+                                                                           .json = text.json,
+                                                                           .mode = ParseSearchMode(text.mode),
+                                                                           .group = text.group,
+                                                                           .trace = text.trace},
+                                                  .values = ValueDisplayFor(text.privacy, text.reveal_values)}};
 }
 
 auto ParseCommandLine(int argc, char **argv) -> std::expected<ParsedCommand, int>
@@ -520,7 +542,8 @@ auto ParseCommandLine(int argc, char **argv) -> std::expected<ParsedCommand, int
     }
     if (mcp.cmd->parsed())
     {
-        return ParsedCommand{.config = ConfigFrom(*model_dir_opt, text, *threads), .request = McpCommand{}};
+        return ParsedCommand{.config = ConfigFrom(*model_dir_opt, text, *threads),
+                             .request = McpCommand{.privacy = !text.no_privacy}};
     }
     return MakeParsedCommand(*grep.cmd, *index.cmd, *model_dir_opt, text, *threads);
 }

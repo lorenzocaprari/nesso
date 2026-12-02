@@ -3,6 +3,7 @@ add_library(
   log_chunker.cpp
   json_fields.cpp
   template_mask.cpp
+  privacy_mask.cpp
   line_header.cpp
   line_structure.cpp
   record_formats.cpp

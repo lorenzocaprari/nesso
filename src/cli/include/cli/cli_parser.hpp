@@ -13,7 +13,7 @@
 namespace nesso::cli
 {
 
-using Request = std::variant<GrepCommand, IndexRequest, SearchRequest, OverviewCommand, McpCommand>;
+using Request = std::variant<GrepCommand, IndexRequest, SearchCommand, OverviewCommand, McpCommand>;
 
 struct ParsedCommand
 {

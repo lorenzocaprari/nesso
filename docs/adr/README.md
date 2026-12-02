@@ -52,3 +52,4 @@ record.
 | 0016 | Embed each text alone so its vector does not depend on its batch | accepted | 2026-11-23 |
 | 0017 | Embed the log message without its header | accepted | 2026-11-23 |
 | 0018 | Map export fields onto header slots and follow a trace | accepted | 2026-12-01 |
+| 0019 | Hide variable values in output on request | proposed | 2026-12-02 |

@@ -4,6 +4,7 @@
 #ifndef NESSO_RENDER_JSON_HPP
 #define NESSO_RENDER_JSON_HPP
 
+#include <cli/value_display.hpp>
 #include <nesso/nesso.hpp>
 #include <nesso/overview.hpp>
 
@@ -18,29 +19,34 @@ namespace nesso::cli
 /// `span_id` only when the line has them. `schema_version` is 2.
 /// `score` is the shortest round-trip form of the float, independent of locale.
 /// `dense` and `lexical` are null when not computed. Invalid UTF-8 in `source`
-/// and `text` becomes U+FFFD.
-[[nodiscard]] auto RenderMatchJson(const TextMatch &match, std::size_t rank) -> std::string;
+/// and `text` becomes U+FFFD. `Masked` prints `PrivacyMask` of `text` and
+/// leaves out `trace_id` and `span_id`; no key is added.
+[[nodiscard]] auto RenderMatchJson(const TextMatch &match, std::size_t rank, ValueDisplay values = ValueDisplay::Shown)
+    -> std::string;
 
 /// `RenderMatchJson` with `,"final":false,"refresh":N` before the closing
 /// brace. `refresh` counts provisional updates from 1. Final records have no
 /// `final` key.
-[[nodiscard]] auto RenderProvisionalMatchJson(const TextMatch &match, std::size_t rank, std::size_t refresh)
-    -> std::string;
+[[nodiscard]] auto RenderProvisionalMatchJson(const TextMatch &match, std::size_t rank, std::size_t refresh,
+                                              ValueDisplay values = ValueDisplay::Shown) -> std::string;
 
 /// One followed-trace JSON Lines object, for row `position` (from 1) of the
 /// `ordinal`-th trace (from 1). Keys, in order: schema_version, record, trace,
 /// rank, position, source, kind, line, text, trace_id, span_id. `record` is
-/// `trace_line` and `span_id` is null when the line has none.
-[[nodiscard]] auto RenderTraceLineJson(const FollowedTrace &trace, std::size_t ordinal, std::size_t position)
-    -> std::string;
+/// `trace_line` and `span_id` is null when the line has none. `Masked` prints
+/// `PrivacyMask` of `text` and leaves out `trace_id` and `span_id`, so the keys
+/// end at `text`; `trace` and `position` still place the row.
+[[nodiscard]] auto RenderTraceLineJson(const FollowedTrace &trace, std::size_t ordinal, std::size_t position,
+                                       ValueDisplay values = ValueDisplay::Shown) -> std::string;
 
 /// One `overview` JSON Lines object. Keys, in order: schema_version, record,
 /// rank, count, source, kind, line, text, key, first_seen, last_seen, lines,
 /// types. `schema_version` is 2, shared with match records, and `record` is
 /// `event_type`. `lines` and `types` are the totals of `results`. Invalid UTF-8
-/// in `source`, `text`, and `key` becomes U+FFFD.
-[[nodiscard]] auto RenderEventTypeJson(const OverviewResults &results, const EventTypeRow &row, std::size_t rank)
-    -> std::string;
+/// in `source`, `text`, and `key` becomes U+FFFD. `Masked` prints `PrivacyMask`
+/// of `text` and `MaskEmails` of `key`, which are then the same string.
+[[nodiscard]] auto RenderEventTypeJson(const OverviewResults &results, const EventTypeRow &row, std::size_t rank,
+                                       ValueDisplay values = ValueDisplay::Shown) -> std::string;
 
 } // namespace nesso::cli
 

@@ -8,6 +8,7 @@
 #include <cli/mcp_tools.hpp>
 #include <cli/render_json.hpp>
 #include <cli/render_text.hpp>
+#include <cli/value_display.hpp>
 
 #include <nlohmann/json.hpp>
 #include <nlohmann/json_fwd.hpp>
@@ -48,6 +49,18 @@ constexpr std::string_view GROUP_SCHEMA =
 constexpr std::string_view TRACE_SCHEMA =
     R"("trace":{"type":"integer","minimum":1,"maximum":1000,"description":"Return every line that shares a trace_id with the top N hits, instead of the matches. Not with top_k or group."})";
 
+constexpr std::string_view REVEAL_VALUES_SCHEMA =
+    R"("reveal_values":{"type":"boolean","default":false,"description":"With privacy, return the variable values and ids after all. An error when privacy is false."})";
+
+// The server's default goes into the schema, so a client reads the one it gets.
+static auto PrivacySchema(bool privacy_default) -> std::string
+{
+    return std::string{R"("privacy":{"type":"boolean","default":)"} + (privacy_default ? "true" : "false") +
+           R"(,"description":"Return masked templates, with <*> in place of variable values such as IP addresses, )"
+           R"(ids, host names, and email addresses, and leave out trace_id and span_id. Counts, ranks, and scores )"
+           R"(stay. Letter-only names that are not part of an email address are not masked."})";
+}
+
 static auto Object(std::initializer_list<std::string_view> parts, std::string_view required) -> std::string
 {
     std::string schema = R"({"type":"object","properties":{)";
@@ -67,21 +80,22 @@ static auto Object(std::initializer_list<std::string_view> parts, std::string_vi
     return schema;
 }
 
-static auto MakeTools() -> std::vector<McpToolSpec>
+static auto MakeTools(bool privacy_default) -> std::vector<McpToolSpec>
 {
+    const std::string privacy = PrivacySchema(privacy_default);
     std::vector<McpToolSpec> tools;
     tools.push_back(
         {.name = "overview",
          .title = "List event types",
          .description = "List the distinct event types of log files, rarest first or latest first, with a count and "
-                        "the first line of each. Numbers, ids, and timestamps are masked when grouping. No model is "
-                        "loaded. Start here to see what a log contains. Each result block is one JSON row "
-                        "(schema_version 2, record event_type).",
+                        "the masked template of each (with privacy false, its first line). Numbers, ids, and "
+                        "timestamps are masked when grouping. No model is loaded. Start here to see what a log "
+                        "contains. Each result block is one JSON row (schema_version 2, record event_type).",
          .input_schema = Object(
              {FILES_SCHEMA,
               R"("top_k":{"type":"integer","minimum":1,"maximum":1000,"default":20,"description":"Maximum number of event types."})",
               R"("by":{"type":"string","enum":["rare","new"],"default":"rare","description":"rare: fewest lines first. new: latest first appearance first. Pass files oldest first."})",
-              JSON_FIELD_SCHEMA},
+              JSON_FIELD_SCHEMA, privacy, REVEAL_VALUES_SCHEMA},
              R"(["files"])")});
     tools.push_back(
         {.name = "grep",
@@ -91,10 +105,11 @@ static auto MakeTools() -> std::vector<McpToolSpec>
                         "a corpus for repeated queries. Each result block is one JSON row (schema_version 2: rank, "
                         "source, kind, line, "
                         "score, text, occurrences, mode, dense, lexical, and trace_id and span_id when the line has "
-                        "them). With trace the rows are trace_line records.",
-         .input_schema = Object(
-             {QUERY_SCHEMA, FILES_SCHEMA, TOP_K_SCHEMA, MODE_SCHEMA, GROUP_SCHEMA, JSON_FIELD_SCHEMA, TRACE_SCHEMA},
-             R"(["query","files"])")});
+                        "them and values are shown). With privacy, text is the masked template. With trace the rows "
+                        "are trace_line records.",
+         .input_schema = Object({QUERY_SCHEMA, FILES_SCHEMA, TOP_K_SCHEMA, MODE_SCHEMA, GROUP_SCHEMA, JSON_FIELD_SCHEMA,
+                                 TRACE_SCHEMA, privacy, REVEAL_VALUES_SCHEMA},
+                                R"(["query","files"])")});
     tools.push_back(
         {.name = "search",
          .title = "Search a corpus by meaning",
@@ -104,7 +119,7 @@ static auto MakeTools() -> std::vector<McpToolSpec>
          .input_schema = Object(
              {QUERY_SCHEMA,
               R"("index":{"type":"string","description":"Corpus file written by nesso index. A relative path resolves against the server's working directory."})",
-              TOP_K_SCHEMA, MODE_SCHEMA, GROUP_SCHEMA, TRACE_SCHEMA},
+              TOP_K_SCHEMA, MODE_SCHEMA, GROUP_SCHEMA, TRACE_SCHEMA, privacy, REVEAL_VALUES_SCHEMA},
              R"(["query","index"])")});
     return tools;
 }
@@ -222,6 +237,30 @@ static auto OptionalChoice(const Json &arguments, std::string_view key, std::str
     return value;
 }
 
+// `privacy` (absent: the server default) and `reveal_values` (absent: false).
+static auto ParseValues(const Json &arguments, bool privacy_default) -> Parsed<ValueDisplay>
+{
+    bool privacy = privacy_default;
+    if (const auto member = arguments.find("privacy"); member != arguments.end())
+    {
+        if (!member->is_boolean())
+        {
+            return std::unexpected("privacy must be true or false");
+        }
+        privacy = member->get<bool>();
+    }
+    const auto reveal_values = OptionalBool(arguments, "reveal_values");
+    if (!reveal_values)
+    {
+        return std::unexpected(reveal_values.error());
+    }
+    if (*reveal_values && !privacy)
+    {
+        return std::unexpected("reveal_values requires privacy");
+    }
+    return ValueDisplayFor(privacy, *reveal_values);
+}
+
 static auto ToSearchMode(std::string_view mode) -> SearchMode
 {
     if (mode == "hybrid")
@@ -321,7 +360,7 @@ static auto ParseRank(const Json &arguments) -> Parsed<RankArguments>
         .query = std::move(*query), .top_k = *top_k, .mode = ToSearchMode(*mode), .group = *group, .trace = *trace};
 }
 
-auto detail::OutcomeFromResults(const TextResults &results) -> McpToolOutcome
+auto detail::OutcomeFromResults(const TextResults &results, ValueDisplay values) -> McpToolOutcome
 {
     McpToolOutcome outcome;
     if (results.trace)
@@ -331,21 +370,22 @@ auto detail::OutcomeFromResults(const TextResults &results) -> McpToolOutcome
         {
             for (std::size_t position = 0; position < traces[index].rows.size(); ++position)
             {
-                outcome.rows.push_back(RenderTraceLineJson(traces[index], index + 1, position + 1));
+                outcome.rows.push_back(RenderTraceLineJson(traces[index], index + 1, position + 1, values));
             }
         }
         return outcome.rows.empty() ? Empty("No hit has a trace_id to follow.") : outcome;
     }
     for (std::size_t index = 0; index < results.matches.size(); ++index)
     {
-        outcome.rows.push_back(RenderMatchJson(results.matches[index], index + 1));
+        outcome.rows.push_back(RenderMatchJson(results.matches[index], index + 1, values));
     }
     return outcome.rows.empty() ? Empty("No matches.") : outcome;
 }
 
-static auto RunOverview(const Json &arguments) -> McpToolOutcome
+static auto RunOverview(const Json &arguments, bool privacy_default) -> McpToolOutcome
 {
-    if (const auto keys = CheckKeys(arguments, {"files", "top_k", "by", "json_field"}); !keys)
+    if (const auto keys = CheckKeys(arguments, {"files", "top_k", "by", "json_field", "privacy", "reveal_values"});
+        !keys)
     {
         return Failure(keys.error());
     }
@@ -353,8 +393,10 @@ static auto RunOverview(const Json &arguments) -> McpToolOutcome
     auto top_k = OptionalCount(arguments, "top_k", DEFAULT_OVERVIEW_TOP_K, MAX_TOOL_TOP_K);
     auto order = OptionalChoice(arguments, "by", "rare", {"rare", "new"});
     auto json_field = OptionalString(arguments, "json_field", "message");
-    for (const std::string *problem : {files ? nullptr : &files.error(), top_k ? nullptr : &top_k.error(),
-                                       order ? nullptr : &order.error(), json_field ? nullptr : &json_field.error()})
+    auto values = ParseValues(arguments, privacy_default);
+    for (const std::string *problem :
+         {files ? nullptr : &files.error(), top_k ? nullptr : &top_k.error(), order ? nullptr : &order.error(),
+          json_field ? nullptr : &json_field.error(), values ? nullptr : &values.error()})
     {
         if (problem != nullptr)
         {
@@ -374,14 +416,15 @@ static auto RunOverview(const Json &arguments) -> McpToolOutcome
     McpToolOutcome outcome;
     for (std::size_t index = 0; index < results->rows.size(); ++index)
     {
-        outcome.rows.push_back(RenderEventTypeJson(*results, results->rows[index], index + 1));
+        outcome.rows.push_back(RenderEventTypeJson(*results, results->rows[index], index + 1, *values));
     }
     return outcome;
 }
 
-static auto RunGrep(const Nesso &nesso, const Json &arguments) -> McpToolOutcome
+static auto RunGrep(const Nesso &nesso, const Json &arguments, bool privacy_default) -> McpToolOutcome
 {
-    if (const auto keys = CheckKeys(arguments, {"query", "files", "top_k", "mode", "group", "json_field", "trace"});
+    if (const auto keys = CheckKeys(
+            arguments, {"query", "files", "top_k", "mode", "group", "json_field", "trace", "privacy", "reveal_values"});
         !keys)
     {
         return Failure(keys.error());
@@ -389,8 +432,9 @@ static auto RunGrep(const Nesso &nesso, const Json &arguments) -> McpToolOutcome
     auto rank = ParseRank(arguments);
     auto files = ParseFiles(arguments);
     auto json_field = OptionalString(arguments, "json_field", "message");
-    for (const std::string *problem :
-         {rank ? nullptr : &rank.error(), files ? nullptr : &files.error(), json_field ? nullptr : &json_field.error()})
+    auto values = ParseValues(arguments, privacy_default);
+    for (const std::string *problem : {rank ? nullptr : &rank.error(), files ? nullptr : &files.error(),
+                                       json_field ? nullptr : &json_field.error(), values ? nullptr : &values.error()})
     {
         if (problem != nullptr)
         {
@@ -409,18 +453,22 @@ static auto RunGrep(const Nesso &nesso, const Json &arguments) -> McpToolOutcome
                                                 .trace = rank->trace,
                                                 .archive_limits = {},
                                                 .observer = nullptr});
-    return results ? detail::OutcomeFromResults(*results) : detail::OutcomeFromError(results.error());
+    return results ? detail::OutcomeFromResults(*results, *values) : detail::OutcomeFromError(results.error());
 }
 
-static auto RunSearch(const Nesso &nesso, const Json &arguments) -> McpToolOutcome
+static auto RunSearch(const Nesso &nesso, const Json &arguments, bool privacy_default) -> McpToolOutcome
 {
-    if (const auto keys = CheckKeys(arguments, {"query", "index", "top_k", "mode", "group", "trace"}); !keys)
+    if (const auto keys =
+            CheckKeys(arguments, {"query", "index", "top_k", "mode", "group", "trace", "privacy", "reveal_values"});
+        !keys)
     {
         return Failure(keys.error());
     }
     auto rank = ParseRank(arguments);
     auto index = RequireString(arguments, "index");
-    for (const std::string *problem : {rank ? nullptr : &rank.error(), index ? nullptr : &index.error()})
+    auto values = ParseValues(arguments, privacy_default);
+    for (const std::string *problem :
+         {rank ? nullptr : &rank.error(), index ? nullptr : &index.error(), values ? nullptr : &values.error()})
     {
         if (problem != nullptr)
         {
@@ -439,10 +487,13 @@ static auto RunSearch(const Nesso &nesso, const Json &arguments) -> McpToolOutco
                                                     .mode = rank->mode,
                                                     .group = rank->group,
                                                     .trace = rank->trace});
-    return results ? detail::OutcomeFromResults(*results) : detail::OutcomeFromError(results.error());
+    return results ? detail::OutcomeFromResults(*results, *values) : detail::OutcomeFromError(results.error());
 }
 
-NessoToolHost::NessoToolHost(const Nesso &nesso) : nesso_(&nesso), tools_(MakeTools()) {}
+NessoToolHost::NessoToolHost(const Nesso &nesso, bool privacy_default)
+    : nesso_(&nesso), tools_(MakeTools(privacy_default)), privacy_default_(privacy_default)
+{
+}
 
 auto NessoToolHost::Tools() const -> const std::vector<McpToolSpec> & { return tools_; }
 
@@ -450,15 +501,15 @@ auto NessoToolHost::Call(std::string_view name, const Json &arguments) -> McpToo
 {
     if (name == "overview")
     {
-        return RunOverview(arguments);
+        return RunOverview(arguments, privacy_default_);
     }
     if (name == "grep")
     {
-        return RunGrep(*nesso_, arguments);
+        return RunGrep(*nesso_, arguments, privacy_default_);
     }
     if (name == "search")
     {
-        return RunSearch(*nesso_, arguments);
+        return RunSearch(*nesso_, arguments, privacy_default_);
     }
     return Failure("unknown tool: " + std::string{name});
 }

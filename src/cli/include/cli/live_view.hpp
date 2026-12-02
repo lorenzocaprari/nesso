@@ -4,6 +4,7 @@
 #ifndef NESSO_LIVE_VIEW_HPP
 #define NESSO_LIVE_VIEW_HPP
 
+#include <cli/value_display.hpp>
 #include <nesso/nesso.hpp>
 
 #include <chrono>
@@ -48,14 +49,15 @@ struct LiveViewInputs
 
 /// Draws the provisional top-k as a block of rows above the progress line and
 /// erases it when the scan ends, so the terminal ends as it would without it.
-/// Rows use the final text format, cut to the terminal width minus one.
+/// Rows use the final text format, cut to the terminal width minus one, and
+/// print values as `values` says.
 class LiveView final : public GrepObserver
 {
   public:
     using Clock = std::function<std::chrono::steady_clock::time_point()>;
 
     /// Writes to `out`. `clock` paces redraws. `width` is the terminal width.
-    LiveView(std::FILE *out, Clock clock, std::size_t width);
+    LiveView(std::FILE *out, Clock clock, std::size_t width, ValueDisplay values = ValueDisplay::Shown);
 
     void OnProvisional(const TextResults &results, size_t lines_done, size_t lines_total) override;
     void OnScanDone() noexcept override;
@@ -66,12 +68,13 @@ class LiveView final : public GrepObserver
     std::FILE *out_;
     Clock clock_;
     std::size_t width_;
+    ValueDisplay values_;
     std::size_t rows_drawn_ = 0;
     std::optional<std::chrono::steady_clock::time_point> last_draw_;
 };
 
 /// A view on stderr with the steady clock and the stderr terminal width.
-[[nodiscard]] auto MakeStderrLiveView() -> std::unique_ptr<LiveView>;
+[[nodiscard]] auto MakeStderrLiveView(ValueDisplay values) -> std::unique_ptr<LiveView>;
 
 } // namespace nesso::cli
 

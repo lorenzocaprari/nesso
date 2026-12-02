@@ -67,7 +67,9 @@ A text row cites the type's first line and its line count: `SOURCE:line N (COUNT
 
 **Experimental.** The tool names, their arguments, and the shape of their results may change in a later minor release. The stable command-line contract of [ADR 0009](adr/0009-command-line-contract-and-json-lines.md) does not cover them yet. The rows inside a result are the `--json` rows of the commands, with their own `schema_version` (2).
 
-`nesso mcp` takes only process-level options: `--model-dir` and `--threads`, with the same defaults, `NESSO_MODEL_DIR`, and `NESSO_THREADS` as the other commands. It takes no query and no input files; the model loads on the first `grep` or `search` call, and `overview` never loads it. Any other option or argument exits 2.
+`nesso mcp` takes only process-level options: `--model-dir` and `--threads`, with the same defaults, `NESSO_MODEL_DIR`, and `NESSO_THREADS` as the other commands, and `--no-privacy`. It takes no query and no input files; the model loads on the first `grep` or `search` call, and `overview` never loads it. Any other option or argument exits 2.
+
+Tool results are in [privacy mode](#privacy-mode) by default: rows carry masked templates, not variable values, and no `trace_id` or `span_id`. A call passes `"reveal_values": true` to get the values, or `"privacy": false` to turn the mode off. `nesso mcp --no-privacy` makes `privacy` false for every call that does not pass it.
 
 ### Client configuration
 
@@ -108,9 +110,11 @@ Each result is a list of text blocks, one per row, each exactly a line of the co
 
 | Tool | Arguments | Rows |
 | --- | --- | --- |
-| `overview` | `files` (required, array), `top_k` (20), `by` (`rare` or `new`), `json_field` | `event_type` records, as `overview --json` |
-| `grep` | `query` and `files` (required), `top_k` (5), `mode` (`auto`, `hybrid`, `dense`, `lexical`), `group`, `json_field`, `trace` (1 to 1000) | match records, as `grep --json`; `trace_line` records with `trace` |
-| `search` | `query` and `index` (required), `top_k` (5), `mode`, `group`, `trace` | as `grep` |
+| `overview` | `files` (required, array), `top_k` (20), `by` (`rare` or `new`), `json_field`, `privacy`, `reveal_values` | `event_type` records, as `overview --json` |
+| `grep` | `query` and `files` (required), `top_k` (5), `mode` (`auto`, `hybrid`, `dense`, `lexical`), `group`, `json_field`, `trace` (1 to 1000), `privacy`, `reveal_values` | match records, as `grep --json`; `trace_line` records with `trace` |
+| `search` | `query` and `index` (required), `top_k` (5), `mode`, `group`, `trace`, `privacy`, `reveal_values` | as `grep` |
+
+`privacy` (boolean) defaults to true, or to false under `nesso mcp --no-privacy`, and the `inputSchema` default says which. With privacy, rows are those of `--privacy`. `reveal_values` (boolean, default false) returns the rows of `--privacy --reveal-values`, which are the rows without privacy; `reveal_values: true` with privacy off is an error result (`reveal_values requires privacy`).
 
 Argument names are the flag names with `_` for `-`. `top_k` is at most 1000 rows (a larger value is an error result), which the CLI `-k` does not limit. `trace` follows at most 1000 hits, but returns every line of each trace. `trace` cannot be combined with `top_k` or `group`, as for `--trace`. `-` (stdin) is not accepted as a file, because stdin carries the protocol. Archive limits keep their defaults. An unknown argument is an error result.
 
@@ -129,6 +133,29 @@ printf '%s\n' \
 ### Exit codes
 
 `nesso mcp` exits 0 when stdin ends, and 2 on a usage error or when reading stdin or writing stdout fails. `nesso mcp --help` prints the help and exits 0 without reading stdin.
+
+## Privacy mode
+
+`--privacy` on `grep`, `search`, and `overview` prints each row's masked template instead of its variable values, so a run can return event types, counts, ranks, and scores without hostnames, addresses, users, or ids. It is off by default; without it, stdout is unchanged. MCP tool calls default to it (see [Tools](#tools)).
+
+```bash
+nesso overview app.log --privacy
+nesso grep "login failure" app.log --privacy --json
+nesso search "login failure" -i corpus.nesso --privacy --group
+```
+
+```text
+app.log:line 2 (1): <*> <*> sshd[<*>]: accepted login for <*> from <*> session <*>
+```
+
+- **Text.** `text`, and the text of a row, is the line with each variable replaced by `<*>`. On `--group` and `overview` rows that is the masked template of the type, not its first raw line. The masked classes are those of the dedup key (see [Files](#files)): numbers, hex runs of 6 or more characters, UUIDs, IP addresses with an optional port, absolute paths that contain a digit, HDFS `blk_` ids, timestamps, and tokens that mix letters and digits (host and node names such as `dn228`, sizes, durations). Privacy mode also masks addresses `local@domain` whose parts are letters, digits, `.`, `_`, `%`, `+`, or `-` (`alice@example.org`, `postgres@db`); this rule is for display only and does not change the dedup key.
+- **Not masked.** Letter-only names that are not part of an address (`db-primary`, `user=alice`), other free text, two-byte words, paths with no digit, and `source`, the path you gave. Privacy mode lowers what a row shows; it is not anonymization.
+- **Ids.** `--json` match rows and `trace_line` rows leave out `trace_id` and `span_id`. `--trace` still follows the trace: the text header is `trace N (rank R):` with the trace's number instead of its id, `trace_line` keys end at `text`, and stderr names the trace by its number (`Followed trace 1: ...`).
+- **Keys and counts.** `schema_version` stays 2 and no key is added. `rank`, `score`, `dense`, `lexical`, `mode`, `occurrences`, `count`, `first_seen`, `last_seen`, `lines`, and `types` are unchanged. The `overview` `key` gets the same address rule, so it equals `text`. Two types that differ only by a letter-only address (`login alice@a.org`, `login bob@b.org`) are still two rows with their own counts, but print the same template.
+- **Stderr.** Provisional rows on a terminal and `--json --provisional` records are masked the same way. Warnings and errors name paths and counts, not line text.
+- **Reveal.** `--reveal-values` with `--privacy` prints the values after all: the output is byte for byte that of the same command without `--privacy`. `--reveal-values` without `--privacy` is a usage error (exit 2).
+
+Grouping, ranking, indexing, the corpus, and exit codes do not change. The masking runs on printed rows only, and the same inputs print the same bytes.
 
 ## Provisional results
 
@@ -169,7 +196,7 @@ For a short sosreport or tarball triage path, see [Quick start](quick-start.md).
 - `grep` and `index` embed each line's message without its leading header (timestamp, epoch or date, host, pid and thread numbers, `[...]` fields, and a syslog `program[pid]:` tag). A level, a dotted component, or an upper-case subsystem word such as `KERNEL` starts the message and is still embedded. The header is cut only when the line starts with a known timestamp shape (ISO 8601, RFC 3164 syslog, RFC 5424, a bracketed timestamp, an epoch followed by a date, or `YYMMDD HHMMSS` / `YYYYMMDD-HH:MM:SS`); otherwise, or when nothing but digits and punctuation would remain, the whole line is embedded. The query is embedded whole. The header still counts for the dedup key, lexical scoring, stored text, and output. See [ADR 0017](adr/0017-embed-the-log-message-without-its-header.md).
 - `grep` and `index` embed the first raw line of each masked dedup key once, in first-occurrence order, in a fixed window of 1024 texts sorted by token count. An identifier query under `auto` that has a BM25 hit does not embed; see [Commands](#commands). The key replaces variable tokens (numbers, hex runs of 6 or more characters, UUIDs, IP addresses with an optional port, absolute paths that contain a digit, HDFS `blk_` ids, timestamps, and tokens that mix letters and digits such as host and node names, sizes, and durations: `dn228`, `R02-M1-N0-C:J12-U11`, `126MB`, `30000ms`) with `<*>`. Words of two bytes (`v2`) stay literal, and a dot leader ends a token. Lines that share a key share a dense embedding and the same dense score. Each line is still printed and stored as its own text. Ties break by input order. `index` writes corpus format v3: one vector per distinct key, every input line in order (skipped lines included), each source's size and modification time, and the indexing policy (including dedup and mask rule versions). Stdin cannot be reread, so its text is stored in the corpus. `search` maps that file, scores each distinct vector once, and lists matching lines by score, then input order.
 - `--json` on `grep` and `search` prints one JSON object per match. Keys, in order: `schema_version` (2), `rank`, `source`, `kind`, `line`, `score`, `text`, `occurrences`, `mode`, `dense`, `lexical`. `mode` is the effective mode after routing. `dense` and `lexical` are the raw dot product and BM25 score, or `null` when not computed. `score` is the value used for ranking in that mode. The object adds `occurrences`, how many input lines share that masked dedup key / distinct embedding id, always at least 1. Text output does not include the count unless `--group` is set. Counts stay on stderr. `index` has no `--json`. `grep --json --provisional` also writes provisional records (see [Provisional results](#provisional-results)).
-- `--group` on `grep` and `search` prints one row per masked dedup key instead of one row per input line. The row's source, kind, line, and text are the first raw line of that key. `occurrences` is the number of input lines in the key, the same count an ungrouped row already reports. `-k` is applied after that collapse, so it counts groups. Text rows put the count on the location: `line 1 (3): 0.8123: first raw line`, or `app.log:line 1 (3): 0.8123: first raw line` when the source is printed. JSON keeps `schema_version` 2 and the same keys; `occurrences` is the group size. The corpus format does not change. Without `--group`, text and JSON are unchanged.
+- `--group` on `grep` and `search` prints one row per masked dedup key instead of one row per input line. The row's source, kind, line, and text are the first raw line of that key; with `--privacy`, the text is the masked template instead ([Privacy mode](#privacy-mode)). `occurrences` is the number of input lines in the key, the same count an ungrouped row already reports. `-k` is applied after that collapse, so it counts groups. Text rows put the count on the location: `line 1 (3): 0.8123: first raw line`, or `app.log:line 1 (3): 0.8123: first raw line` when the source is printed. JSON keeps `schema_version` 2 and the same keys; `occurrences` is the group size. The corpus format does not change. Without `--group`, text and JSON are unchanged.
 - A group's `score` is the ranking score of its best member, and `dense` and `lexical` are that member's values. Groups then sort with the mode's comparator. Ties break by the first line's input ordinal. `dense`: every member shares the key's dot product, so the first line is the best member; `score` and `dense` are that dot product and `lexical` is null. `lexical`: a key is a hit when any member has BM25 above 0. Members whose own text contains the query as a case-sensitive substring rank before the others; within a tier the higher BM25 wins, then the lower ordinal. `score` and `lexical` are that member's BM25 and `dense` is null. `search` reads a file line's own text for that substring test, and uses the stored text when the line is stored or the source cannot be re-read. A key with no positive BM25 is omitted. With no positive BM25 anywhere, lexical still falls back to hybrid. `hybrid`: the best member is the highest fused score (`0.8·z(dense) + 0.2·z(bm25)·coverage²` over the same lines as an ungrouped hybrid search, where `coverage` is the share of the query's terms in that line, and is 1 for a query with an identifier token), then the lower ordinal. `score` is that fused value, `dense` is the shared dot product, and `lexical` is the best member's BM25. `auto` routes the same way as an ungrouped search and then uses that effective mode's rule. `mode` is the effective mode. Any `--threads` value prints the same bytes.
 - Hybrid and lexical `grep` keep per-line terms and BM25 state in memory for the duration of the command; large inputs use more RAM than dense-only search.
 - Empty and ASCII-whitespace-only lines and JSON string values are skipped and counted as empty lines. ASCII whitespace is space, tab, newline, carriage return, vertical tab, and form feed; other Unicode whitespace is not treated as blank. Nonblank text is not trimmed. JSON values without the selected string field are also skipped. Overlong log lines and JSON string values are truncated. Skip and truncation counts are printed on stderr. Re-index an existing corpus to remove previously indexed blank records.

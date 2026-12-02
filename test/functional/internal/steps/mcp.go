@@ -224,6 +224,17 @@ func (b *bindings) blockContains(number, position, fragment string) error {
 	return nil
 }
 
+func (b *bindings) blockOmits(number, position, fragment string) error {
+	text, err := b.block(number, position)
+	if err != nil {
+		return err
+	}
+	if fragment = phrase(fragment); strings.Contains(text, fragment) {
+		return fmt.Errorf("stdout line %s content block %s contains %q:\n%s", number, position, fragment, text)
+	}
+	return nil
+}
+
 func (b *bindings) blockIs(number, position string, content *godog.DocString) error {
 	text, err := b.block(number, position)
 	if err != nil {

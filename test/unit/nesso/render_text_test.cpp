@@ -3,6 +3,7 @@
 
 #include <catch2/catch_all.hpp>
 #include <cli/render_text.hpp>
+#include <cli/value_display.hpp>
 #include <nesso/nesso.hpp>
 
 #include <string>
@@ -100,4 +101,39 @@ TEST_CASE("trace headers and rows follow the match row shape", "[text][trace]")
     results.multiple_sources = true;
     CHECK(nesso::cli::FormatTraceRow(results, row) == "a.jsonl:element 3: x\\x09y");
     CHECK(nesso::cli::FormatTraceHeader({.trace_id = "abc", .rank = 2, .rows = {}}) == "trace abc (rank 2):");
+}
+
+TEST_CASE("masked text rows print the template and keep the row shape", "[text][privacy]")
+{
+    using nesso::cli::ValueDisplay;
+    nesso::TextResults results;
+    const nesso::TextMatch line{.source = "app.log",
+                                .line = 12,
+                                .score = 0.81234F,
+                                .text = "login alice@example.org from 10.0.0.7 on dn228\x1B",
+                                .array_element = false,
+                                .occurrences = 3};
+    CHECK(nesso::cli::FormatTextRow(results, line, ValueDisplay::Shown) == nesso::cli::FormatTextRow(results, line));
+    CHECK(nesso::cli::FormatTextRow(results, line, ValueDisplay::Masked) ==
+          "line 12: 0.8123: login <*> from <*> on <*>\\x1B");
+    results.multiple_sources = true;
+    results.grouped = true;
+    CHECK(nesso::cli::FormatTextRow(results, line, ValueDisplay::Masked) ==
+          "app.log:line 12 (3): 0.8123: login <*> from <*> on <*>\\x1B");
+
+    const nesso::TraceRow row{
+        .source = "a.jsonl", .line = 3, .array_element = true, .text = "user 42 at 10.0.0.1", .span_id = "def"};
+    CHECK(nesso::cli::FormatTraceRow(results, row, ValueDisplay::Masked) == "a.jsonl:element 3: user <*> at <*>");
+    CHECK(nesso::cli::FormatMaskedTraceHeader({.trace_id = "abc", .rank = 2, .rows = {}}, 4) == "trace 4 (rank 2):");
+
+    const nesso::EventTypeRow type{.count = 2,
+                                   .source = "app.log",
+                                   .line = 5,
+                                   .array_element = false,
+                                   .text = "disk 3 failed on dn228",
+                                   .key = "disk <*> failed on <*>",
+                                   .first_seen = 1,
+                                   .last_seen = 9};
+    CHECK(nesso::cli::FormatEventTypeRow(type, ValueDisplay::Masked) == "app.log:line 5 (2): disk <*> failed on <*>");
+    CHECK(nesso::cli::FormatEventTypeRow(type, ValueDisplay::Shown) == nesso::cli::FormatEventTypeRow(type));
 }

@@ -4,6 +4,7 @@
 #include <catch2/catch_all.hpp>
 #include <cli/mcp_tools.hpp>
 #include <cli/render_json.hpp>
+#include <cli/value_display.hpp>
 #include <embed/embedder.hpp>
 #include <nesso/nesso.hpp>
 #include <nesso/overview.hpp>
@@ -17,16 +18,19 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 namespace
 {
 
 using Json = nlohmann::json;
+using nesso::cli::ValueDisplay;
 
 class TempDir
 {
@@ -87,9 +91,11 @@ class FlatEmbedder final : public nesso::embed::Embedder
 
 struct Fixture
 {
+    explicit Fixture(bool privacy_default = true) : host(app, privacy_default) {}
+
     TempDir dir;
     nesso::Nesso app{nesso::Config{}, std::make_unique<FlatEmbedder>()};
-    nesso::cli::NessoToolHost host{app};
+    nesso::cli::NessoToolHost host;
 
     auto Call(std::string_view tool, const std::string &arguments) -> nesso::cli::McpToolOutcome
     {
@@ -131,6 +137,19 @@ TEST_CASE("the host offers overview, grep, and search with object schemas", "[mc
     CHECK(Json::parse(tools[0].input_schema)["required"] == Json::parse(R"(["files"])"));
     CHECK(Json::parse(tools[1].input_schema)["required"] == Json::parse(R"(["query","files"])"));
     CHECK(Json::parse(tools[2].input_schema)["required"] == Json::parse(R"(["query","index"])"));
+    for (const nesso::cli::McpToolSpec &tool : tools)
+    {
+        const Json properties = Json::parse(tool.input_schema)["properties"];
+        CHECK(properties["privacy"]["type"] == "boolean");
+        CHECK(properties["privacy"]["default"] == true);
+        CHECK(properties["reveal_values"]["type"] == "boolean");
+        CHECK(properties["reveal_values"]["default"] == false);
+    }
+    const Fixture shown{false};
+    for (const nesso::cli::McpToolSpec &tool : shown.host.Tools())
+    {
+        CHECK(Json::parse(tool.input_schema)["properties"]["privacy"]["default"] == false);
+    }
 }
 
 TEST_CASE("an unlisted tool is an error outcome", "[mcp_tools]")
@@ -157,7 +176,8 @@ TEST_CASE("overview returns the rows the command prints with --json", "[mcp_tool
     REQUIRE(outcome.rows.size() == 2);
     for (std::size_t index = 0; index < outcome.rows.size(); ++index)
     {
-        CHECK(outcome.rows[index] == nesso::cli::RenderEventTypeJson(*expected, expected->rows[index], index + 1));
+        CHECK(outcome.rows[index] ==
+              nesso::cli::RenderEventTypeJson(*expected, expected->rows[index], index + 1, ValueDisplay::Masked));
     }
     CHECK(outcome.rows[0].starts_with(R"({"schema_version":2,"record":"event_type","rank":1,"count":1,)"));
 }
@@ -233,7 +253,8 @@ TEST_CASE("grep returns the match rows and honors mode, top_k, and group", "[mcp
     REQUIRE(outcome.rows.size() == 2);
     for (std::size_t index = 0; index < outcome.rows.size(); ++index)
     {
-        CHECK(outcome.rows[index] == nesso::cli::RenderMatchJson(expected->matches[index], index + 1));
+        CHECK(outcome.rows[index] ==
+              nesso::cli::RenderMatchJson(expected->matches[index], index + 1, ValueDisplay::Masked));
     }
     const Json row = Json::parse(outcome.rows[0]);
     CHECK(row["schema_version"] == 2);
@@ -267,7 +288,20 @@ TEST_CASE("grep with trace returns trace_line rows", "[mcp_tools]")
         CHECK(row["trace"] == 1);
         CHECK(row["position"] == index + 1);
         CHECK(row["text"] == texts[index]);
+        CHECK_FALSE(row.contains("trace_id"));
+        CHECK_FALSE(row.contains("span_id"));
+    }
+
+    const auto revealed =
+        fixture.Call("grep", R"({"query":"payment timeout","files":[)" + Quoted(first) + "," + Quoted(second) +
+                                 R"(],"mode":"lexical","trace":1,"reveal_values":true})");
+    CHECK_FALSE(revealed.is_error);
+    REQUIRE(revealed.rows.size() == 3);
+    for (const std::string &text : revealed.rows)
+    {
+        const Json row = Json::parse(text);
         CHECK(row["trace_id"] == "4bf92f3577b34da6a3ce929d0e0e4736");
+        CHECK(row["span_id"] == "00f067aa0ba902b7");
     }
 }
 
@@ -336,8 +370,8 @@ TEST_CASE("search ranks a corpus that nesso index wrote", "[mcp_tools]")
         .query = "payment timeout", .index = corpus, .top_k = 1, .json = true, .mode = nesso::SearchMode::Lexical});
     REQUIRE(expected);
     REQUIRE(outcome.rows.size() == 1);
-    CHECK(outcome.rows[0] == nesso::cli::RenderMatchJson(expected->matches[0], 1));
-    CHECK(Json::parse(outcome.rows[0])["text"] == "payment timeout on node 1");
+    CHECK(outcome.rows[0] == nesso::cli::RenderMatchJson(expected->matches[0], 1, ValueDisplay::Masked));
+    CHECK(Json::parse(outcome.rows[0])["text"] == "payment timeout on node <*>");
 }
 
 TEST_CASE("search needs an existing corpus and valid arguments", "[mcp_tools]")
@@ -500,4 +534,115 @@ TEST_CASE("top_k is capped, and the schemas say so", "[mcp_tools]")
     CHECK(search.rows == std::vector<std::string>{"top_k must be an integer from 1 to 1000"});
     const auto huge = fixture.Call("overview", "{" + files + R"(,"top_k":18446744073709551615})");
     CHECK(huge.is_error);
+}
+
+TEST_CASE("privacy is on by default and each call can turn it off or reveal values", "[mcp_tools][privacy]")
+{
+    Fixture fixture;
+    const std::string log = fixture.dir.Write("app.log", "login alice@example.org from 10.0.0.7 on dn228\n"
+                                                         "login bob@example.org from 10.0.0.8 on dn229\n");
+    const std::string files = R"("files":[)" + Quoted(log) + "]";
+
+    const auto masked = fixture.Call("overview", "{" + files + "}");
+    CHECK_FALSE(masked.is_error);
+    REQUIRE(masked.rows.size() == 2);
+    for (const std::string &row : masked.rows)
+    {
+        CHECK(Json::parse(row)["text"] == "login <*> from <*> on <*>");
+        CHECK(Json::parse(row)["key"] == "login <*> from <*> on <*>");
+        CHECK_FALSE(row.contains("10.0.0.7"));
+        CHECK_FALSE(row.contains("alice"));
+        CHECK_FALSE(row.contains("dn228"));
+    }
+
+    const auto expected =
+        nesso::Overview(nesso::OverviewRequest{.files = {log}, .top_k = nesso::DEFAULT_OVERVIEW_TOP_K});
+    REQUIRE(expected);
+    REQUIRE(expected->rows.size() == 2);
+    for (const std::string &arguments :
+         {"{" + files + R"(,"privacy":false})", "{" + files + R"(,"privacy":true,"reveal_values":true})",
+          "{" + files + R"(,"reveal_values":true})"})
+    {
+        const auto shown = fixture.Call("overview", arguments);
+        CHECK_FALSE(shown.is_error);
+        REQUIRE(shown.rows.size() == 2);
+        for (std::size_t index = 0; index < shown.rows.size(); ++index)
+        {
+            CHECK(shown.rows[index] == nesso::cli::RenderEventTypeJson(*expected, expected->rows[index], index + 1));
+        }
+    }
+
+    const auto grep = fixture.Call("grep", R"({"query":"login",)" + files + R"(,"mode":"lexical"})");
+    CHECK_FALSE(grep.is_error);
+    REQUIRE_FALSE(grep.rows.empty());
+    CHECK(Json::parse(grep.rows[0])["text"] == "login <*> from <*> on <*>");
+    const auto grep_shown =
+        fixture.Call("grep", R"({"query":"login",)" + files + R"(,"mode":"lexical","privacy":false})");
+    REQUIRE_FALSE(grep_shown.rows.empty());
+    CHECK(Json::parse(grep_shown.rows[0])["text"] == "login alice@example.org from 10.0.0.7 on dn228");
+}
+
+TEST_CASE("a host started with --no-privacy shows values unless a call asks for privacy", "[mcp_tools][privacy]")
+{
+    Fixture fixture{false};
+    const std::string log = fixture.dir.Write("app.log", "disk 1 is full\n");
+    const std::string files = R"("files":[)" + Quoted(log) + "]";
+    const auto shown = fixture.Call("overview", "{" + files + "}");
+    REQUIRE(shown.rows.size() == 1);
+    CHECK(Json::parse(shown.rows[0])["text"] == "disk 1 is full");
+    const auto masked = fixture.Call("overview", "{" + files + R"(,"privacy":true})");
+    REQUIRE(masked.rows.size() == 1);
+    CHECK(Json::parse(masked.rows[0])["text"] == "disk <*> is full");
+    const auto refused = fixture.Call("overview", "{" + files + R"(,"reveal_values":true})");
+    CHECK(refused.is_error);
+    CHECK(refused.rows == std::vector<std::string>{"reveal_values requires privacy"});
+}
+
+TEST_CASE("bad privacy arguments are error outcomes on every tool", "[mcp_tools][privacy]")
+{
+    Fixture fixture;
+    const std::string log = fixture.dir.Write("app.log", "payment timeout on node 1\n");
+    const std::string corpus = fixture.dir.Path("corpus.nesso");
+    REQUIRE(fixture.app.Index(nesso::IndexRequest{.files = {log}, .output = corpus}));
+    const std::vector<std::pair<std::string, std::string>> calls{
+        {"overview", R"("files":[)" + Quoted(log) + "]"},
+        {"grep", R"("query":"payment","files":[)" + Quoted(log) + "]"},
+        {"search", R"("query":"payment","index":)" + Quoted(corpus)}};
+    for (const std::pair<std::string, std::string> &call : calls)
+    {
+        const std::string &base = call.second;
+        const auto first_row = [&fixture, &call](const std::string &arguments) -> std::string
+        {
+            const auto outcome = fixture.Call(call.first, arguments);
+            CHECK(outcome.is_error);
+            REQUIRE(outcome.rows.size() == 1);
+            return outcome.rows[0];
+        };
+        CHECK(first_row("{" + base + R"(,"privacy":false,"reveal_values":true})") == "reveal_values requires privacy");
+        CHECK(first_row("{" + base + R"(,"privacy":"no"})") == "privacy must be true or false");
+        CHECK(first_row("{" + base + R"(,"reveal_values":1})") == "reveal_values must be true or false");
+        CHECK(first_row("{" + base + R"(,"reveal":true})") == "unknown argument: reveal");
+    }
+}
+
+TEST_CASE("masked results leave out ids and mask the text", "[mcp_tools][privacy]")
+{
+    nesso::TextResults ranked;
+    ranked.matches.push_back(nesso::TextMatch{.source = "a.log",
+                                              .line = 1,
+                                              .score = 1.0F,
+                                              .text = "user 42 at 10.0.0.1",
+                                              .array_element = false,
+                                              .occurrences = 1,
+                                              .mode = "dense",
+                                              .dense = std::nullopt,
+                                              .lexical = std::nullopt,
+                                              .trace_id = "4bf92f3577b34da6a3ce929d0e0e4736",
+                                              .span_id = "00f067aa0ba902b7"});
+    const auto rows = nesso::cli::detail::OutcomeFromResults(ranked, ValueDisplay::Masked);
+    REQUIRE(rows.rows.size() == 1);
+    const Json row = Json::parse(rows.rows[0]);
+    CHECK(row["text"] == "user <*> at <*>");
+    CHECK_FALSE(row.contains("trace_id"));
+    CHECK_FALSE(row.contains("span_id"));
 }
