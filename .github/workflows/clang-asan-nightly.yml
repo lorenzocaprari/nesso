@@ -88,7 +88,7 @@ jobs:
           deps_hash="$(./scripts/ci/build-env-hash amd64)"
           echo "image=${REGISTRY_NAME}/${owner_lc}/nesso-build-env:deps-${deps_hash}" >> "${GITHUB_OUTPUT}"
 
-  # Clang 23.1.6 compiles nesso against the gcc-built libstdc++ packages
+  # Clang 23.1.7 compiles nesso against the gcc-built libstdc++ packages
   # already in nesso-build-env (see conan/profiles/clang-26). libc++ is
   # not used: it is a different ABI from those static archives.
   build-clang-26-amd64:
@@ -132,7 +132,7 @@ jobs:
       - name: Show Clang
         run: |
           clang++-23 --version
-          clang++-23 --version | grep -q '23\.1\.6'
+          clang++-23 --version | grep -q '23\.1\.7'
 
       - name: Install Dependencies (Conan)
         run: |
@@ -522,7 +522,7 @@ jobs:
       - name: Show Clang
         run: |
           clang++-23 --version
-          clang++-23 --version | grep -q '23\.1\.6'
+          clang++-23 --version | grep -q '23\.1\.7'
 
       - name: Install Dependencies (Conan)
         run: |

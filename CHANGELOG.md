@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `grep` and `search` take the experimental filters `--host`, `--level`, and `--service`, and the `grep` and `search` tools of `nesso mcp` take `host`, `level`, and `service` (a string or an array). Only the lines that match are ranked, so `-k 5 --level error` returns up to 5 error lines. A flag can be repeated for alternatives, and different flags must all match. `--host` and `--service` match byte for byte; `--level` ignores ASCII case and has no aliases (`WARN` does not match `WARNING`). A line's slots are the ones of its record (JSON `host` and `level`, OpenTelemetry, journald, Docker, and CRI fields) or the host and level of a plain-line header. `search` reads the sources again to get them, so a line from stdin, an archive member, or a changed or missing file is never kept and is counted as unverified. With a filter, stderr gets `Filters kept K of N lines.`; with none the output is unchanged. The corpus format stays v3. The flags and their matching may change before the command-line contract is frozen; ADR 0009 does not cover them yet. See [docs/usage.md](docs/usage.md#filter-by-field-experimental).
 
+### Changed
+
+- The Ubuntu Clang 23 toolchain, `conan/profiles/clang-26`, `conan/profiles/clang-26-asan`, `conan/profiles/clang-26-tsan`, Pipeline `clang-tidy`, and the nightly Clang lanes now require Clang 23.1.7 from apt.llvm.org (`llvm-toolchain-resolute-23`).
+
 ### Fixed
 
 - When no line can be indexed because every JSON line lacks the selected field, the error now says so: `no indexable lines; 4 lines have no "message" field (set --json-field)`. The `nesso mcp` tools return the same text with `set json_field`, so a caller can see what to change. On the command line the `Skipped N lines missing the "…" field.` line is not printed a second time for that error. Exit codes and stdout are unchanged.
