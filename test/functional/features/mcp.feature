@@ -266,6 +266,26 @@ Feature: MCP server over stdio (experimental)
     And stdout line 2 has "result.isError" equal to "true"
     And stdout line 2 has 1 content blocks
 
+  Scenario: input whose lines lack the JSON field says to set json_field
+    Given a file "rows.jsonl" with:
+      """
+      {"body":"request timeout"}
+      {"body":"connection reset"}
+      """
+    And stdin is:
+      """
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"overview","arguments":{"files":["rows.jsonl"]}}}
+      {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"overview","arguments":{"files":["rows.jsonl"],"json_field":"body"}}}
+      """
+    When I run nesso with arguments mcp
+    Then the exit code is 0
+    And every stdout line is a JSON-RPC message
+    And stdout line 2 has "result.isError" equal to "true"
+    And stdout line 2 has "result.content.0.text" equal to "nothing to search in 'rows.jsonl': no indexable lines; 2 lines have no \"message\" field (set json_field)"
+    And stdout line 3 has "result.isError" equal to "false"
+    And stdout line 3 has 2 content blocks
+
   Scenario: top_k over the cap is an error result, and the cap itself is accepted
     Given a file "app.log" with:
       """

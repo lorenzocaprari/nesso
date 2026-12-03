@@ -297,6 +297,34 @@ Feature: grep
     Then the exit code is 0
     And stderr contains "Skipped 2 empty lines, 1 malformed line, and 2 lines missing the \"message\" field."
 
+  Scenario: a JSONL file with no line that has the field says how to select another
+    Given a file "rows.jsonl" with:
+      """
+      {"body":"request timeout"}
+      {"body":"connection reset"}
+      {"body":"disk full"}
+      {"body":"retry"}
+      """
+    When I run nesso with arguments grep -k 2 timeout {dir}/rows.jsonl
+    Then the exit code is 1
+    And stdout is empty
+    And stderr contains "no indexable lines; 4 lines have no \"message\" field (set --json-field)"
+    And stderr does not contain "Skipped "
+
+  Scenario: skipped empty lines are still counted when no line has the field
+    Given a file "rows.jsonl" with:
+      """
+      {"body":"request timeout"}
+
+      {"body":"retry"}
+      """
+    When I run nesso with arguments grep timeout {dir}/rows.jsonl
+    Then the exit code is 1
+    And stdout is empty
+    And stderr contains "2 lines have no \"message\" field (set --json-field)"
+    And stderr contains "Skipped 1 empty line."
+    And stderr does not contain "lines missing the"
+
   Scenario: stdin longer than the binary probe is read to the end
     Given stdin is a line of 5000 "a"
     When I run nesso with arguments grep a -

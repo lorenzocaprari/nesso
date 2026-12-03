@@ -157,6 +157,48 @@ TEST_CASE("a zero-chunk index names the path and what to check", "[nesso][error]
             "no indexable lines; check the input path or --json-field");
 }
 
+TEST_CASE("an input with no indexable line names the missing JSON field", "[nesso][error]")
+{
+    const auto make = [](nesso::ErrorCause cause, std::string path, size_t missing, std::string note) -> nesso::Error
+    {
+        nesso::Error error;
+        error.kind = nesso::ErrorKind::EmptyInput;
+        error.cause = cause;
+        error.path = std::move(path);
+        error.missing_field_lines = missing;
+        error.json_field = "message";
+        error.note = std::move(note);
+        return error;
+    };
+
+    const nesso::Error grep = make(nesso::ErrorCause::NothingIndexable, "rows.jsonl", 4, {});
+    REQUIRE(nesso::Message(grep) == "nothing to search in 'rows.jsonl': no indexable lines; 4 lines have no "
+                                    "\"message\" field (set --json-field)");
+    REQUIRE(nesso::Message(grep, "json_field") == "nothing to search in 'rows.jsonl': no indexable lines; 4 lines "
+                                                  "have no \"message\" field (set json_field)");
+    REQUIRE(nesso::Message(make(nesso::ErrorCause::NothingIndexable, "rows.jsonl", 1, {})) ==
+            "nothing to search in 'rows.jsonl': no indexable lines; 1 line has no \"message\" field (set "
+            "--json-field)");
+    REQUIRE(nesso::Message(make(nesso::ErrorCause::NothingIndexable, "", 2, {})) ==
+            "nothing to search: no indexable lines; 2 lines have no \"message\" field (set --json-field)");
+
+    nesso::Error custom = make(nesso::ErrorCause::NothingIndexable, "rows.jsonl", 2, {});
+    custom.json_field = "body";
+    REQUIRE(nesso::Message(custom).contains("2 lines have no \"body\" field"));
+
+    const std::string_view index_note = "check the input path or --json-field";
+    REQUIRE(nesso::Message(make(nesso::ErrorCause::NothingIndexable, "rows.jsonl", 3, std::string{index_note})) ==
+            "no indexable lines in 'rows.jsonl'; 3 lines have no \"message\" field (set --json-field)");
+    REQUIRE(nesso::Message(make(nesso::ErrorCause::NothingIndexable, "", 3, std::string{index_note})) ==
+            "no indexable lines; 3 lines have no \"message\" field (set --json-field)");
+
+    // Only the case of lines skipped for a missing field gets the hint.
+    REQUIRE(nesso::Message(make(nesso::ErrorCause::NothingIndexable, "rows.jsonl", 0, {})) ==
+            "nothing to search in 'rows.jsonl': no indexable lines");
+    REQUIRE(nesso::Message(make(nesso::ErrorCause::EmptyFile, "rows.jsonl", 2, {})) ==
+            "nothing to search in 'rows.jsonl': the file is empty");
+}
+
 TEST_CASE("message text is byte-stable per kind and optional parts", "[nesso][error]")
 {
     const auto make = [](nesso::ErrorKind kind, nesso::ErrorCause cause, std::filesystem::path path = "in.log",

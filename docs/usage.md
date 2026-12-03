@@ -2,7 +2,7 @@
 
 `nesso grep` searches files in one shot. `nesso index` writes a corpus, and `nesso search` queries that file. `nesso overview` lists the rare or new event types of files without a model. The embedder is a local ONNX MiniLM model. Ranking uses dense embeddings, BM25, or hybrid fusion depending on `--mode`.
 
-Matches go to stdout. Skipped lines, the index summary, and errors go to stderr. Every command exits 0 when matches or event types are printed or a corpus is written, 1 when there is nothing to search, index, or list, and 2 on error. Argument errors, including `-k 0`, also exit 2. `--help` lists these codes. A missing model names the directories that were tried and suggests `scripts/fetch-model` or `--model-dir`.
+Matches go to stdout. Skipped lines, the index summary, and errors go to stderr. Every command exits 0 when matches or event types are printed or a corpus is written, 1 when there is nothing to search, index, or list, and 2 on error. Argument errors, including `-k 0`, also exit 2. `--help` lists these codes. A missing model names the directories that were tried and suggests `scripts/fetch-model` or `--model-dir`. When no line can be indexed because the JSON lines lack the selected field, the error names the field and the lines skipped for it (`4 lines have no "message" field (set --json-field)`), and the `Skipped` line does not repeat that count. In MCP the same text says `set json_field`.
 
 ## Model
 

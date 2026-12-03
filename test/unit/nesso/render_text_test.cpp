@@ -52,6 +52,19 @@ TEST_CASE("a model mismatch message escapes the stored and loaded values", "[tex
           "stored evil\\x1B[2J, loaded mini\\x07); re-run nesso index");
 }
 
+TEST_CASE("an error message takes the option that names the JSON field", "[text][terminal]")
+{
+    nesso::Error error;
+    error.kind = nesso::ErrorKind::EmptyInput;
+    error.cause = nesso::ErrorCause::NothingIndexable;
+    error.path = "rows.jsonl";
+    error.missing_field_lines = 2;
+    CHECK(nesso::cli::FormatErrorMessage(error) == nesso::Message(error));
+    CHECK(nesso::cli::FormatErrorMessage(error, "json_field") ==
+          "nothing to search in 'rows.jsonl': no indexable lines; 2 lines have no \"message\" field (set "
+          "json_field)");
+}
+
 TEST_CASE("text rows keep the four final formats byte for byte", "[text][row]")
 {
     nesso::TextResults results;

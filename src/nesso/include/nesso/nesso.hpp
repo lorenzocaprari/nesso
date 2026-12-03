@@ -145,8 +145,10 @@ struct Error
 
 /// One stderr line for `error`. Empty when the outcome is no match.
 /// `EmptyInput` is a reason, without an "Error:" prefix. A non-empty `note` on
-/// `EmptyInput` is the zero-chunk `index` line.
-[[nodiscard]] auto Message(const Error &error) -> std::string;
+/// `EmptyInput` is the zero-chunk `index` line. When no line is indexable
+/// because lines lack the JSON field, the message names the field and says to
+/// set `field_option` (the flag or argument that selects it).
+[[nodiscard]] auto Message(const Error &error, std::string_view field_option = "--json-field") -> std::string;
 
 inline constexpr size_t DEFAULT_TEXT_TOP_K = 5;
 

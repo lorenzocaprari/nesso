@@ -20,7 +20,9 @@ namespace nesso::cli
 
 /// `Message(error)` with the stored and loaded values of a model mismatch
 /// escaped by `EscapeTerminalControls`.
-[[nodiscard]] auto FormatErrorMessage(const Error &error) -> std::string;
+/// `field_option` names how the caller selects the JSON field.
+[[nodiscard]] auto FormatErrorMessage(const Error &error, std::string_view field_option = "--json-field")
+    -> std::string;
 
 /// One text row for `match`, without the newline: `[SOURCE:]line N[ (COUNT)]:
 /// SCORE: TEXT`. The source prefix is printed for several sources, stdin, and

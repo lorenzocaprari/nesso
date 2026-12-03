@@ -188,25 +188,44 @@ static auto MessageCorpusRead(const Error &error, std::string_view reason, const
     return std::format("Error: failed to read the corpus '{}': {}", path, reason);
 }
 
-static auto MessageEmptyInput(const Error &error, std::string_view reason, const std::string &path) -> std::string
+// Set when every line was skipped and some of them lacked the JSON field.
+static auto MissingFieldHint(const Error &error, std::string_view field_option) -> std::string
 {
+    if (error.cause != ErrorCause::NothingIndexable || error.missing_field_lines == 0)
+    {
+        return {};
+    }
+    const bool one = error.missing_field_lines == 1;
+    return std::format("{} {} no \"{}\" field (set {})", error.missing_field_lines, one ? "line has" : "lines have",
+                       error.json_field, field_option);
+}
+
+static auto MessageEmptyInput(const Error &error, std::string_view reason, const std::string &path,
+                              std::string_view field_option) -> std::string
+{
+    const std::string hint = MissingFieldHint(error, field_option);
+    const std::string where = path.empty() ? std::string{} : std::format(" in '{}'", path);
     if (!error.note.empty())
     {
-        const std::string where = path.empty() ? std::string{} : std::format(" in '{}'", path);
+        if (!hint.empty())
+        {
+            return std::format("no indexable lines{}; {}", where, hint);
+        }
         if (error.cause == ErrorCause::EmptyFile)
         {
             return std::format("no indexable lines{}: {}; {}", where, reason, error.note);
         }
         return std::format("no indexable lines{}; {}", where, error.note);
     }
+    const std::string tail = hint.empty() ? std::string{} : std::format("; {}", hint);
     if (path.empty())
     {
-        return std::format("nothing to search: {}", reason);
+        return std::format("nothing to search: {}{}", reason, tail);
     }
-    return std::format("nothing to search in '{}': {}", path, reason);
+    return std::format("nothing to search in '{}': {}{}", path, reason, tail);
 }
 
-auto Message(const Error &error) -> std::string
+auto Message(const Error &error, std::string_view field_option) -> std::string
 {
     const std::string_view reason = Describe(error.cause);
     const std::string path = error.path.string();
@@ -252,7 +271,7 @@ auto Message(const Error &error) -> std::string
     case ErrorKind::CorpusLoad:
         return std::format("Error: failed to load the corpus: {}", reason);
     case ErrorKind::EmptyInput:
-        return MessageEmptyInput(error, reason, path);
+        return MessageEmptyInput(error, reason, path, field_option);
     case ErrorKind::NoMatches:
         return {};
     }

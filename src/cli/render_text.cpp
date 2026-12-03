@@ -127,11 +127,11 @@ auto EscapeTerminalControls(std::string_view text) -> std::string
     return output;
 }
 
-auto FormatErrorMessage(const Error &error) -> std::string
+auto FormatErrorMessage(const Error &error, std::string_view field_option) -> std::string
 {
     if (!error.model_mismatch)
     {
-        return Message(error);
+        return Message(error, field_option);
     }
     Error escaped = error;
     if (std::optional<ModelMismatchDetail> &detail = escaped.model_mismatch; detail)
@@ -139,7 +139,7 @@ auto FormatErrorMessage(const Error &error) -> std::string
         detail->stored = EscapeTerminalControls(detail->stored);
         detail->loaded = EscapeTerminalControls(detail->loaded);
     }
-    return Message(escaped);
+    return Message(escaped, field_option);
 }
 
 // The line as printed and escaped: as stored, or masked in privacy mode.

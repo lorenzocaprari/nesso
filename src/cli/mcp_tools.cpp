@@ -137,7 +137,7 @@ static auto Empty(std::string reason) -> McpToolOutcome
 
 auto detail::OutcomeFromError(const Error &error) -> McpToolOutcome
 {
-    std::string text = FormatErrorMessage(error);
+    std::string text = FormatErrorMessage(error, "json_field");
     // Nothing ranked is a result. No kept line to rank is a failure, with its reason.
     if (error.kind == ErrorKind::NoMatches)
     {
