@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `grep`, `search`, and `overview` take `--privacy`: each row prints its masked template, with `<*>` in place of numbers, hex runs, UUIDs, IP addresses, absolute paths that contain a digit, HDFS block ids, timestamps, tokens that mix letters and digits (host names such as `dn228`), and email-style addresses. On `--group` and `overview` that replaces the type's first raw line. `--json` keeps `schema_version` 2 and adds no key; match and `trace_line` rows leave out `trace_id` and `span_id`, and `--trace` names a trace by its number. Counts, ranks, and scores are unchanged. `--reveal-values` with `--privacy` prints the values, byte for byte the output without `--privacy`; alone it exits 2. Letter-only names that are not part of an address, and source paths, are not masked. Without `--privacy`, output is unchanged. See [docs/usage.md](docs/usage.md#privacy-mode) and ADR 0019.
 - `nesso mcp` tools take `privacy` (default true) and `reveal_values` (default false), so tool results are now masked unless a call passes `"privacy": false` or `"reveal_values": true`. `nesso mcp --no-privacy` restores the previous default. `reveal_values` with privacy off is an error result.
 
+### Changed
+
+- The Ubuntu Clang 23 toolchain, `conan/profiles/clang-26`, `conan/profiles/clang-26-asan`, `conan/profiles/clang-26-tsan`, Pipeline `clang-tidy`, and the nightly Clang lanes now require Clang 23.1.7 from apt.llvm.org (`llvm-toolchain-resolute-23`).
+
 ### Fixed
 
 - When no line can be indexed because every JSON line lacks the selected field, the error now says so: `no indexable lines; 4 lines have no "message" field (set --json-field)`. The `nesso mcp` tools return the same text with `set json_field`, so a caller can see what to change. On the command line the `Skipped N lines missing the "…" field.` line is not printed a second time for that error. Exit codes and stdout are unchanged.

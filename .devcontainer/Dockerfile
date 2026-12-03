@@ -5,7 +5,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 # Install dependencies, GCC 15, AFL++ (LLVM 21), cppcheck, lcov.
 # afl++ depends on clang-21. libclang-rt-21-dev is the ASan runtime that
-# AFL_USE_ASAN links. Clang 23.1.6 is installed from apt.llvm.org below.
+# AFL_USE_ASAN links. Clang 23.1.7 is installed from apt.llvm.org below.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     software-properties-common wget curl git jq python3-pip \
@@ -20,7 +20,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # apt.llvm.org signing key fingerprint:
 # 6084 F3CF 814B 57C1 CF12 EFD5 15CF 4D18 AF4F 7421
 # Same key and resolute suite as .devcontainer/Dockerfile.clang23.
-# The image fails unless clang++-23 reports 23.1.6.
+# The image fails unless clang++-23 reports 23.1.7.
 RUN apt-get update && apt-get install -y --no-install-recommends gnupg ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && curl --proto '=https' --tlsv1.2 -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o /tmp/llvm-snapshot.gpg.key \
@@ -39,9 +39,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends gnupg ca-certif
       libclang-rt-23-dev \
     && rm -rf /var/lib/apt/lists/* \
     && clang++-23 --version \
-    && clang++-23 --version | grep -q '23\.1\.6'
+    && clang++-23 --version | grep -q '23\.1\.7'
 
-# Set GCC 15 and Clang 23.1.6 as defaults. afl++ still invokes clang-21.
+# Set GCC 15 and Clang 23.1.7 as defaults. afl++ still invokes clang-21.
 RUN update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-15 100 \
     && update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-15 100 \
     && update-alternatives --install /usr/bin/clang clang /usr/bin/clang-23 100 \
@@ -122,7 +122,7 @@ WORKDIR /
 # After the Conan installs so this layer can change without rebuilding them.
 # afl++ is repeated from the compiler layer above. Ubuntu's afl++ is built
 # against LLVM 21, so scripts/fuzz-test needs ld.lld-21, llvm-ar-21, and
-# llvm-ranlib-21. lld-23 and llvm-23 are the Clang 23.1.6 toolchain (the
+# llvm-ranlib-21. lld-23 and llvm-23 are the Clang 23.1.7 toolchain (the
 # apt.llvm.org list from the compiler layer). GNU time is /usr/bin/time for
 # scripts/bench. The arm64 image does not run that job. GitHub Actions sets
 # HOME to /github/home, so the godog module cache cannot live under /root.

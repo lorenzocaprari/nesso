@@ -330,7 +330,7 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE=build/Release/generators/conan_toolchain.cmake \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-          clang++-23 --version | grep -q '23\.1\.6'
+          clang++-23 --version | grep -q '23\.1\.7'
           grep -q 'clang++-23' build/Release/compile_commands.json
 
       # One marker per unit that clang-tidy found clean, keyed on the
@@ -1183,7 +1183,7 @@ jobs:
   #
   # The binary is the Ubuntu GCC 15 Release build (build-gcc-26-amd64). EL9
   # release builds use GCC Toolset 16.2.1. The Clang lanes and clang-tidy use
-  # Clang 23.1.6. Ubuntu 26.04 CI stayed on GCC 15. A shift against this
+  # Clang 23.1.7. Ubuntu 26.04 CI stayed on GCC 15. A shift against this
   # baseline is not that toolchain switch.
   #
   # The same job runs threadScaleLines (scripts/ci) once with NESSO_THREADS=1
@@ -2586,7 +2586,7 @@ jobs:
       - name: Show Clang
         run: |
           clang++-23 --version
-          clang++-23 --version | grep -q '23\.1\.6'
+          clang++-23 --version | grep -q '23\.1\.7'
 
       - name: Install Dependencies (Conan)
         run: |
