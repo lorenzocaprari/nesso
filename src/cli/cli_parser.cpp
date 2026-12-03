@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "embed/session_policy.hpp"
+#include "nesso/field_filter.hpp"
 #include "nesso/nesso.hpp"
 #include "nesso/overview.hpp"
 #include <cli/cli.hpp>
@@ -94,6 +95,39 @@ static void AddTraceOption(CLI::App *command, std::size_t &trace, CLI::Option *t
         ->check(TraceHitCount())
         ->excludes(top_k)
         ->excludes(group);
+}
+
+static auto NonEmptyValue() -> CLI::Validator
+{
+    return CLI::Validator{[](std::string &value) -> std::string
+                          {
+                              if (value.empty())
+                              {
+                                  return std::string{"must not be empty"};
+                              }
+                              return std::string{};
+                          },
+                          "TEXT", "non-empty text"};
+}
+
+static constexpr const char *HOST_HELP = "(experimental) Only lines whose host is this exact value. Repeat for "
+                                         "alternatives. See docs/usage.md";
+static constexpr const char *LEVEL_HELP = "(experimental) Only lines whose level is this value, ignoring ASCII case "
+                                          "(WARN is not WARNING). Repeat for alternatives";
+static constexpr const char *SERVICE_HELP = "(experimental) Only lines whose service is this exact value. Repeat for "
+                                            "alternatives";
+
+// One value per occurrence, so a value never takes the file operands that follow.
+static void AddFilterValues(CLI::App *command, const char *name, std::vector<std::string> &values, const char *help)
+{
+    command->add_option(name, values, help)->expected(1)->take_all()->check(NonEmptyValue());
+}
+
+static void AddFilterOptions(CLI::App *command, nesso::FieldFilter &filter)
+{
+    AddFilterValues(command, "--host", filter.host, HOST_HELP);
+    AddFilterValues(command, "--level", filter.level, LEVEL_HELP);
+    AddFilterValues(command, "--service", filter.service, SERVICE_HELP);
 }
 
 static constexpr const char *PRIVACY_HELP =
@@ -211,6 +245,7 @@ struct TextOptions
     bool reveal_values = false;
     bool no_privacy = false;
     std::size_t trace = 0;
+    nesso::FieldFilter filter;
     const CLI::Option *provisional_opt = nullptr;
     size_t threads = 0;
     std::string mode = "auto";
@@ -319,6 +354,7 @@ static auto AddGrepSubcommand(CLI::App &app, TextOptions &text) -> TextSubcomman
     cmd->add_flag("--json", text.json, "Print one JSON object per match");
     auto *group = cmd->add_flag("--group", text.group, "Print one row per masked dedup group");
     AddTraceOption(cmd, text.trace, top_k, group);
+    AddFilterOptions(cmd, text.filter);
     AddPrivacyFlags(cmd, text.privacy, text.reveal_values);
     text.provisional_opt = cmd->add_flag("--provisional,!--no-provisional", text.provisional,
                                          "Show the running dense top-k while embedding. Default on a terminal");
@@ -358,6 +394,7 @@ static auto AddSearchSubcommand(CLI::App &app, TextOptions &text) -> TextSubcomm
     cmd->add_flag("--json", text.json, "Print one JSON object per match");
     auto *group = cmd->add_flag("--group", text.group, "Print one row per masked dedup group");
     AddTraceOption(cmd, text.trace, top_k, group);
+    AddFilterOptions(cmd, text.filter);
     AddPrivacyFlags(cmd, text.privacy, text.reveal_values);
     cmd->add_option("--mode", text.mode, "Ranking mode: auto, hybrid, dense, or lexical")
         ->default_val("auto")
@@ -449,7 +486,8 @@ static auto MakeParsedCommand(const CLI::App &grep_cmd, const CLI::App &index_cm
                                                                            .group = text.group,
                                                                            .trace = text.trace,
                                                                            .archive_limits = text.grep_archive_limits,
-                                                                           .observer = nullptr},
+                                                                           .observer = nullptr,
+                                                                           .filter = text.filter},
                                                     .provisional = provisional,
                                                     .values = ValueDisplayFor(text.privacy, text.reveal_values)}};
     }
@@ -469,7 +507,8 @@ static auto MakeParsedCommand(const CLI::App &grep_cmd, const CLI::App &index_cm
                                                                            .json = text.json,
                                                                            .mode = ParseSearchMode(text.mode),
                                                                            .group = text.group,
-                                                                           .trace = text.trace},
+                                                                           .trace = text.trace,
+                                                                           .filter = text.filter},
                                                   .values = ValueDisplayFor(text.privacy, text.reveal_values)}};
 }
 

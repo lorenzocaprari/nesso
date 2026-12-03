@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Lorenzo Caprari
 // SPDX-License-Identifier: Apache-2.0
 
+#include "nesso/field_filter.hpp"
 #include "nesso/nesso.hpp"
 #include "nesso/overview.hpp"
 #include <cli/check_stdout.hpp>
@@ -128,6 +129,15 @@ static void RenderPolicyWarning(bool mismatch)
     {
         std::println(std::cerr, "Warning: corpus indexing policy differs from this "
                                 "nesso; search results may differ.");
+    }
+}
+
+// One line whenever a field filter was set, so stderr does not depend on the data.
+static void RenderFilterSummary(const FilterCounts &counts)
+{
+    if (counts.active)
+    {
+        std::println(std::cerr, "{}", FormatFilterSummary(counts));
     }
 }
 
@@ -261,6 +271,7 @@ static auto Render(const TextResults &results, RowFormat format) -> int
     RenderLineCounts(MakeLineReport(results));
     RenderPolicyWarning(results.policy_mismatch);
     RenderStaleSources(results.stale_sources);
+    RenderFilterSummary(results.filter);
     if (results.lexical_fallback)
     {
         std::println(std::cerr, "Warning: no lexical match for the query; using hybrid");
@@ -348,6 +359,7 @@ static auto RenderError(const Error &error, int status) -> int
     RenderLineCounts(lines);
     RenderPolicyWarning(error.policy_mismatch);
     RenderStaleSources(error.stale_sources);
+    RenderFilterSummary(error.filter);
     return status;
 }
 

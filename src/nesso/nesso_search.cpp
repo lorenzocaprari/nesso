@@ -204,8 +204,15 @@ struct LineRank
 {
     std::span<const nesso::core::CorpusLine> lines;
     const std::vector<float> *scores = nullptr;
+    std::span<const char> allowed;
 };
 } // namespace
+
+// An empty `allowed` lets every line through. Otherwise it has one flag per line.
+static auto IsAllowed(std::span<const char> allowed, size_t ordinal) -> bool
+{
+    return allowed.empty() || allowed[ordinal] != 0;
+}
 
 // RankTop's callback is `void *`. These four only read through it.
 static auto LineScore(void *raw, size_t index) -> float // NOLINT(misc-const-correctness)
@@ -217,7 +224,7 @@ static auto LineScore(void *raw, size_t index) -> float // NOLINT(misc-const-cor
 static auto LineKeep(void *raw, size_t index) -> bool // NOLINT(misc-const-correctness)
 {
     const auto *view = static_cast<const LineRank *>(raw);
-    return view->lines[index].distinct_id != nesso::core::NO_DISTINCT;
+    return view->lines[index].distinct_id != nesso::core::NO_DISTINCT && IsAllowed(view->allowed, index);
 }
 
 namespace
@@ -255,7 +262,7 @@ struct RankedLine
 } // namespace
 
 static auto RankDenseGroups(const nesso::core::MappedCorpus &corpus, const std::vector<float> &distinct_scores,
-                            size_t top_k) -> std::vector<RankedLine>
+                            size_t top_k, std::span<const char> allowed) -> std::vector<RankedLine>
 {
     const std::size_t distinct = corpus.Texts().size();
     struct Group
@@ -269,7 +276,7 @@ static auto RankDenseGroups(const nesso::core::MappedCorpus &corpus, const std::
     for (std::size_t ordinal = 0; ordinal < corpus.Lines().size(); ++ordinal)
     {
         const nesso::core::CorpusLine &line = corpus.Lines()[ordinal];
-        if (line.distinct_id == nesso::core::NO_DISTINCT || seen[line.distinct_id] != 0)
+        if (line.distinct_id == nesso::core::NO_DISTINCT || !IsAllowed(allowed, ordinal) || seen[line.distinct_id] != 0)
         {
             continue;
         }
@@ -292,13 +299,14 @@ static auto RankDenseGroups(const nesso::core::MappedCorpus &corpus, const std::
 }
 
 static auto RankDenseLines(const nesso::core::MappedCorpus &corpus, const std::vector<float> &distinct_scores,
-                           size_t top_k, size_t threads, bool group) -> std::vector<RankedLine>
+                           size_t top_k, size_t threads, bool group, std::span<const char> allowed)
+    -> std::vector<RankedLine>
 {
     if (group)
     {
-        return RankDenseGroups(corpus, distinct_scores, top_k);
+        return RankDenseGroups(corpus, distinct_scores, top_k, allowed);
     }
-    LineRank view{.lines = corpus.Lines(), .scores = &distinct_scores};
+    LineRank view{.lines = corpus.Lines(), .scores = &distinct_scores, .allowed = allowed};
     const std::vector<nesso::core::Hit> hits = nesso::core::RankTop({.count = corpus.Lines().size(),
                                                                      .k = top_k,
                                                                      .threads = threads,
@@ -327,7 +335,7 @@ struct HybridScoreInputs
 } // namespace
 
 static auto CollectHybridScores(const nesso::core::MappedCorpus &corpus, const std::vector<float> &distinct_scores,
-                                const nesso::core::Bm25Result &bm25) -> HybridScoreInputs
+                                const nesso::core::Bm25Result &bm25, std::span<const char> allowed) -> HybridScoreInputs
 {
     std::vector<double> dense_values;
     std::vector<double> lexical_values;
@@ -340,7 +348,7 @@ static auto CollectHybridScores(const nesso::core::MappedCorpus &corpus, const s
     for (size_t ordinal = 0; ordinal < corpus.Lines().size(); ++ordinal)
     {
         const nesso::core::CorpusLine &line = corpus.Lines()[ordinal];
-        if (line.distinct_id == nesso::core::NO_DISTINCT)
+        if (line.distinct_id == nesso::core::NO_DISTINCT || !IsAllowed(allowed, ordinal))
         {
             continue;
         }
@@ -457,16 +465,28 @@ static auto RankHybridUngrouped(const nesso::core::MappedCorpus &corpus, const s
     return ranked;
 }
 
+namespace
+{
+struct SearchRankOptions
+{
+    EffectiveMode effective = EffectiveMode::Dense;
+    size_t top_k = 0;
+    size_t threads = 0;
+    bool group = false;
+    std::span<const char> allowed;
+};
+} // namespace
+
 static auto RankHybridLines(const nesso::core::MappedCorpus &corpus, const std::vector<float> &distinct_scores,
-                            const nesso::core::Bm25Result &bm25, size_t top_k, size_t threads, bool group)
+                            const nesso::core::Bm25Result &bm25, const SearchRankOptions &options)
     -> std::vector<RankedLine>
 {
-    const HybridScoreInputs inputs = CollectHybridScores(corpus, distinct_scores, bm25);
-    if (group)
+    const HybridScoreInputs inputs = CollectHybridScores(corpus, distinct_scores, bm25, options.allowed);
+    if (options.group)
     {
-        return RankHybridGrouped(corpus, distinct_scores, bm25.scores, inputs, top_k);
+        return RankHybridGrouped(corpus, distinct_scores, bm25.scores, inputs, options.top_k);
     }
-    return RankHybridUngrouped(corpus, distinct_scores, bm25.scores, inputs, top_k, threads);
+    return RankHybridUngrouped(corpus, distinct_scores, bm25.scores, inputs, options.top_k, options.threads);
 }
 
 namespace
@@ -524,15 +544,15 @@ static void RematerializeLexicalSubstrings(const nesso::core::MappedCorpus &corp
     std::ranges::sort(hits, LexicalCandidateBefore);
 }
 
-static auto CollapseLexicalGroups(const nesso::core::MappedCorpus &corpus, const std::vector<LexicalCandidate> &hits)
-    -> std::vector<LexicalCandidate>
+static auto CollapseLexicalGroups(const nesso::core::MappedCorpus &corpus, const std::vector<LexicalCandidate> &hits,
+                                  std::span<const char> allowed) -> std::vector<LexicalCandidate>
 {
     const std::size_t distinct = corpus.Texts().size();
     std::vector<uint64_t> first(distinct, std::numeric_limits<uint64_t>::max());
     for (std::size_t ordinal = 0; ordinal < corpus.Lines().size(); ++ordinal)
     {
         const nesso::core::CorpusLine &line = corpus.Lines()[ordinal];
-        if (line.distinct_id == nesso::core::NO_DISTINCT ||
+        if (line.distinct_id == nesso::core::NO_DISTINCT || !IsAllowed(allowed, ordinal) ||
             first[line.distinct_id] != std::numeric_limits<uint64_t>::max())
         {
             continue;
@@ -559,13 +579,15 @@ static auto CollapseLexicalGroups(const nesso::core::MappedCorpus &corpus, const
 }
 
 static auto RankLexicalLines(const nesso::core::MappedCorpus &corpus, const std::vector<double> &bm25_scores,
-                             std::string_view needle, size_t top_k, bool group) -> std::vector<RankedLine>
+                             std::string_view needle, size_t top_k, bool group, std::span<const char> allowed)
+    -> std::vector<RankedLine>
 {
     std::vector<LexicalCandidate> hits;
     for (size_t ordinal = 0; ordinal < corpus.Lines().size(); ++ordinal)
     {
         const nesso::core::CorpusLine &line = corpus.Lines()[ordinal];
-        if (line.distinct_id == nesso::core::NO_DISTINCT || !(bm25_scores[ordinal] > 0.0))
+        if (line.distinct_id == nesso::core::NO_DISTINCT || !IsAllowed(allowed, ordinal) ||
+            !(bm25_scores[ordinal] > 0.0))
         {
             continue;
         }
@@ -579,7 +601,7 @@ static auto RankLexicalLines(const nesso::core::MappedCorpus &corpus, const std:
     if (group)
     {
         RematerializeLexicalSubstrings(corpus, needle, hits);
-        hits = CollapseLexicalGroups(corpus, hits);
+        hits = CollapseLexicalGroups(corpus, hits, allowed);
     }
     if (hits.size() > top_k)
     {
@@ -666,7 +688,10 @@ struct SearchLineMeta
 };
 } // namespace
 
-static auto TallySearchLineMeta(const nesso::core::MappedCorpus &corpus) -> SearchLineMeta
+// Occurrences count the lines that pass a filter. Several sources count every
+// kept line, so the rows name their source the same way with and without one.
+static auto TallySearchLineMeta(const nesso::core::MappedCorpus &corpus, std::span<const char> allowed)
+    -> SearchLineMeta
 {
     SearchLineMeta meta{.occurrences = std::vector<std::uint32_t>(corpus.Texts().size(), 0)};
     std::optional<std::string_view> first_source;
@@ -677,7 +702,10 @@ static auto TallySearchLineMeta(const nesso::core::MappedCorpus &corpus) -> Sear
         {
             continue;
         }
-        ++meta.occurrences[line.distinct_id];
+        if (IsAllowed(allowed, ordinal))
+        {
+            ++meta.occurrences[line.distinct_id];
+        }
         const std::string &source = corpus.Sources()[line.source_index].path;
         if (!first_source)
         {
@@ -820,30 +848,20 @@ static auto ScoreSearchDense(const nesso::core::MappedCorpus &corpus, std::span<
     return result;
 }
 
-namespace
-{
-struct SearchRankOptions
-{
-    EffectiveMode effective = EffectiveMode::Dense;
-    size_t top_k = 0;
-    size_t threads = 0;
-    bool group = false;
-};
-} // namespace
-
 static auto SelectSearchRanked(const nesso::core::MappedCorpus &corpus, const std::vector<float> &scores,
                                const nesso::core::Bm25Result &bm25, const nesso::core::QueryTokens &query_tokens,
                                const SearchRankOptions &options) -> std::vector<RankedLine>
 {
     if (options.effective == EffectiveMode::Dense)
     {
-        return RankDenseLines(corpus, scores, options.top_k, options.threads, options.group);
+        return RankDenseLines(corpus, scores, options.top_k, options.threads, options.group, options.allowed);
     }
     if (options.effective == EffectiveMode::Lexical)
     {
-        return RankLexicalLines(corpus, bm25.scores, query_tokens.stripped, options.top_k, options.group);
+        return RankLexicalLines(corpus, bm25.scores, query_tokens.stripped, options.top_k, options.group,
+                                options.allowed);
     }
-    return RankHybridLines(corpus, scores, bm25, options.top_k, options.threads, options.group);
+    return RankHybridLines(corpus, scores, bm25, options);
 }
 
 static auto EmbedSearchQuery(const nesso::embed::Embedder &model, std::string_view query)
@@ -853,14 +871,19 @@ static auto EmbedSearchQuery(const nesso::embed::Embedder &model, std::string_vi
     return model.embed(query);
 }
 
-static auto MaybeLexicalFallback(EffectiveMode effective, std::span<const double> bm25_scores, bool &lexical_fallback)
-    -> EffectiveMode
+// Only the lines that pass a filter count as a lexical hit.
+static auto MaybeLexicalFallback(EffectiveMode effective, std::span<const double> bm25_scores,
+                                 std::span<const char> allowed, bool &lexical_fallback) -> EffectiveMode
 {
     if (effective != EffectiveMode::Lexical)
     {
         return effective;
     }
-    const bool any_hit = std::ranges::any_of(bm25_scores, [](double score) -> bool { return score > 0.0; });
+    bool any_hit = false;
+    for (size_t ordinal = 0; ordinal < bm25_scores.size() && !any_hit; ++ordinal)
+    {
+        any_hit = bm25_scores[ordinal] > 0.0 && IsAllowed(allowed, ordinal);
+    }
     if (any_hit)
     {
         return effective;
@@ -991,19 +1014,25 @@ auto Nesso::Search(const SearchRequest &request) const -> std::expected<TextResu
         return fail(ErrorKind::Search, ErrorCause::InvalidInput);
     }
 
-    const SearchLineMeta line_meta = TallySearchLineMeta(*corpus);
+    // Before ranking, so the filter acts on the lines and not on the top-k.
+    const detail::LineFilterOutcome line_filter = detail::FilterCorpusLines(*corpus, request.filter);
+    const std::span<const char> allowed{line_filter.allowed};
+    const SearchLineMeta line_meta = TallySearchLineMeta(*corpus, allowed);
     const nesso::core::Bm25Result bm25 = QueryBm25(*corpus, query_tokens, query_class, effective);
-    effective = MaybeLexicalFallback(effective, bm25.scores, lexical_fallback);
+    effective = MaybeLexicalFallback(effective, bm25.scores, allowed, lexical_fallback);
 
     const std::vector<RankedLine> ranked =
         SelectSearchRanked(*corpus, dense.scores, bm25, query_tokens,
                            {.effective = effective,
                             .top_k = request.trace != 0 ? request.trace : request.top_k,
                             .threads = threads,
-                            .group = request.group});
+                            .group = request.group,
+                            .allowed = allowed});
     if (ranked.empty())
     {
-        return fail(ErrorKind::NoMatches, ErrorCause::None);
+        auto failure = fail(ErrorKind::NoMatches, ErrorCause::None);
+        failure.error().filter = line_filter.counts;
+        return failure;
     }
 
     TextResults results = MaterializeSearchMatches(*corpus, ranked, line_meta.occurrences,
@@ -1012,6 +1041,7 @@ auto Nesso::Search(const SearchRequest &request) const -> std::expected<TextResu
                                                     .lexical_fallback = lexical_fallback,
                                                     .group = request.group},
                                                    EffectiveModeName(effective), std::move(source_warnings));
+    results.filter = line_filter.counts;
     AttachTraceIds(*corpus, ranked, request, results);
     return results;
 }

@@ -625,3 +625,197 @@ Feature: grep
     And stdout contains "\"rank\":1"
     And stdout does not contain "\"rank\":2"
     And every stdout line is a JSON match
+
+  Scenario: --level keeps the lines of that level, ignoring ASCII case
+    Given a file "app.log" with:
+      """
+      2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda
+      2026-11-23T10:00:01Z node2 4412 WARN disk slow on sdb
+      2026-11-23T10:00:02Z node1 4413 INFO disk ok on sdc
+      2026-11-23T10:00:03Z node3 4414 error disk failing on sdd
+      """
+    When I run nesso with arguments grep "disk" {dir}/app.log --mode lexical -k 5 --level ERROR
+    Then the exit code is 0
+    And stdout contains "disk full on sda"
+    And stdout contains "disk failing on sdd"
+    And stdout does not contain "disk slow on sdb"
+    And stdout does not contain "disk ok on sdc"
+    And stderr contains "Filters kept 2 of 4 lines."
+    And running nesso with arguments grep "disk" {dir}/app.log --mode lexical -k 5 --level ERROR --threads 4 prints the same stdout
+
+  Scenario: a repeated flag is a list of alternatives and --flag=value works
+    Given a file "app.log" with:
+      """
+      2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda
+      2026-11-23T10:00:01Z node2 4412 WARN disk slow on sdb
+      2026-11-23T10:00:02Z node1 4413 INFO disk ok on sdc
+      2026-11-23T10:00:03Z node3 4414 error disk failing on sdd
+      """
+    When I run nesso with arguments grep "disk" --mode lexical -k 5 --level error --level=warn {dir}/app.log
+    Then the exit code is 0
+    And stdout contains "disk full on sda"
+    And stdout contains "disk slow on sdb"
+    And stdout contains "disk failing on sdd"
+    And stdout does not contain "disk ok on sdc"
+    And stderr contains "Filters kept 3 of 4 lines."
+
+  Scenario: different flags must all match, and a host matches byte for byte
+    Given a file "app.log" with:
+      """
+      2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda
+      2026-11-23T10:00:01Z node2 4412 WARN disk slow on sdb
+      2026-11-23T10:00:02Z node1 4413 INFO disk ok on sdc
+      2026-11-23T10:00:03Z node3 4414 error disk failing on sdd
+      """
+    When I run nesso with arguments grep "disk" {dir}/app.log --mode lexical -k 5 --host node1 --level info
+    Then the exit code is 0
+    And stdout contains "disk ok on sdc"
+    And stdout does not contain "disk full on sda"
+    And stderr contains "Filters kept 1 of 4 lines."
+    When I run nesso with arguments grep "disk" {dir}/app.log --mode lexical -k 5 --host NODE1
+    Then the exit code is 1
+    And stdout is empty
+    And stderr contains "Filters kept 0 of 4 lines."
+
+  Scenario: a line without the filtered field is left out
+    Given a file "app.log" with:
+      """
+      2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda
+      disk without any header
+      """
+    When I run nesso with arguments grep "disk" {dir}/app.log --mode lexical -k 5 --level error
+    Then the exit code is 0
+    And stdout contains "disk full on sda"
+    And stdout does not contain "without any header"
+    And stderr contains "Filters kept 1 of 2 lines."
+    When I run nesso with arguments grep "disk" {dir}/app.log --mode lexical -k 5 --service checkout
+    Then the exit code is 1
+    And stderr contains "Filters kept 0 of 2 lines."
+
+  Scenario: -k counts the lines that pass, not the top hits
+    Given a file "app.log" with:
+      """
+      2026-11-23T10:00:00Z node1 4411 INFO disk disk disk disk fine
+      2026-11-23T10:00:01Z node1 4412 INFO disk disk disk fine
+      2026-11-23T10:00:02Z node1 4413 ERROR disk problem
+      2026-11-23T10:00:03Z node1 4414 ERROR disk trouble
+      """
+    When I run nesso with arguments grep "disk" {dir}/app.log --mode lexical -k 2 --level error --json
+    Then the exit code is 0
+    And stdout line count is 2
+    And stdout contains "disk problem"
+    And stdout contains "disk trouble"
+    And every stdout line is a JSON match
+
+  Scenario: --group filters before it groups
+    Given a file "app.log" with:
+      """
+      2026-11-23T10:00:00Z node1 4411 ERROR job 1 failed
+      2026-11-23T10:00:01Z node1 4412 ERROR job 2 failed
+      2026-11-23T10:00:02Z node1 4413 WARN job 3 failed
+      """
+    When I run nesso with arguments grep "job failed" {dir}/app.log --mode lexical --group --level error --json
+    Then the exit code is 0
+    And stdout line count is 1
+    And stdout contains "\"occurrences\":2"
+    And stderr contains "Filters kept 2 of 3 lines."
+
+  Scenario: JSON records are filtered on their host and level
+    Given a file "events.jsonl" with:
+      """
+      {"message":"disk full","host":"h1","level":"error"}
+      {"message":"disk slow","host":"h2","level":"warn"}
+      {"message":"disk ok"}
+      """
+    When I run nesso with arguments grep "disk" {dir}/events.jsonl --mode lexical -k 5 --level error --host h1
+    Then the exit code is 0
+    And stdout contains "disk full"
+    And stdout does not contain "disk slow"
+    And stderr contains "Filters kept 1 of 3 lines."
+    When I run nesso with arguments grep "disk" {dir}/events.jsonl --mode lexical -k 5 --level warn --level error
+    Then the exit code is 0
+    And stdout contains "disk full"
+    And stdout contains "disk slow"
+    And stdout does not contain "disk ok"
+    And stderr contains "Filters kept 2 of 3 lines."
+
+  Scenario: OpenTelemetry records are filtered on service, host, and level
+    Given a file "otel-a.jsonl" with:
+      """
+      {"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"checkout"}},{"key":"host.name","value":{"stringValue":"web-1"}}]},"scopeLogs":[{"logRecords":[{"severityText":"ERROR","body":{"stringValue":"database connection refused"}},{"severityText":"INFO","body":{"stringValue":"retry scheduled"}}]}]}]}
+      """
+    And a file "otel-b.jsonl" with:
+      """
+      {"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"gateway"}},{"key":"host.name","value":{"stringValue":"web-2"}}]},"scopeLogs":[{"logRecords":[{"severityText":"error","body":{"stringValue":"upstream connection refused"}}]}]}]}
+      """
+    When I run nesso with arguments grep "connection" {dir}/otel-a.jsonl {dir}/otel-b.jsonl --mode lexical -k 5 --service checkout --level error
+    Then the exit code is 0
+    And stdout contains "database connection refused"
+    And stdout does not contain "upstream connection refused"
+    And stdout does not contain "retry scheduled"
+    And stderr contains "Filters kept 1 of 3 lines."
+    When I run nesso with arguments grep "connection" {dir}/otel-a.jsonl {dir}/otel-b.jsonl --mode lexical -k 5 --host web-2
+    Then the exit code is 0
+    And stdout contains "upstream connection refused"
+    And stdout does not contain "database connection refused"
+    When I run nesso with arguments grep "connection" {dir}/otel-a.jsonl {dir}/otel-b.jsonl --mode lexical -k 5 --service Checkout
+    Then the exit code is 1
+    And stdout is empty
+
+  Scenario: an identifier query with a filter stays lexical and loads no model
+    Given a directory "empty-models"
+    And the environment variable "NESSO_MODEL_DIR" is "empty-models"
+    And a file "app.log" with:
+      """
+      2026-11-23T10:00:00Z node1 4411 ERROR request 7f9c2a1e-3b4d-4c5e-8f60-123456789abc failed
+      2026-11-23T10:00:01Z node2 4412 WARN request 7f9c2a1e-3b4d-4c5e-8f60-123456789abc retried
+      """
+    When I run nesso with arguments grep "7f9c2a1e-3b4d-4c5e-8f60-123456789abc" {dir}/app.log --json --level warn
+    Then the exit code is 0
+    And stdout contains "retried"
+    And stdout does not contain "failed"
+    And stdout contains "\"mode\":\"lexical\""
+
+  Scenario: --trace follows from the filtered hits and does not filter the trace
+    Given a file "svc-a.jsonl" with:
+      """
+      {"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"checkout"}}]},"scopeLogs":[{"logRecords":[{"timeUnixNano":"100","traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7","body":{"stringValue":"checkout started"}},{"timeUnixNano":"300","traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7","body":{"stringValue":"payment timeout waiting for the bank"}}]}]}]}
+      """
+    And a file "svc-b.jsonl" with:
+      """
+      {"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"gateway"}}]},"scopeLogs":[{"logRecords":[{"timeUnixNano":"200","traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7","body":{"stringValue":"gateway received charge"}}]}]}]}
+      """
+    When I run nesso with arguments grep "payment timeout" {dir}/svc-a.jsonl {dir}/svc-b.jsonl --mode lexical --service checkout --trace
+    Then the exit code is 0
+    And stdout contains "gateway received charge"
+    And stdout contains "payment timeout waiting for the bank"
+    And stderr contains "Filters kept 2 of 3 lines."
+
+  Scenario: an empty filter value is a usage error, and overview takes no filters
+    Given a file "app.log" with:
+      """
+      2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda
+      """
+    When I run nesso with arguments grep "disk" {dir}/app.log --level ""
+    Then the exit code is 2
+    And stdout is empty
+    When I run nesso with arguments grep "disk" {dir}/app.log --host ""
+    Then the exit code is 2
+    When I run nesso with arguments overview {dir}/app.log --level error
+    Then the exit code is 2
+    And stdout is empty
+
+  Scenario: input with no indexable line keeps its own error under a filter
+    Given an empty file "blank.log"
+    When I run nesso with arguments grep "disk" {dir}/blank.log --level error
+    Then the exit code is 1
+    And stderr does not contain "Filters kept"
+
+  Scenario: without a filter stderr has no filter summary
+    Given a file "app.log" with:
+      """
+      2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda
+      """
+    When I run nesso with arguments grep "disk" {dir}/app.log --mode lexical
+    Then the exit code is 0
+    And stderr does not contain "Filters"

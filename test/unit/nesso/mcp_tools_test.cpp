@@ -400,6 +400,109 @@ TEST_CASE("search needs an existing corpus and valid arguments", "[mcp_tools]")
     CHECK_FALSE(corrupt.rows.empty());
 }
 
+TEST_CASE("grep and search list host, level, and service, and overview does not", "[mcp_tools]")
+{
+    Fixture fixture;
+    const auto &tools = fixture.host.Tools();
+    REQUIRE(tools.size() == 3);
+    const Json overview = Json::parse(tools[0].input_schema)["properties"];
+    for (const char *name : {"host", "level", "service"})
+    {
+        CHECK_FALSE(overview.contains(name));
+        for (const std::size_t tool : {std::size_t{1}, std::size_t{2}})
+        {
+            const Json properties = Json::parse(tools[tool].input_schema)["properties"];
+            REQUIRE(properties.contains(name));
+            const Json &schema = properties[name];
+            CHECK(schema["oneOf"][0]["type"] == "string");
+            CHECK(schema["oneOf"][0]["minLength"] == 1);
+            CHECK(schema["oneOf"][1]["type"] == "array");
+            CHECK(schema["oneOf"][1]["minItems"] == 1);
+            CHECK(schema["oneOf"][1]["items"]["minLength"] == 1);
+            CHECK(schema["description"].get<std::string>().starts_with("Experimental."));
+        }
+    }
+}
+
+TEST_CASE("grep filters by host, level, and service", "[mcp_tools]")
+{
+    Fixture fixture;
+    const std::string log = fixture.dir.Write("app.log", "2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda\n"
+                                                         "2026-11-23T10:00:01Z node2 4412 WARN disk slow on sdb\n"
+                                                         "2026-11-23T10:00:02Z node1 4413 INFO disk ok on sdc\n");
+    const std::string base = R"("query":"disk","mode":"lexical","privacy":false,"files":[)" + Quoted(log) + "]";
+
+    const auto one = fixture.Call("grep", "{" + base + R"(,"level":"error"})");
+    CHECK_FALSE(one.is_error);
+    REQUIRE(one.rows.size() == 1);
+    CHECK(Json::parse(one.rows[0])["line"] == 1);
+
+    const auto many = fixture.Call("grep", "{" + base + R"(,"level":["Error","warn"],"host":["node1","node2"]})");
+    CHECK_FALSE(many.is_error);
+    CHECK(many.rows.size() == 2);
+
+    const auto both = fixture.Call("grep", "{" + base + R"(,"host":"node1","level":"warn"})");
+    CHECK_FALSE(both.is_error);
+    CHECK(both.rows == std::vector<std::string>{"No matches. Filters kept 0 of 3 lines."});
+
+    const auto no_service = fixture.Call("grep", "{" + base + R"(,"service":["checkout"]})");
+    CHECK_FALSE(no_service.is_error);
+    CHECK(no_service.rows == std::vector<std::string>{"No matches. Filters kept 0 of 3 lines."});
+}
+
+TEST_CASE("search filters a corpus by level", "[mcp_tools]")
+{
+    Fixture fixture;
+    const std::string log = fixture.dir.Write("app.log", "2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda\n"
+                                                         "2026-11-23T10:00:01Z node2 4412 WARN disk slow on sdb\n");
+    const std::string corpus = fixture.dir.Path("corpus.nesso");
+    REQUIRE(fixture.app.Index(nesso::IndexRequest{.files = {log}, .output = corpus}));
+
+    const auto outcome = fixture.Call("search", R"({"query":"disk","index":)" + Quoted(corpus) +
+                                                    R"(,"mode":"lexical","privacy":false,"level":"warn"})");
+    CHECK_FALSE(outcome.is_error);
+    REQUIRE(outcome.rows.size() == 1);
+    CHECK(Json::parse(outcome.rows[0])["line"] == 2);
+}
+
+TEST_CASE("a filter argument must be a non-empty string or a non-empty array of them", "[mcp_tools]")
+{
+    Fixture fixture;
+    const std::string log = fixture.dir.Write("app.log", "payment timeout on node 1\n");
+    const std::string base = R"("query":"q","files":[)" + Quoted(log) + "]";
+    const auto first_row = [&](const std::string &tool, const std::string &arguments) -> std::string
+    {
+        const auto outcome = fixture.Call(tool, arguments);
+        CHECK(outcome.is_error);
+        REQUIRE(outcome.rows.size() == 1);
+        return outcome.rows[0];
+    };
+    const std::vector<std::string> bad_values{R"("")",   "7",          "true",       "null",      "[]",
+                                              R"([""])", R"(["a",3])", R"([["a"]])", R"({"a":1})"};
+    for (const char *name : {"host", "level", "service"})
+    {
+        std::string expected{name};
+        expected += " must be a non-empty string or a non-empty array of them";
+        for (const std::string &bad : bad_values)
+        {
+            std::string arguments = "{";
+            arguments += base;
+            arguments += ",\"";
+            arguments += name;
+            arguments += "\":";
+            arguments += bad;
+            arguments += '}';
+            CHECK(first_row("grep", arguments) == expected);
+        }
+    }
+    CHECK(first_row("search", R"({"query":"q","index":"c.nesso","level":""})") ==
+          "level must be a non-empty string or a non-empty array of them");
+    std::string overview_arguments = R"({"files":[)";
+    overview_arguments += Quoted(log);
+    overview_arguments += R"(],"level":"error"})";
+    CHECK(first_row("overview", overview_arguments) == "unknown argument: level");
+}
+
 static auto ErrorOf(nesso::ErrorKind kind, nesso::ErrorCause cause = nesso::ErrorCause::None) -> nesso::Error
 {
     nesso::Error error;

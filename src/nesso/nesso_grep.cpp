@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <nesso/field_filter.hpp>
 #include <nesso/nesso.hpp>
 
 #include <nesso/trace.hpp>
@@ -154,6 +155,9 @@ struct GrepEmbedState
     // are filled only when the request follows traces. `source_of` runs parallel.
     std::vector<TraceLine> traced;
     std::vector<std::uint32_t> source_of;
+    // Lines the field filter left out. They get an ordinal and a trace entry,
+    // and nothing else.
+    size_t excluded = 0;
 };
 } // namespace
 
@@ -167,6 +171,33 @@ struct GrepBm25
     bool lexical_fallback = false;
 };
 } // namespace
+
+// Lines that are embedded and ranked: every kept line the filter let through.
+static auto EmbedTotal(const GrepEmbedState &state) -> size_t { return state.scanned->chunks - state.excluded; }
+
+static auto GrepFilterCounts(const GrepEmbedState &state) -> FilterCounts
+{
+    if (!IsActive(state.request->filter))
+    {
+        return {};
+    }
+    return {.active = true, .total = state.scanned->chunks, .kept = EmbedTotal(state), .unverified = 0};
+}
+
+// The no-match outcome when a filter is set and no line passed it. It comes
+// after the empty-input check, which keeps its own error.
+static auto NoLineAfterFilter(const GrepEmbedState &state) -> std::optional<Error>
+{
+    const FilterCounts filtered = GrepFilterCounts(state);
+    if (!filtered.active || filtered.kept != 0)
+    {
+        return std::nullopt;
+    }
+    Error error =
+        MakeError(ErrorKind::NoMatches, ErrorCause::None, {}, state.scanned->counts, state.scanned->bundle_skips);
+    error.filter = filtered;
+    return error;
+}
 
 static auto Kept(const GrepEmbedState &state) -> const std::vector<GrepWaiting> &
 {
@@ -277,7 +308,7 @@ static void ReportProvisional(GrepEmbedState &state)
         Annotate(state, candidate.match, candidate.index);
         results.matches.push_back(std::move(candidate.match));
     }
-    state.observer->OnProvisional(results, state.lines_done, state.scanned->chunks);
+    state.observer->OnProvisional(results, state.lines_done, EmbedTotal(state));
     state.progress->Redraw();
 }
 
@@ -296,6 +327,30 @@ static void UpdatePromise(const GrepEmbedState &state, nesso::core::WindowPromis
     }
 }
 
+// Notes the line's trace and span ids, which a followed trace and the ids of a
+// row come from. Moves them out of `chunk`.
+static void NoteTraceLine(GrepEmbedState &state, const GrepSourceCursor &cursor, nesso::parser::ParsedChunk &chunk)
+{
+    if (chunk.json_headers.trace_id.empty() && chunk.json_headers.span_id.empty())
+    {
+        return;
+    }
+    TraceLine traced{.ordinal = state.ordinal,
+                     .trace_id = std::move(chunk.json_headers.trace_id),
+                     .span_id = std::move(chunk.json_headers.span_id),
+                     .time = ParseTraceTime(chunk.json_headers.time),
+                     .source = {},
+                     .line = chunk.line_number,
+                     .array_element = chunk.array_element,
+                     .text = {}};
+    if (state.request->trace != 0)
+    {
+        traced.text = chunk.text;
+        state.source_of.push_back(cursor.source_id);
+    }
+    state.traced.push_back(std::move(traced));
+}
+
 static void IngestGrepChunk(GrepEmbedState &state, GrepSourceCursor &cursor, nesso::parser::ParsedChunk chunk)
 {
     if (cursor.archive && (cursor.source.empty() || chunk.entry_start || chunk.source != cursor.source))
@@ -311,6 +366,18 @@ static void IngestGrepChunk(GrepEmbedState &state, GrepSourceCursor &cursor, nes
     else if (cursor.source != state.first_source)
     {
         state.several_sources = true;
+    }
+    // A line the filter leaves out is not embedded, deduplicated, or counted, so
+    // top-k and groups hold only lines that pass. It keeps its ordinal and its
+    // trace entry: the rows of a followed trace are not filtered.
+    const bool passes =
+        !IsActive(state.request->filter) || Matches(state.request->filter, FieldsOf(chunk.text, chunk.json_headers));
+    NoteTraceLine(state, cursor, chunk);
+    if (!passes)
+    {
+        ++state.excluded;
+        ++state.ordinal;
+        return;
     }
     const std::uint32_t entry_id = state.distinct.Add(chunk.text);
     if (state.distinct.Pending().size() == state.batch)
@@ -330,24 +397,6 @@ static void IngestGrepChunk(GrepEmbedState &state, GrepSourceCursor &cursor, nes
     }
     ++state.window_lines[window];
     UpdatePromise(state, state.promise[window], chunk.text, nesso::parser::LexicalInput(chunk));
-
-    if (!chunk.json_headers.trace_id.empty() || !chunk.json_headers.span_id.empty())
-    {
-        TraceLine traced{.ordinal = state.ordinal,
-                         .trace_id = std::move(chunk.json_headers.trace_id),
-                         .span_id = std::move(chunk.json_headers.span_id),
-                         .time = ParseTraceTime(chunk.json_headers.time),
-                         .source = {},
-                         .line = chunk.line_number,
-                         .array_element = chunk.array_element,
-                         .text = {}};
-        if (state.request->trace != 0)
-        {
-            traced.text = chunk.text;
-            state.source_of.push_back(cursor.source_id);
-        }
-        state.traced.push_back(std::move(traced));
-    }
 
     const std::uint32_t occurrence = state.distinct.Occurrences(entry_id);
     const bool dense_candidate = state.request->group ? occurrence == 1 : occurrence <= state.request->top_k;
@@ -448,7 +497,7 @@ static auto EmbedGrepWindows(GrepEmbedState &state) -> std::expected<void, Error
         const auto embeddings = EmbedDistinct(texts, *state.model, *state.progress,
                                               {.lines_before = state.lines_done,
                                                .lines_in_flush = state.window_lines[window],
-                                               .total = state.scanned->chunks},
+                                               .total = EmbedTotal(state)},
                                               counts);
         if (!embeddings)
         {
@@ -669,7 +718,8 @@ static auto EmptyGrepResults(const GrepEmbedState &state, bool group) -> TextRes
                        .bundle_skips = state.scanned->bundle_skips,
                        .policy_mismatch = false,
                        .lexical_fallback = false,
-                       .grouped = group};
+                       .grouped = group,
+                       .filter = GrepFilterCounts(state)};
 }
 
 static auto MaterializeGrepHits(const GrepEmbedState &state, std::span<const GrepHit> hits, EffectiveMode mode,
@@ -805,6 +855,13 @@ static auto ExpandedGrepRequest(const GrepRequest &input, std::vector<std::files
     return request;
 }
 
+static auto EmptyGrepInputError(const GrepRequest &request, const Scan &scanned) -> Error
+{
+    const ErrorCause cause = NoKeptLines(scanned.counts) ? ErrorCause::EmptyFile : ErrorCause::NothingIndexable;
+    const std::filesystem::path path = request.files.size() == 1 ? request.files.front() : std::filesystem::path{};
+    return MakeError(ErrorKind::EmptyInput, cause, path, scanned.counts, scanned.bundle_skips);
+}
+
 auto Nesso::Grep(const GrepRequest &input) const -> std::expected<TextResults, Error>
 {
     const TraceSession session;
@@ -859,11 +916,13 @@ auto Nesso::Grep(const GrepRequest &input) const -> std::expected<TextResults, E
     }
     if (scanned->chunks == 0)
     {
-        const ErrorCause cause = NoKeptLines(scanned->counts) ? ErrorCause::EmptyFile : ErrorCause::NothingIndexable;
-        const std::filesystem::path path = request.files.size() == 1 ? request.files.front() : std::filesystem::path{};
-        return std::unexpected(MakeError(ErrorKind::EmptyInput, cause, path, scanned->counts, scanned->bundle_skips));
+        return std::unexpected(EmptyGrepInputError(request, *scanned));
     }
     state.scanned = &*scanned;
+    if (auto none = NoLineAfterFilter(state))
+    {
+        return std::unexpected(std::move(*none));
+    }
     if (identifier_auto)
     {
         const GrepBm25 lexical = BuildGrepBm25Scores(state.all_lines, query_tokens, effective, query_class);

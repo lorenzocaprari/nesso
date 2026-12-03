@@ -86,6 +86,83 @@ Feature: MCP server over stdio (experimental)
     And stdout line 2 has "result.tools.1.inputSchema.properties.privacy.default" equal to "true"
     And stdout line 2 has "result.tools.2.inputSchema.properties.reveal_values.default" equal to "false"
 
+  Scenario: tools/list shows the experimental filter arguments of grep and search only
+    Given stdin is:
+      """
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+      {"jsonrpc":"2.0","id":2,"method":"tools/list"}
+      """
+    When I run nesso with arguments mcp
+    Then the exit code is 0
+    And stdout line 2 has "result.tools.1.inputSchema.properties.host.oneOf.0.type" equal to "string"
+    And stdout line 2 has "result.tools.1.inputSchema.properties.level.oneOf.1.type" equal to "array"
+    And stdout line 2 has "result.tools.1.inputSchema.properties.service.oneOf.1.minItems" equal to "1"
+    And stdout line 2 has "result.tools.2.inputSchema.properties.host.oneOf.0.type" equal to "string"
+    And stdout line 2 has "result.tools.2.inputSchema.properties.level.oneOf.1.items.minLength" equal to "1"
+    And stdout line 2 has "result.tools.1.inputSchema.properties.level.description" equal to "Experimental. Only lines whose level is this string, or one of these strings, ignoring ASCII case. No aliases: WARN does not match WARNING. A line without a level is left out."
+
+  Scenario: grep takes host, level, and service as a string or an array
+    Given a file "app.log" with:
+      """
+      2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda
+      2026-11-23T10:00:01Z node2 4412 WARN disk slow on sdb
+      2026-11-23T10:00:02Z node1 4413 INFO disk ok on sdc
+      """
+    And stdin is:
+      """
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"grep","arguments":{"query":"disk","files":["app.log"],"mode":"lexical","level":["error","warn"]}}}
+      {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"grep","arguments":{"query":"disk","files":["app.log"],"mode":"lexical","host":"node1","level":"info","privacy":false}}}
+      {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"grep","arguments":{"query":"disk","files":["app.log"],"mode":"lexical","host":"NODE1"}}}
+      """
+    When I run nesso with arguments mcp
+    Then the exit code is 0
+    And every stdout line is a JSON-RPC message
+    And stdout line 2 has "result.isError" equal to "false"
+    And stdout line 2 has 2 content blocks
+    And stdout line 3 has 1 content blocks
+    And stdout line 3 content block 1 contains "disk ok on sdc"
+    And stdout line 4 has "result.isError" equal to "false"
+    And stdout line 4 has 1 content blocks
+    And stdout line 4 content block 1 is:
+      """
+      No matches. Filters kept 0 of 3 lines.
+      """
+
+  Scenario: search takes the filter arguments, and bad values are error results
+    Given a file "app.log" with:
+      """
+      2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda
+      2026-11-23T10:00:01Z node2 4412 WARN disk slow on sdb
+      """
+    When I run nesso with arguments index -o corpus.nesso app.log
+    Then the exit code is 0
+    Given stdin is:
+      """
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search","arguments":{"query":"disk","index":"corpus.nesso","mode":"lexical","level":"warn","privacy":false}}}
+      {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"grep","arguments":{"query":"disk","files":["app.log"],"level":""}}}
+      {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"grep","arguments":{"query":"disk","files":["app.log"],"host":7}}}
+      {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"search","arguments":{"query":"disk","index":"corpus.nesso","service":[]}}}
+      {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"overview","arguments":{"files":["app.log"],"level":"error"}}}
+      """
+    When I run nesso with arguments mcp
+    Then the exit code is 0
+    And stdout line 2 has 1 content blocks
+    And stdout line 2 content block 1 contains "disk slow on sdb"
+    And stdout line 3 has "result.isError" equal to "true"
+    And stdout line 3 content block 1 is:
+      """
+      level must be a non-empty string or a non-empty array of them
+      """
+    And stdout line 4 has "result.isError" equal to "true"
+    And stdout line 5 has "result.isError" equal to "true"
+    And stdout line 6 has "result.isError" equal to "true"
+    And stdout line 6 content block 1 is:
+      """
+      unknown argument: level
+      """
+
   Scenario: overview runs as a tool without a model
     Given a directory "empty-models"
     And the environment variable "NESSO_MODEL_DIR" is "empty-models"
