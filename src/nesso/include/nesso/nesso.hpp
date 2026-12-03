@@ -4,6 +4,8 @@
 #ifndef NESSO_NESSO_HPP
 #define NESSO_NESSO_HPP
 
+#include <nesso/field_filter.hpp>
+
 #include <parser/archive_source.hpp>
 
 #include <cstddef>
@@ -138,6 +140,9 @@ struct Error
     /// Set on `ModelMismatch`. The values are raw corpus and model text;
     /// escape them before they reach a terminal.
     std::optional<ModelMismatchDetail> model_mismatch;
+    /// What the field filters did, set on a no-match when a filter was given.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    FilterCounts filter{};
 };
 
 /// Phrase for `cause`, used after the operation sentence.
@@ -199,6 +204,10 @@ struct GrepRequest
     /// Not owned. When set, `Grep` reports provisional dense results to it.
     /// The final results do not change.
     GrepObserver *observer = nullptr;
+    /// Experimental. Only lines that pass are ranked, grouped, and counted
+    /// against `top_k`. The rows of `trace` are not filtered.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    FieldFilter filter{};
 };
 
 struct IndexRequest
@@ -223,6 +232,10 @@ struct SearchRequest
     /// 0 lists matches. N follows the traces of the top N hits instead, and
     /// `top_k` is then N.
     size_t trace = 0;
+    /// Experimental. Slots come from reading each source again, so lines of
+    /// stdin, archive members, and changed or missing sources never pass.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    FieldFilter filter{};
 };
 
 struct TextMatch
@@ -309,6 +322,9 @@ struct TextResults
     /// hits that were followed from, and is not what is printed.
     // NOLINTNEXTLINE(readability-redundant-member-init)
     std::optional<TraceResults> trace{};
+    /// What the field filters did. Not active when no filter was given.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    FilterCounts filter{};
 };
 
 struct IndexSummary

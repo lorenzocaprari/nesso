@@ -131,6 +131,15 @@ static void RenderPolicyWarning(bool mismatch)
     }
 }
 
+// One line whenever a field filter was set, so stderr does not depend on the data.
+static void RenderFilterSummary(const FilterCounts &counts)
+{
+    if (counts.active)
+    {
+        std::println(std::cerr, "{}", FormatFilterSummary(counts));
+    }
+}
+
 static auto MakeLineReport(const TextResults &results) -> LineReport
 {
     return {.empty_lines = results.empty_lines,
@@ -261,6 +270,7 @@ static auto Render(const TextResults &results, RowFormat format) -> int
     RenderLineCounts(MakeLineReport(results));
     RenderPolicyWarning(results.policy_mismatch);
     RenderStaleSources(results.stale_sources);
+    RenderFilterSummary(results.filter);
     if (results.lexical_fallback)
     {
         std::println(std::cerr, "Warning: no lexical match for the query; using hybrid");
@@ -348,6 +358,7 @@ static auto RenderError(const Error &error, int status) -> int
     RenderLineCounts(lines);
     RenderPolicyWarning(error.policy_mismatch);
     RenderStaleSources(error.stale_sources);
+    RenderFilterSummary(error.filter);
     return status;
 }
 

@@ -10,6 +10,8 @@ add_library(
   nesso_overview.cpp
   nesso_search.cpp
   search_trace.cpp
+  search_filter.cpp
+  field_filter.cpp
   trace_follow.cpp
   model_paths.cpp
   trace.cpp)

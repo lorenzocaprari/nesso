@@ -111,8 +111,10 @@ Each result is a list of text blocks, one per row, each exactly a line of the co
 | Tool | Arguments | Rows |
 | --- | --- | --- |
 | `overview` | `files` (required, array), `top_k` (20), `by` (`rare` or `new`), `json_field`, `privacy`, `reveal_values` | `event_type` records, as `overview --json` |
-| `grep` | `query` and `files` (required), `top_k` (5), `mode` (`auto`, `hybrid`, `dense`, `lexical`), `group`, `json_field`, `trace` (1 to 1000), `privacy`, `reveal_values` | match records, as `grep --json`; `trace_line` records with `trace` |
-| `search` | `query` and `index` (required), `top_k` (5), `mode`, `group`, `trace`, `privacy`, `reveal_values` | as `grep` |
+| `grep` | `query` and `files` (required), `top_k` (5), `mode` (`auto`, `hybrid`, `dense`, `lexical`), `group`, `json_field`, `trace` (1 to 1000), `host`, `level`, `service` (experimental, a string or an array of strings), `privacy`, `reveal_values` | match records, as `grep --json`; `trace_line` records with `trace` |
+| `search` | `query` and `index` (required), `top_k` (5), `mode`, `group`, `trace`, `host`, `level`, `service` (experimental), `privacy`, `reveal_values` | as `grep` |
+
+`host`, `level`, and `service` select lines as the [flags of the same name](#filter-by-field-experimental) do. Each takes one non-empty string or a non-empty array of non-empty strings (alternatives); a wrong type or an empty string is an error result. When no line passes, the one block reads `No matches. Filters kept 0 of 12 lines.` Privacy mode does not change which lines pass, and it adds no field value to a row.
 
 `privacy` (boolean) defaults to true, or to false under `nesso mcp --no-privacy`, and the `inputSchema` default says which. With privacy, rows are those of `--privacy`. `reveal_values` (boolean, default false) returns the rows of `--privacy --reveal-values`, which are the rows without privacy; `reveal_values: true` with privacy off is an error result (`reveal_values requires privacy`).
 
@@ -218,7 +220,7 @@ nesso reads OpenTelemetry, container, and journald exports. Export-and-search co
 - The message is what is embedded, printed, stored, and written as `--json` `text`, with the header cut described above applied to it. It is truncated at 4096 code points like a line.
 - BM25 also indexes the record's other fields, flattened like the other fields of a JSON object. For OpenTelemetry those include the record's `resource` and `scope`. For CRI, BM25 indexes the whole line.
 - OpenTelemetry attributes (resource, scope, and log record) are indexed under their own names, so `service.name checkout` and `host.name web-1` are terms. A string, integer, double, or boolean value is indexed as written; an array or key-value list stays nested under the name. `traceId` and `spanId` are indexed as `trace_id` and `span_id`; an empty or all-zero id is left out.
-- Some fields of a record are also read as its time, service, host, level, process, trace id, and span id. Only strings count unless the table says otherwise. These slots are not printed except as listed under [Follow a trace](#follow-a-trace), and there are no filter flags for them.
+- Some fields of a record are also read as its time, service, host, level, process, trace id, and span id. Only strings count unless the table says otherwise. These slots are not printed except as listed under [Follow a trace](#follow-a-trace). [Filter by field](#filter-by-field-experimental) selects lines by service, host, and level.
 
 | Slot | OpenTelemetry | journald | Docker, CRI |
 | --- | --- | --- | --- |
@@ -239,6 +241,26 @@ nesso reads OpenTelemetry, container, and journald exports. Export-and-search co
 - A `.json` file that holds one export record per line, such as a Collector file or `journalctl -o json` output saved under that name, is read line by line.
 - A journald export is read as one under any name, `.json` and `.jsonl` included.
 - `.zst` files are not decompressed. Pipe them in, for example `zstd -dc journal.log.zst | nesso grep "disk full" -`.
+
+## Filter by field (experimental)
+
+`grep` and `search` take `--host`, `--level`, and `--service`, and rank only the lines that match. **Experimental.** The flag names and the matching rules may change before the command-line contract is frozen in a later minor release, and [ADR 0009](adr/0009-command-line-contract-and-json-lines.md) does not cover them yet. `overview` and `index` do not take them (exit 2). Time filters do not exist.
+
+```bash
+nesso grep "connection refused" app.log --level error
+nesso grep "timeout" checkout.jsonl gateway.jsonl --service checkout --level error --level warn
+nesso search "timeout" -i corpus.nesso --host web-1 --host web-2 -k 5
+```
+
+- A line's host, level, and service are its [slots](#export-formats): the record's own string when it has one (a top-level JSON `host` or `level`, or the OpenTelemetry, journald, Docker, or CRI field in the slot table), else the host and level that the plain-line header reading names, else none. A plain line never has a service. A level read from a plain line loses its `[x]`, `<x>`, or `x:` wrapper.
+- `--host` and `--service` match byte for byte. `--level` matches ignoring ASCII case and has no aliases: `WARN` does not match `WARNING`, and `ERR` does not match `ERROR`, so pass each spelling the input uses.
+- A flag can be repeated, and its values are alternatives: `--level error --level warn` keeps both. Different flags must all match. A line without a value for a filtered slot is left out. An empty value exits 2. `--level=error` works too.
+- Filtering comes before ranking, so `-k 5 --level error` returns up to 5 error lines, not the error lines among the top 5. With `--group`, lines are filtered before they are grouped, and a group's count is its lines that pass. With `--trace`, the filter selects the hits that are followed from, and the rows of the trace are not filtered.
+- `grep` embeds only the lines that pass, so its scores are those of grepping the passing lines in input order, not the unfiltered scores of those lines. Hybrid and lexical BM25 statistics come from those lines too, while a filtered `search` uses the statistics of the whole corpus, so the scores of the two can differ even when the order agrees.
+- `search` stores no slots in the corpus, so a filtered `search` reads the sources again and takes each line's slots from its own record. A line from stdin or an archive member, or from a file that changed or is missing since indexing, cannot be checked: a filter never keeps it, and stderr counts it as unverified.
+- stderr gets one line whenever a filter is set, `Filters kept 3 of 15 lines.`, with ` 2 lines unverified: the source could not be read again.` appended when `search` could not check some lines. Without a filter nothing is added.
+- When no line passes, stdout is empty and the exit code is 1, as for any other no match. A file with no indexable line keeps its own error.
+- The same inputs and flags print the same bytes on every run, whatever `--threads` is.
 
 ## Follow a trace
 
