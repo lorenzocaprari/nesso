@@ -25,9 +25,13 @@ struct FieldFilter
     std::vector<std::string> level{};
     std::vector<std::string> service{};
     // NOLINTEND(readability-redundant-member-init)
-
-    [[nodiscard]] auto Active() const noexcept -> bool { return !host.empty() || !level.empty() || !service.empty(); }
 };
+
+/// True when at least one of the three fields has a value.
+[[nodiscard]] inline auto IsActive(const FieldFilter &filter) noexcept -> bool
+{
+    return !filter.host.empty() || !filter.level.empty() || !filter.service.empty();
+}
 
 /// The slots of one line. Every view is empty or points into the text and the
 /// JSON header strings `FieldsOf` was given.

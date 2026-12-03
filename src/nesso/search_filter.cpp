@@ -11,7 +11,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
-#include <utility>
 #include <vector>
 
 namespace nesso::detail
@@ -69,7 +68,7 @@ static auto CheckSource(const nesso::core::MappedCorpus &corpus, const nesso::co
 auto FilterCorpusLines(const nesso::core::MappedCorpus &corpus, const FieldFilter &filter) -> LineFilterOutcome
 {
     LineFilterOutcome outcome;
-    if (!filter.Active())
+    if (!IsActive(filter))
     {
         return outcome;
     }

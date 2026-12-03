@@ -271,6 +271,8 @@ Feature: index and search
     Then the exit code is 1
     And stdout is empty
     And stderr contains "Filters kept 0 of 4 lines."
+    When I run nesso with arguments search "disk" -i {dir}/corpus.nesso --mode hybrid -k 5 --level error --threads 1
+    Then the exit code is 0
     And running nesso with arguments search "disk" -i {dir}/corpus.nesso --mode hybrid -k 5 --level error --threads 4 prints the same stdout
 
   Scenario: search filters before it groups and before top-k

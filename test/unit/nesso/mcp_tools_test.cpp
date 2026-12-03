@@ -481,7 +481,8 @@ TEST_CASE("a filter argument must be a non-empty string or a non-empty array of 
                                               R"([""])", R"(["a",3])", R"([["a"]])", R"({"a":1})"};
     for (const char *name : {"host", "level", "service"})
     {
-        const std::string expected = std::string{name} + " must be a non-empty string or a non-empty array of them";
+        std::string expected{name};
+        expected += " must be a non-empty string or a non-empty array of them";
         for (const std::string &bad : bad_values)
         {
             CHECK(first_row("grep", "{" + base + ",\"" + name + "\":" + bad + "}") == expected);
