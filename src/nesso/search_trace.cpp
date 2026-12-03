@@ -70,8 +70,6 @@ struct LineIds
     std::optional<uint64_t> time;
 };
 
-// Record number and whether it is an array element.
-using RecordKey = std::pair<uint64_t, bool>;
 // Corpus line ordinal to what a fresh parse of its source says.
 using VerifiedIds = std::map<size_t, LineIds>;
 } // namespace
@@ -82,38 +80,61 @@ static auto SourceIsCurrent(const nesso::core::SourceInfo &source) -> bool
     return now && SameSource(source, *now);
 }
 
-// Parses one source again and keeps the lines that are still the indexed record:
-// the same number and the same stored text, with the trace id among its terms.
-// A gzip source records no size or time, so the text check is what holds it.
+// A stored line is the record when its text is. Another line is the record when
+// its byte range is, which is all a plain file or a JSON line records.
+static auto IsIndexedRecord(const nesso::core::CorpusLine &line, const nesso::parser::ParsedChunk &chunk) -> bool
+{
+    if (line.stored_text)
+    {
+        return *line.stored_text == chunk.text;
+    }
+    return line.byte_offset == chunk.byte_offset && line.byte_length == chunk.byte_length;
+}
+
+// A gzip source records no size or time, so the record check is what holds it.
 // Stdin and archive members cannot be read again.
-static void VerifySource(const nesso::core::MappedCorpus &corpus, const nesso::core::SourceInfo &source,
-                         const std::map<RecordKey, size_t> &wanted, VerifiedIds &verified)
+auto ForEachSourceRecord(const nesso::core::MappedCorpus &corpus, const nesso::core::SourceInfo &source,
+                         const std::map<RecordKey, size_t> &wanted, const RecordVisit &visit) -> bool
 {
     if (source.path == "-" || (!source.tracked && !nesso::parser::IsGzipPath(source.path)) ||
         (source.tracked && !SourceIsCurrent(source)))
     {
-        return;
+        return false;
     }
-    VerifiedIds found;
     const auto read = nesso::parser::Chunker::ForEachRecord(
         source.path, MAX_LINE_LENGTH, nullptr, source.json_field,
         [&](const nesso::parser::ParsedChunk &chunk) -> void
         {
             const auto match = wanted.find({chunk.line_number, chunk.array_element});
-            if (chunk.skipped || match == wanted.end() || corpus.Lines()[match->second].stored_text != chunk.text)
+            if (chunk.skipped || match == wanted.end() || !IsIndexedRecord(corpus.Lines()[match->second], chunk))
             {
                 return;
             }
-            const std::string &trace_id = chunk.json_headers.trace_id;
-            if (!trace_id.empty() && !LineHasTerms(corpus, match->second, nesso::core::LexicalTerms(trace_id)))
-            {
-                return;
-            }
-            found[match->second] = {.trace_id = trace_id,
-                                    .span_id = chunk.json_headers.span_id,
-                                    .time = ParseTraceTime(chunk.json_headers.time)};
+            visit(match->second, chunk);
         });
-    if (read && (!source.tracked || SourceIsCurrent(source)))
+    return read.has_value() && (!source.tracked || SourceIsCurrent(source));
+}
+
+// Keeps the lines that are still the indexed record, with the trace id among
+// their terms.
+static void VerifySource(const nesso::core::MappedCorpus &corpus, const nesso::core::SourceInfo &source,
+                         const std::map<RecordKey, size_t> &wanted, VerifiedIds &verified)
+{
+    VerifiedIds found;
+    const bool read = ForEachSourceRecord(corpus, source, wanted,
+                                          [&](size_t ordinal, const nesso::parser::ParsedChunk &chunk) -> void
+                                          {
+                                              const std::string &trace_id = chunk.json_headers.trace_id;
+                                              if (!trace_id.empty() &&
+                                                  !LineHasTerms(corpus, ordinal, nesso::core::LexicalTerms(trace_id)))
+                                              {
+                                                  return;
+                                              }
+                                              found[ordinal] = {.trace_id = trace_id,
+                                                                .span_id = chunk.json_headers.span_id,
+                                                                .time = ParseTraceTime(chunk.json_headers.time)};
+                                          });
+    if (read)
     {
         verified.merge(found);
     }

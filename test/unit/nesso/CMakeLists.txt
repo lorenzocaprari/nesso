@@ -78,6 +78,12 @@ target_link_libraries(
   nesso_group_test PRIVATE nesso_options nesso_lib nesso_embed nesso_core
                            Catch2::Catch2WithMain)
 
+add_executable(field_filter_test field_filter_test.cpp)
+add_test(NAME field_filter_test COMMAND field_filter_test)
+target_link_libraries(
+  field_filter_test PRIVATE nesso_options nesso_lib nesso_embed nesso_core
+                            Catch2::Catch2WithMain)
+
 add_executable(identifier_grep_test identifier_grep_test.cpp)
 add_test(NAME identifier_grep_test COMMAND identifier_grep_test)
 target_link_libraries(
@@ -139,6 +145,7 @@ set_tests_properties(
   trace_test
   nesso_flush_test
   nesso_group_test
+  field_filter_test
   identifier_grep_test
   nesso_overview_test
   overview_render_test

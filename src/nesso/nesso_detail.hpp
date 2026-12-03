@@ -21,6 +21,8 @@
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <functional>
+#include <map>
 #include <print>
 #include <span>
 #include <string>
@@ -196,6 +198,38 @@ void AnnotateTraceIds(const nesso::core::MappedCorpus &corpus, std::span<const s
 /// Follows the traces of the hit lines `hits`, in rank order, across the corpus.
 [[nodiscard]] auto FollowCorpusTraces(const nesso::core::MappedCorpus &corpus, std::span<const size_t> hits)
     -> TraceResults;
+
+/// Record number and whether it is an array element.
+using RecordKey = std::pair<uint64_t, bool>;
+
+/// Called with a corpus line ordinal and the record a fresh read of its source
+/// found for it.
+using RecordVisit = std::function<void(size_t, const nesso::parser::ParsedChunk &)>;
+
+/// Reads `source` again and calls `visit` for each record in `wanted` (record
+/// key to corpus line ordinal) that is still the indexed record: the same
+/// number, and the same text for a stored line or the same byte range for
+/// another. Returns false when the source cannot be read again (stdin, an
+/// archive member, a file that changed or is missing, a read error). `visit`
+/// may then have run, and its calls do not count.
+[[nodiscard]] auto ForEachSourceRecord(const nesso::core::MappedCorpus &corpus, const nesso::core::SourceInfo &source,
+                                       const std::map<RecordKey, size_t> &wanted, const RecordVisit &visit) -> bool;
+
+/// Which corpus lines pass a field filter. `allowed` is empty when no filter is
+/// active, which means every line; otherwise it holds one flag per line.
+struct LineFilterOutcome
+{
+    // NOLINTBEGIN(readability-redundant-member-init)
+    std::vector<char> allowed{};
+    FilterCounts counts{};
+    // NOLINTEND(readability-redundant-member-init)
+};
+
+/// Reads every source with a kept line again and applies `filter` to the
+/// record's own fields. A line that cannot be confirmed that way is excluded
+/// and counted as unverified.
+[[nodiscard]] auto FilterCorpusLines(const nesso::core::MappedCorpus &corpus, const FieldFilter &filter)
+    -> LineFilterOutcome;
 
 template <typename E>
 [[nodiscard]] auto TextFailure(ErrorKind kind, E cause, const LineCounts &counts) -> std::unexpected<Error>

@@ -65,7 +65,7 @@ class BuildEnvHashTest(unittest.TestCase):
                 self.assertLess(text.index("afl++"), conan_at)
                 compiler = text[:conan_at]
                 self.assertIn("6084F3CF814B57C1CF12EFD515CF4D18AF4F7421", compiler)
-                self.assertIn("23\\.1\\.6", compiler)
+                self.assertIn("23\\.1\\.7", compiler)
                 self.assertIn("clang-23", compiler)
                 self.assertIn("clang-tidy-23", compiler)
                 self.assertIn("libclang-rt-23-dev", compiler)

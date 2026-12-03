@@ -241,3 +241,138 @@ Feature: index and search
     Then the exit code is 0
     And stdout contains "database connection refused"
     And stderr contains "Warning: corpus indexing policy differs from this nesso; search results may differ."
+
+  Scenario: search filters a plain log by level and host from the source again
+    Given a file "app.log" with:
+      """
+      2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda
+      2026-11-23T10:00:01Z node2 4412 WARN disk slow on sdb
+      2026-11-23T10:00:02Z node1 4413 INFO disk ok on sdc
+      2026-11-23T10:00:03Z node3 4414 error disk failing on sdd
+      """
+    When I run nesso with arguments index -o {dir}/corpus.nesso {dir}/app.log
+    Then the exit code is 0
+    When I run nesso with arguments search "disk" -i {dir}/corpus.nesso --mode lexical -k 5 --level ERROR
+    Then the exit code is 0
+    And stdout contains "disk full on sda"
+    And stdout contains "disk failing on sdd"
+    And stdout does not contain "disk slow on sdb"
+    And stderr contains "Filters kept 2 of 4 lines."
+    And stderr does not contain "unverified"
+    When I run nesso with arguments search "disk" -i {dir}/corpus.nesso --mode dense -k 5 --level error --level warn
+    Then the exit code is 0
+    And stdout does not contain "disk ok on sdc"
+    And stderr contains "Filters kept 3 of 4 lines."
+    When I run nesso with arguments search "disk" -i {dir}/corpus.nesso --mode lexical -k 5 --host node1 --level info
+    Then the exit code is 0
+    And stdout contains "disk ok on sdc"
+    And stdout does not contain "disk full on sda"
+    When I run nesso with arguments search "disk" -i {dir}/corpus.nesso --mode lexical -k 5 --host NODE1
+    Then the exit code is 1
+    And stdout is empty
+    And stderr contains "Filters kept 0 of 4 lines."
+    When I run nesso with arguments search "disk" -i {dir}/corpus.nesso --mode hybrid -k 5 --level error --threads 1
+    Then the exit code is 0
+    And running nesso with arguments search "disk" -i {dir}/corpus.nesso --mode hybrid -k 5 --level error --threads 4 prints the same stdout
+
+  Scenario: search filters before it groups and before top-k
+    Given a file "app.log" with:
+      """
+      2026-11-23T10:00:00Z node1 4411 ERROR job 1 failed
+      2026-11-23T10:00:01Z node1 4412 ERROR job 2 failed
+      2026-11-23T10:00:02Z node1 4413 WARN job 3 failed
+      """
+    When I run nesso with arguments index -o {dir}/corpus.nesso {dir}/app.log
+    Then the exit code is 0
+    When I run nesso with arguments search "job failed" -i {dir}/corpus.nesso --mode lexical --group --level error --json
+    Then the exit code is 0
+    And stdout line count is 1
+    And stdout contains "\"occurrences\":2"
+    When I run nesso with arguments search "job failed" -i {dir}/corpus.nesso --mode lexical -k 1 --level warn --json
+    Then the exit code is 0
+    And stdout contains "job 3 failed"
+    And stdout contains "\"line\":3"
+    And stdout line count is 1
+
+  Scenario: search filters OpenTelemetry records on their own fields
+    Given a file "otel-a.jsonl" with:
+      """
+      {"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"checkout"}},{"key":"host.name","value":{"stringValue":"web-1"}}]},"scopeLogs":[{"logRecords":[{"severityText":"ERROR","body":{"stringValue":"database connection refused"}},{"severityText":"INFO","body":{"stringValue":"retry scheduled"}}]}]}]}
+      """
+    And a file "otel-b.jsonl" with:
+      """
+      {"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"gateway"}},{"key":"host.name","value":{"stringValue":"web-2"}}]},"scopeLogs":[{"logRecords":[{"severityText":"error","body":{"stringValue":"upstream connection refused"}}]}]}]}
+      """
+    When I run nesso with arguments index -o {dir}/otel.nesso {dir}/otel-a.jsonl {dir}/otel-b.jsonl
+    Then the exit code is 0
+    When I run nesso with arguments search "connection" -i {dir}/otel.nesso --mode lexical -k 5 --service checkout --level error
+    Then the exit code is 0
+    And stdout contains "database connection refused"
+    And stdout does not contain "upstream connection refused"
+    And stderr contains "Filters kept 1 of 3 lines."
+    When I run nesso with arguments search "connection" -i {dir}/otel.nesso --mode lexical -k 5 --host web-2
+    Then the exit code is 0
+    And stdout contains "upstream connection refused"
+    And stdout does not contain "database connection refused"
+
+  Scenario: search filters JSON lines on their host and level
+    Given a file "events.jsonl" with:
+      """
+      {"message":"disk full","host":"h1","level":"error"}
+      {"message":"disk slow","host":"h2","level":"warn"}
+      {"message":"disk ok"}
+      """
+    When I run nesso with arguments index -o {dir}/events.nesso {dir}/events.jsonl
+    Then the exit code is 0
+    When I run nesso with arguments search "disk" -i {dir}/events.nesso --mode lexical -k 5 --level error --host h1
+    Then the exit code is 0
+    And stdout contains "disk full"
+    And stdout does not contain "disk slow"
+    And stderr contains "Filters kept 1 of 3 lines."
+
+  Scenario: lines of a source that changed or is missing are counted as unverified
+    Given a file "app.log" with:
+      """
+      2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda
+      2026-11-23T10:00:01Z node2 4412 WARN disk slow on sdb
+      """
+    And a file "other.log" with:
+      """
+      2026-11-23T10:00:02Z node1 4413 ERROR disk gone on sdc
+      """
+    When I run nesso with arguments index -o {dir}/corpus.nesso {dir}/app.log {dir}/other.log
+    Then the exit code is 0
+    Given the file "app.log" is touched
+    When I run nesso with arguments search "disk" -i {dir}/corpus.nesso --mode lexical -k 5 --level error
+    Then the exit code is 0
+    And stdout contains "disk gone on sdc"
+    And stdout does not contain "disk full on sda"
+    And stderr contains "Filters kept 1 of 3 lines. 2 lines unverified: the source could not be read again."
+    Given the file "other.log" is removed
+    When I run nesso with arguments search "disk" -i {dir}/corpus.nesso --mode lexical -k 5 --level error
+    Then the exit code is 1
+    And stdout is empty
+    And stderr contains "Filters kept 0 of 3 lines. 3 lines unverified: the source could not be read again."
+
+  Scenario: lines read from stdin are never kept by a filter
+    Given stdin is:
+      """
+      2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda
+      """
+    When I run nesso with arguments index -o {dir}/stdin.nesso -
+    Then the exit code is 0
+    When I run nesso with arguments search "disk" -i {dir}/stdin.nesso --mode lexical --level error
+    Then the exit code is 1
+    And stdout is empty
+    And stderr contains "Filters kept 0 of 1 line. 1 line unverified: the source could not be read again."
+
+  Scenario: a search without a filter prints no filter summary
+    Given a file "app.log" with:
+      """
+      2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda
+      """
+    When I run nesso with arguments index -o {dir}/corpus.nesso {dir}/app.log
+    Then the exit code is 0
+    When I run nesso with arguments search "disk" -i {dir}/corpus.nesso --mode lexical
+    Then the exit code is 0
+    And stderr does not contain "Filters"
