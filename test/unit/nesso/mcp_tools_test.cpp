@@ -420,6 +420,14 @@ TEST_CASE("no match is a result with its reason, and no kept line is a failure",
     CHECK(no_input.rows.size() == 1);
     CHECK_FALSE(no_input.rows[0].empty());
 
+    nesso::Error missing_field = ErrorOf(nesso::ErrorKind::EmptyInput, nesso::ErrorCause::NothingIndexable);
+    missing_field.path = "rows.jsonl";
+    missing_field.missing_field_lines = 4;
+    const auto hinted = nesso::cli::detail::OutcomeFromError(missing_field);
+    CHECK(hinted.is_error);
+    CHECK(hinted.rows == std::vector<std::string>{"nothing to search in 'rows.jsonl': no indexable lines; 4 lines "
+                                                  "have no \"message\" field (set json_field)"});
+
     const auto bare_input = nesso::cli::detail::OutcomeFromError(ErrorOf(nesso::ErrorKind::EmptyInput));
     CHECK(bare_input.is_error);
     CHECK(bare_input.rows.size() == 1);

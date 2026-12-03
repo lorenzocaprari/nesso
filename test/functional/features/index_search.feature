@@ -105,8 +105,8 @@ Feature: index and search
     And stdout is empty
     And stderr contains "no indexable lines"
     And stderr contains "{dir}/events.json"
-    And stderr contains "--json-field"
-    And stderr contains "Skipped "
+    And stderr contains "1 line has no \"message\" field (set --json-field)"
+    And stderr does not contain "Skipped "
     And stderr does not contain "Indexed"
     When I run nesso with arguments search "database connection error" -i {dir}/corpus.nesso
     Then the exit code is 2

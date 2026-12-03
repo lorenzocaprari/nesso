@@ -339,7 +339,13 @@ static auto RenderError(const Error &error, int status) -> int
     {
         std::println(std::cerr, "{}", text);
     }
-    RenderLineCounts(MakeLineReport(error));
+    LineReport lines = MakeLineReport(error);
+    if (error.cause == ErrorCause::NothingIndexable)
+    {
+        // The message already names the missing field and its count.
+        lines.missing_field_lines = 0;
+    }
+    RenderLineCounts(lines);
     RenderPolicyWarning(error.policy_mismatch);
     RenderStaleSources(error.stale_sources);
     return status;
