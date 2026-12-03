@@ -485,12 +485,22 @@ TEST_CASE("a filter argument must be a non-empty string or a non-empty array of 
         expected += " must be a non-empty string or a non-empty array of them";
         for (const std::string &bad : bad_values)
         {
-            CHECK(first_row("grep", "{" + base + ",\"" + name + "\":" + bad + "}") == expected);
+            std::string arguments = "{";
+            arguments += base;
+            arguments += ",\"";
+            arguments += name;
+            arguments += "\":";
+            arguments += bad;
+            arguments += "}";
+            CHECK(first_row("grep", arguments) == expected);
         }
     }
     CHECK(first_row("search", R"({"query":"q","index":"c.nesso","level":""})") ==
           "level must be a non-empty string or a non-empty array of them");
-    CHECK(first_row("overview", R"({"files":[)" + Quoted(log) + R"(],"level":"error"})") == "unknown argument: level");
+    std::string overview_arguments = R"({"files":[)";
+    overview_arguments += Quoted(log);
+    overview_arguments += R"(],"level":"error"})";
+    CHECK(first_row("overview", overview_arguments) == "unknown argument: level");
 }
 
 static auto ErrorOf(nesso::ErrorKind kind, nesso::ErrorCause cause = nesso::ErrorCause::None) -> nesso::Error
