@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <nesso/field_filter.hpp>
 #include <nesso/nesso.hpp>
 
 #include <nesso/trace.hpp>
@@ -176,7 +177,7 @@ static auto EmbedTotal(const GrepEmbedState &state) -> size_t { return state.sca
 
 static auto GrepFilterCounts(const GrepEmbedState &state) -> FilterCounts
 {
-    if (!state.request->filter.Active())
+    if (!IsActive(state.request->filter))
     {
         return {};
     }
@@ -370,7 +371,7 @@ static void IngestGrepChunk(GrepEmbedState &state, GrepSourceCursor &cursor, nes
     // top-k and groups hold only lines that pass. It keeps its ordinal and its
     // trace entry: the rows of a followed trace are not filtered.
     const bool passes =
-        !state.request->filter.Active() || Matches(state.request->filter, FieldsOf(chunk.text, chunk.json_headers));
+        !IsActive(state.request->filter) || Matches(state.request->filter, FieldsOf(chunk.text, chunk.json_headers));
     NoteTraceLine(state, cursor, chunk);
     if (!passes)
     {
@@ -854,6 +855,13 @@ static auto ExpandedGrepRequest(const GrepRequest &input, std::vector<std::files
     return request;
 }
 
+static auto EmptyGrepInputError(const GrepRequest &request, const Scan &scanned) -> Error
+{
+    const ErrorCause cause = NoKeptLines(scanned.counts) ? ErrorCause::EmptyFile : ErrorCause::NothingIndexable;
+    const std::filesystem::path path = request.files.size() == 1 ? request.files.front() : std::filesystem::path{};
+    return MakeError(ErrorKind::EmptyInput, cause, path, scanned.counts, scanned.bundle_skips);
+}
+
 auto Nesso::Grep(const GrepRequest &input) const -> std::expected<TextResults, Error>
 {
     const TraceSession session;
@@ -908,9 +916,7 @@ auto Nesso::Grep(const GrepRequest &input) const -> std::expected<TextResults, E
     }
     if (scanned->chunks == 0)
     {
-        const ErrorCause cause = NoKeptLines(scanned->counts) ? ErrorCause::EmptyFile : ErrorCause::NothingIndexable;
-        const std::filesystem::path path = request.files.size() == 1 ? request.files.front() : std::filesystem::path{};
-        return std::unexpected(MakeError(ErrorKind::EmptyInput, cause, path, scanned->counts, scanned->bundle_skips));
+        return std::unexpected(EmptyGrepInputError(request, *scanned));
     }
     state.scanned = &*scanned;
     if (auto none = NoLineAfterFilter(state))

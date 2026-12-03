@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "embed/session_policy.hpp"
+#include "nesso/field_filter.hpp"
 #include "nesso/nesso.hpp"
 #include "nesso/overview.hpp"
 #include <cli/cli.hpp>

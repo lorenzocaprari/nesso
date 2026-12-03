@@ -465,16 +465,28 @@ static auto RankHybridUngrouped(const nesso::core::MappedCorpus &corpus, const s
     return ranked;
 }
 
-static auto RankHybridLines(const nesso::core::MappedCorpus &corpus, const std::vector<float> &distinct_scores,
-                            const nesso::core::Bm25Result &bm25, size_t top_k, size_t threads, bool group,
-                            std::span<const char> allowed) -> std::vector<RankedLine>
+namespace
 {
-    const HybridScoreInputs inputs = CollectHybridScores(corpus, distinct_scores, bm25, allowed);
-    if (group)
+struct SearchRankOptions
+{
+    EffectiveMode effective = EffectiveMode::Dense;
+    size_t top_k = 0;
+    size_t threads = 0;
+    bool group = false;
+    std::span<const char> allowed;
+};
+} // namespace
+
+static auto RankHybridLines(const nesso::core::MappedCorpus &corpus, const std::vector<float> &distinct_scores,
+                            const nesso::core::Bm25Result &bm25, const SearchRankOptions &options)
+    -> std::vector<RankedLine>
+{
+    const HybridScoreInputs inputs = CollectHybridScores(corpus, distinct_scores, bm25, options.allowed);
+    if (options.group)
     {
-        return RankHybridGrouped(corpus, distinct_scores, bm25.scores, inputs, top_k);
+        return RankHybridGrouped(corpus, distinct_scores, bm25.scores, inputs, options.top_k);
     }
-    return RankHybridUngrouped(corpus, distinct_scores, bm25.scores, inputs, top_k, threads);
+    return RankHybridUngrouped(corpus, distinct_scores, bm25.scores, inputs, options.top_k, options.threads);
 }
 
 namespace
@@ -836,18 +848,6 @@ static auto ScoreSearchDense(const nesso::core::MappedCorpus &corpus, std::span<
     return result;
 }
 
-namespace
-{
-struct SearchRankOptions
-{
-    EffectiveMode effective = EffectiveMode::Dense;
-    size_t top_k = 0;
-    size_t threads = 0;
-    bool group = false;
-    std::span<const char> allowed;
-};
-} // namespace
-
 static auto SelectSearchRanked(const nesso::core::MappedCorpus &corpus, const std::vector<float> &scores,
                                const nesso::core::Bm25Result &bm25, const nesso::core::QueryTokens &query_tokens,
                                const SearchRankOptions &options) -> std::vector<RankedLine>
@@ -861,7 +861,7 @@ static auto SelectSearchRanked(const nesso::core::MappedCorpus &corpus, const st
         return RankLexicalLines(corpus, bm25.scores, query_tokens.stripped, options.top_k, options.group,
                                 options.allowed);
     }
-    return RankHybridLines(corpus, scores, bm25, options.top_k, options.threads, options.group, options.allowed);
+    return RankHybridLines(corpus, scores, bm25, options);
 }
 
 static auto EmbedSearchQuery(const nesso::embed::Embedder &model, std::string_view query)

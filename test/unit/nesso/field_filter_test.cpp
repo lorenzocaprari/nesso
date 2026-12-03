@@ -20,6 +20,7 @@
 #include <string>
 #include <string_view>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 namespace
@@ -29,25 +30,47 @@ using nesso::FieldFilter;
 using nesso::FieldsOf;
 using nesso::Matches;
 
+const nesso::parser::JsonHeaderFields NO_JSON;
+
+auto FilterOf(std::vector<std::string> host, std::vector<std::string> level, std::vector<std::string> service)
+    -> FieldFilter
+{
+    FieldFilter filter;
+    filter.host = std::move(host);
+    filter.level = std::move(level);
+    filter.service = std::move(service);
+    return filter;
+}
+
+auto CountsOf(bool active, size_t total, size_t kept, size_t unverified) -> nesso::FilterCounts
+{
+    nesso::FilterCounts counts;
+    counts.active = active;
+    counts.total = total;
+    counts.kept = kept;
+    counts.unverified = unverified;
+    return counts;
+}
+
 constexpr std::string_view WARN_LINE = "2026-11-23T10:00:00Z node12 4411 WARN fan speed low";
 
 TEST_CASE("fields come from the plain-line header when the record names none", "[field_filter]")
 {
-    const nesso::LineFields plain = FieldsOf(WARN_LINE, {});
+    const nesso::LineFields plain = FieldsOf(WARN_LINE, NO_JSON);
     CHECK(plain.host == "node12");
     CHECK(plain.level == "WARN");
     CHECK(plain.service.empty());
 
-    const nesso::LineFields prose = FieldsOf("ERROR disk full", {});
+    const nesso::LineFields prose = FieldsOf("ERROR disk full", NO_JSON);
     CHECK(prose.host.empty());
     CHECK(prose.level.empty());
 }
 
 TEST_CASE("a plain-line level loses its wrapper", "[field_filter]")
 {
-    CHECK(FieldsOf("2026-11-23T10:00:00Z <info> started", {}).level == "info");
-    CHECK(FieldsOf("2026-11-23T10:00:00Z Error: disk full", {}).level == "Error");
-    CHECK(FieldsOf("[2026-11-23T10:00:00Z] [WARN] disk almost full", {}).level == "WARN");
+    CHECK(FieldsOf("2026-11-23T10:00:00Z <info> started", NO_JSON).level == "info");
+    CHECK(FieldsOf("2026-11-23T10:00:00Z Error: disk full", NO_JSON).level == "Error");
+    CHECK(FieldsOf("[2026-11-23T10:00:00Z] [WARN] disk almost full", NO_JSON).level == "WARN");
 }
 
 TEST_CASE("a record's own string wins per slot", "[field_filter]")
@@ -66,64 +89,62 @@ TEST_CASE("a record's own string wins per slot", "[field_filter]")
 TEST_CASE("an empty filter passes every line and is not active", "[field_filter]")
 {
     const FieldFilter filter;
-    CHECK_FALSE(filter.Active());
-    CHECK(Matches(filter, FieldsOf("no header", {})));
-    CHECK(FieldFilter{.service = {"x"}}.Active());
+    CHECK_FALSE(nesso::IsActive(filter));
+    CHECK(Matches(filter, FieldsOf("no header", NO_JSON)));
+    CHECK(nesso::IsActive(FilterOf({}, {}, {"x"})));
 }
 
 TEST_CASE("level ignores ASCII case and has no aliases", "[field_filter]")
 {
-    const nesso::LineFields fields = FieldsOf(WARN_LINE, {});
-    CHECK(Matches(FieldFilter{.level = {"warn"}}, fields));
-    CHECK(Matches(FieldFilter{.level = {"WaRn"}}, fields));
-    CHECK_FALSE(Matches(FieldFilter{.level = {"warning"}}, fields));
-    CHECK_FALSE(Matches(FieldFilter{.level = {"war"}}, fields));
-    CHECK_FALSE(Matches(FieldFilter{.level = {"warns"}}, fields));
-    const nesso::LineFields error = FieldsOf("2026-11-23T10:00:00Z node1 ERROR boom", {});
-    CHECK_FALSE(Matches(FieldFilter{.level = {"err"}}, error));
+    const nesso::LineFields fields = FieldsOf(WARN_LINE, NO_JSON);
+    CHECK(Matches(FilterOf({}, {"warn"}, {}), fields));
+    CHECK(Matches(FilterOf({}, {"WaRn"}, {}), fields));
+    CHECK_FALSE(Matches(FilterOf({}, {"warning"}, {}), fields));
+    CHECK_FALSE(Matches(FilterOf({}, {"war"}, {}), fields));
+    CHECK_FALSE(Matches(FilterOf({}, {"warns"}, {}), fields));
+    const nesso::LineFields error = FieldsOf("2026-11-23T10:00:00Z node1 ERROR boom", NO_JSON);
+    CHECK_FALSE(Matches(FilterOf({}, {"err"}, {}), error));
 }
 
 TEST_CASE("host and service match byte for byte", "[field_filter]")
 {
     const nesso::parser::JsonHeaderFields json{.host = "Web-1", .service = "checkout"};
     const nesso::LineFields fields = FieldsOf("no header", json);
-    CHECK(Matches(FieldFilter{.host = {"Web-1"}}, fields));
-    CHECK_FALSE(Matches(FieldFilter{.host = {"web-1"}}, fields));
-    CHECK_FALSE(Matches(FieldFilter{.host = {"Web-1 "}}, fields));
-    CHECK(Matches(FieldFilter{.service = {"checkout"}}, fields));
-    CHECK_FALSE(Matches(FieldFilter{.service = {"Checkout"}}, fields));
+    CHECK(Matches(FilterOf({"Web-1"}, {}, {}), fields));
+    CHECK_FALSE(Matches(FilterOf({"web-1"}, {}, {}), fields));
+    CHECK_FALSE(Matches(FilterOf({"Web-1 "}, {}, {}), fields));
+    CHECK(Matches(FilterOf({}, {}, {"checkout"}), fields));
+    CHECK_FALSE(Matches(FilterOf({}, {}, {"Checkout"}), fields));
 }
 
 TEST_CASE("values of one field are alternatives and fields combine with AND", "[field_filter]")
 {
-    const nesso::LineFields fields = FieldsOf(WARN_LINE, {});
-    CHECK(Matches(FieldFilter{.level = {"error", "warn"}}, fields));
-    CHECK_FALSE(Matches(FieldFilter{.level = {"error", "info"}}, fields));
-    CHECK(Matches(FieldFilter{.host = {"node1", "node12"}, .level = {"warn"}}, fields));
-    CHECK_FALSE(Matches(FieldFilter{.host = {"node1"}, .level = {"warn"}}, fields));
-    CHECK_FALSE(Matches(FieldFilter{.host = {"node12"}, .level = {"info"}}, fields));
+    const nesso::LineFields fields = FieldsOf(WARN_LINE, NO_JSON);
+    CHECK(Matches(FilterOf({}, {"error", "warn"}, {}), fields));
+    CHECK_FALSE(Matches(FilterOf({}, {"error", "info"}, {}), fields));
+    CHECK(Matches(FilterOf({"node1", "node12"}, {"warn"}, {}), fields));
+    CHECK_FALSE(Matches(FilterOf({"node1"}, {"warn"}, {}), fields));
+    CHECK_FALSE(Matches(FilterOf({"node12"}, {"info"}, {}), fields));
 }
 
 TEST_CASE("a line without the slot is excluded whenever its filter is set", "[field_filter]")
 {
-    const nesso::LineFields fields = FieldsOf(WARN_LINE, {});
-    CHECK_FALSE(Matches(FieldFilter{.service = {"checkout"}}, fields));
-    CHECK_FALSE(Matches(FieldFilter{.host = {"node12"}, .service = {"checkout"}}, fields));
-    const nesso::LineFields none = FieldsOf("prose only", {});
-    CHECK_FALSE(Matches(FieldFilter{.host = {"node12"}}, none));
-    CHECK_FALSE(Matches(FieldFilter{.level = {"warn"}}, none));
+    const nesso::LineFields fields = FieldsOf(WARN_LINE, NO_JSON);
+    CHECK_FALSE(Matches(FilterOf({}, {}, {"checkout"}), fields));
+    CHECK_FALSE(Matches(FilterOf({"node12"}, {}, {"checkout"}), fields));
+    const nesso::LineFields none = FieldsOf("prose only", NO_JSON);
+    CHECK_FALSE(Matches(FilterOf({"node12"}, {}, {}), none));
+    CHECK_FALSE(Matches(FilterOf({}, {"warn"}, {}), none));
 }
 
 TEST_CASE("the summary line counts and pluralizes", "[field_filter]")
 {
-    CHECK(nesso::FormatFilterSummary({}).empty());
-    CHECK(nesso::FormatFilterSummary({.active = true, .total = 15, .kept = 3, .unverified = 0}) ==
-          "Filters kept 3 of 15 lines.");
-    CHECK(nesso::FormatFilterSummary({.active = true, .total = 1, .kept = 1, .unverified = 0}) ==
-          "Filters kept 1 of 1 line.");
-    CHECK(nesso::FormatFilterSummary({.active = true, .total = 4, .kept = 1, .unverified = 2}) ==
+    CHECK(nesso::FormatFilterSummary(nesso::FilterCounts{}).empty());
+    CHECK(nesso::FormatFilterSummary(CountsOf(true, 15, 3, 0)) == "Filters kept 3 of 15 lines.");
+    CHECK(nesso::FormatFilterSummary(CountsOf(true, 1, 1, 0)) == "Filters kept 1 of 1 line.");
+    CHECK(nesso::FormatFilterSummary(CountsOf(true, 4, 1, 2)) ==
           "Filters kept 1 of 4 lines. 2 lines unverified: the source could not be read again.");
-    CHECK(nesso::FormatFilterSummary({.active = true, .total = 1, .kept = 0, .unverified = 1}) ==
+    CHECK(nesso::FormatFilterSummary(CountsOf(true, 1, 0, 1)) ==
           "Filters kept 0 of 1 line. 1 line unverified: the source could not be read again.");
 }
 
