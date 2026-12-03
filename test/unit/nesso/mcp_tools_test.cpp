@@ -491,7 +491,7 @@ TEST_CASE("a filter argument must be a non-empty string or a non-empty array of 
             arguments += name;
             arguments += "\":";
             arguments += bad;
-            arguments += "}";
+            arguments += '}';
             CHECK(first_row("grep", arguments) == expected);
         }
     }
