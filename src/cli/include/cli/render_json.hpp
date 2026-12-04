@@ -10,6 +10,7 @@
 
 #include <cstddef>
 #include <string>
+#include <string_view>
 
 namespace nesso::cli
 {
@@ -38,6 +39,11 @@ namespace nesso::cli
 /// end at `text`; `trace` and `position` still place the row.
 [[nodiscard]] auto RenderTraceLineJson(const FollowedTrace &trace, std::size_t ordinal, std::size_t position,
                                        ValueDisplay values = ValueDisplay::Shown) -> std::string;
+
+/// The text a JSON row prints, before escaping: `PrivacyMask` of `text` under
+/// `Masked`, then invalid UTF-8 replaced by U+FFFD, as in `RenderMatchJson`.
+/// The result is valid UTF-8, so it can be cut on any code point.
+[[nodiscard]] auto PrintedText(std::string_view text, ValueDisplay values) -> std::string;
 
 /// One `overview` JSON Lines object. Keys, in order: schema_version, record,
 /// rank, count, source, kind, line, text, key, first_seen, last_seen, lines,

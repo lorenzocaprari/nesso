@@ -182,14 +182,12 @@ auto RenderEventTypeJson(const OverviewResults &results, const EventTypeRow &row
     return out;
 }
 
-// The text of a compact row before escaping: masked or as stored, with invalid
-// UTF-8 replaced as `DumpString` does, so it can be cut on any code point.
-static auto CompactText(std::string_view text, ValueDisplay values) -> std::string
+auto PrintedText(std::string_view text, ValueDisplay values) -> std::string
 {
     return nlohmann::json::parse(DumpText(text, values)).get<std::string>();
 }
 
-// Bytes of the UTF-8 sequence `lead` starts. `CompactText` is valid UTF-8.
+// Bytes of the UTF-8 sequence `lead` starts. `PrintedText` is valid UTF-8.
 static auto SequenceLength(unsigned char lead) -> std::size_t
 {
     if (lead < 0x80U)
@@ -249,7 +247,7 @@ auto RenderOverviewJson(const OverviewResults &results, EventOrder order, ValueD
     {
         const std::string_view separator = printed == 0 ? "" : ",";
         const std::uint64_t omitted = results.types - (printed + 1);
-        const std::string text = CompactText(row.text, values);
+        const std::string text = PrintedText(row.text, values);
         const std::string quoted = DumpString(text);
         const std::string whole = CompactRow(row, printed + 1, quoted);
         if (out.size() + separator.size() + whole.size() + OverviewTail(omitted, false).size() <= max_bytes)

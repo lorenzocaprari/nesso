@@ -126,6 +126,10 @@ add_executable(mcp_serve_test mcp_serve_test.cpp)
 add_test(NAME mcp_serve_test COMMAND mcp_serve_test)
 target_link_libraries(mcp_serve_test PRIVATE nesso_mcp Catch2::Catch2WithMain)
 
+add_executable(mcp_render_test mcp_render_test.cpp)
+add_test(NAME mcp_render_test COMMAND mcp_render_test)
+target_link_libraries(mcp_render_test PRIVATE nesso_cli Catch2::Catch2WithMain)
+
 add_executable(mcp_tools_test mcp_tools_test.cpp)
 add_test(NAME mcp_tools_test COMMAND mcp_tools_test)
 target_link_libraries(
@@ -134,7 +138,7 @@ target_link_libraries(
 # Catch2 checks add uncoverable branches. The library code these call stays in
 # the floor.
 set_property(
-  TARGET mcp_protocol_test mcp_serve_test mcp_tools_test
+  TARGET mcp_protocol_test mcp_render_test mcp_serve_test mcp_tools_test
   PROPERTY CXX_COMPILER_LAUNCHER
            "${CMAKE_CURRENT_SOURCE_DIR}/strip-coverage-flags")
 
@@ -157,6 +161,7 @@ set_tests_properties(
   scan_threads_test
   thread_count_test
   mcp_protocol_test
+  mcp_render_test
   mcp_serve_test
   mcp_tools_test
   PROPERTIES LABELS unit)

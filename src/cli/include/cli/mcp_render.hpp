@@ -1,0 +1,43 @@
+// Copyright (c) 2026 Lorenzo Caprari
+// SPDX-License-Identifier: Apache-2.0
+
+#ifndef NESSO_MCP_RENDER_HPP
+#define NESSO_MCP_RENDER_HPP
+
+#include <cli/value_display.hpp>
+#include <nesso/nesso.hpp>
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+
+namespace nesso::cli
+{
+
+/// What a `grep` or `search` tool call returns: one compact text block, or
+/// one `--json` row per block.
+enum class ResultFormat : std::uint8_t
+{
+    Text,
+    Json,
+};
+
+/// `text` as one row line: every C0 control, DEL, C1 control (U+0080 to
+/// U+009F), U+2028, and U+2029 becomes a space. `text` must be valid UTF-8;
+/// other bytes are copied.
+[[nodiscard]] auto OneLine(std::string_view text) -> std::string;
+
+/// The compact text block of `results.matches`, in rank order. A header line
+/// `== <source>` comes before the first row and whenever a row's source
+/// differs from the row above (compared as stored). Each row is
+/// `<line>:<text>`, plus ` x<N>` when `group` is true and N, its occurrences,
+/// is more than 1. Lines are joined by '\n', with no final newline, and no
+/// match is an empty string. The text is `OneLine(PrintedText(text, values))`,
+/// so it is the `text` of the JSON row on one line; the source is `OneLine` of
+/// the source with invalid UTF-8 replaced by U+FFFD. No rank, score, mode,
+/// kind, `trace_id`, or `span_id` is printed.
+[[nodiscard]] auto RenderCompactRows(const TextResults &results, bool group, ValueDisplay values) -> std::string;
+
+} // namespace nesso::cli
+
+#endif // NESSO_MCP_RENDER_HPP
