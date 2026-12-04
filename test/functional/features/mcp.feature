@@ -81,13 +81,20 @@ Feature: MCP server over stdio (experimental)
     And stdout line 2 has "result.tools.0.annotations.readOnlyHint" equal to "true"
     And stdout line 2 has "result.tools.1.inputSchema.required" equal to "[\"query\",\"files\"]"
     And stdout line 2 has "result.tools.2.inputSchema.required" equal to "[\"query\",\"index\"]"
-    And stdout line 2 has "result.tools.2.inputSchema.additionalProperties" equal to "false"
     And stdout line 2 has "result.tools.0.inputSchema.properties.privacy.default" equal to "true"
     And stdout line 2 has "result.tools.1.inputSchema.properties.privacy.default" equal to "true"
     And stdout line 2 has "result.tools.0.inputSchema.properties.top_k.default" equal to "10"
     And stdout line 2 has "result.tools.0.inputSchema.properties.max_bytes.default" equal to "8192"
-    And stdout line 2 has "result.tools.0.inputSchema.properties.max_bytes.minimum" equal to "512"
-    And stdout line 2 has "result.tools.0.inputSchema.properties.max_bytes.maximum" equal to "65536"
+    And stdout line 2 has "result.tools.1.inputSchema.properties.top_k.default" equal to "5"
+    And stdout line 2 has "result.tools.1.inputSchema.properties.format.enum" equal to "[\"text\",\"json\"]"
+    And stdout line 2 has "result.tools.2.inputSchema.properties.format.enum" equal to "[\"text\",\"json\"]"
+    And stdout does not contain "\"title\""
+    And stdout does not contain "\"additionalProperties\""
+    And stdout does not contain "\"minimum\""
+    And stdout does not contain "\"maximum\""
+    And stdout does not contain "\"trace\""
+    And stdout does not contain "\"reveal_values\""
+    And stdout does not contain "\"level\""
 
   Scenario: overview runs as a tool without a model
     Given a directory "empty-models"
@@ -295,7 +302,7 @@ Feature: MCP server over stdio (experimental)
     And stdout line 3 has 1 content blocks
     And stdout line 3 content block 1 contains "\"lines\":2,\"types\":2,"
 
-  Scenario: top_k over the cap is an error result, and the cap itself is accepted
+  Scenario: top_k over the cap is an error result that names the range, and the cap itself is accepted
     Given a file "app.log" with:
       """
       disk sda is healthy
@@ -320,9 +327,9 @@ Feature: MCP server over stdio (experimental)
     And stdout line 3 has "result.content.0.text" equal to "top_k must be an integer from 1 to 1000"
     And stdout line 4 has "result.content.0.text" equal to "top_k must be an integer from 1 to 1000"
     And stdout line 5 has "result.content.0.text" equal to "top_k must be an integer from 1 to 1000"
-    And stdout line 6 has "result.tools.0.inputSchema.properties.top_k.maximum" equal to "1000"
-    And stdout line 6 has "result.tools.1.inputSchema.properties.top_k.maximum" equal to "1000"
-    And stdout line 6 has "result.tools.2.inputSchema.properties.top_k.maximum" equal to "1000"
+    And stdout line 6 has "result.tools.0.inputSchema.properties.top_k.default" equal to "10"
+    And stdout line 6 has "result.tools.1.inputSchema.properties.top_k.default" equal to "5"
+    And stdout does not contain "\"maximum\""
 
   Scenario: a model that cannot load is a tool error, not a dead server
     Given a directory "empty-models"

@@ -13,6 +13,7 @@
 #include "test_embedder_identity.hpp"
 
 #include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -107,6 +108,81 @@ struct Fixture
 
 auto Quoted(const std::string &text) -> std::string { return Json(text).dump(); }
 
+// The tools/list array of a server whose privacy default is true: name,
+// description, and inputSchema of each tool. A wording change edits it on purpose.
+constexpr std::string_view LISTED_TOOLS =
+    R"([)"
+    R"({"name":"overview","description":"List the event types of log files, rarest or newest first, with count, first and last position, and an example line. One JSON object of at most max_bytes. No model.","inputSchema":{"type":"object","properties":{"files":{"type":"array","items":{"type":"string"},"description":"Log files, directories, or archives."},"top_k":{"type":"integer","default":10,"description":"Maximum event types."},"by":{"type":"string","enum":["rare","new"]},"max_bytes":{"type":"integer","default":8192,"description":"Size cap, 512 to 65536."},"json_field":{"type":"string","description":"JSON Lines field (default message)."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."}},"required":["files"]}},)"
+    R"({"name":"grep","description":"Rank log lines against a query, by meaning and words. Embeds the files on every call; use search to repeat queries. Rows: line:text, best first.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Natural-language query or identifier."},"files":{"type":"array","items":{"type":"string"},"description":"Log files, directories, or archives."},"top_k":{"type":"integer","default":5,"description":"Maximum matches."},"mode":{"type":"string","enum":["auto","hybrid","dense","lexical"]},"group":{"type":"boolean","description":"One row per dedup group, with its count."},"json_field":{"type":"string","description":"JSON Lines field (default message)."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."},"format":{"type":"string","enum":["text","json"],"description":"text (default): line:text rows. json: JSON rows."}},"required":["query","files"]}},)"
+    R"({"name":"search","description":"Rank the lines of a corpus written by nesso index, by meaning and words. Rows: line:text, best first.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Natural-language query or identifier."},"index":{"type":"string","description":"Corpus written by nesso index."},"top_k":{"type":"integer","default":5,"description":"Maximum matches."},"mode":{"type":"string","enum":["auto","hybrid","dense","lexical"]},"group":{"type":"boolean","description":"One row per dedup group, with its count."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."},"format":{"type":"string","enum":["text","json"],"description":"text (default): line:text rows. json: JSON rows."}},"required":["query","index"]}}])";
+
+// The whole tools/list response line, annotations included.
+constexpr std::string_view TOOLS_LIST_LINE =
+    R"({"jsonrpc":"2.0","id":2,"result":{"tools":[)"
+    R"({"name":"overview","description":"List the event types of log files, rarest or newest first, with count, first and last position, and an example line. One JSON object of at most max_bytes. No model.","inputSchema":{"type":"object","properties":{"files":{"type":"array","items":{"type":"string"},"description":"Log files, directories, or archives."},"top_k":{"type":"integer","default":10,"description":"Maximum event types."},"by":{"type":"string","enum":["rare","new"]},"max_bytes":{"type":"integer","default":8192,"description":"Size cap, 512 to 65536."},"json_field":{"type":"string","description":"JSON Lines field (default message)."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."}},"required":["files"]},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},)"
+    R"({"name":"grep","description":"Rank log lines against a query, by meaning and words. Embeds the files on every call; use search to repeat queries. Rows: line:text, best first.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Natural-language query or identifier."},"files":{"type":"array","items":{"type":"string"},"description":"Log files, directories, or archives."},"top_k":{"type":"integer","default":5,"description":"Maximum matches."},"mode":{"type":"string","enum":["auto","hybrid","dense","lexical"]},"group":{"type":"boolean","description":"One row per dedup group, with its count."},"json_field":{"type":"string","description":"JSON Lines field (default message)."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."},"format":{"type":"string","enum":["text","json"],"description":"text (default): line:text rows. json: JSON rows."}},"required":["query","files"]},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},)"
+    R"({"name":"search","description":"Rank the lines of a corpus written by nesso index, by meaning and words. Rows: line:text, best first.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Natural-language query or identifier."},"index":{"type":"string","description":"Corpus written by nesso index."},"top_k":{"type":"integer","default":5,"description":"Maximum matches."},"mode":{"type":"string","enum":["auto","hybrid","dense","lexical"]},"group":{"type":"boolean","description":"One row per dedup group, with its count."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."},"format":{"type":"string","enum":["text","json"],"description":"text (default): line:text rows. json: JSON rows."}},"required":["query","index"]},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}]}})";
+
+// The same text for a server started with --no-privacy.
+auto WithPrivacyOff(std::string_view text) -> std::string
+{
+    const std::string from = R"("privacy":{"type":"boolean","default":true,)";
+    const std::string into = R"("privacy":{"type":"boolean","default":false,)";
+    std::string out{text};
+    for (std::size_t at = out.find(from); at != std::string::npos; at = out.find(from, at + into.size()))
+    {
+        out.replace(at, from.size(), into);
+    }
+    return out;
+}
+
+// The tools/list line a server sends after initialize.
+auto ToolsListLine(nesso::cli::NessoToolHost &host) -> std::string
+{
+    nesso::cli::McpServer server{host, "0.0.0"};
+    REQUIRE(
+        server.Handle(R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}})"));
+    const auto line = server.Handle(R"({"jsonrpc":"2.0","id":2,"method":"tools/list"})");
+    REQUIRE(line);
+    return *line;
+}
+
+// name, description, and inputSchema of each tool of a tools/list line, as compact JSON.
+auto ListedTools(const std::string &line) -> std::string
+{
+    using Ordered = nlohmann::ordered_json;
+    Ordered tools = Ordered::array();
+    for (const Ordered &tool : Ordered::parse(line)["result"]["tools"])
+    {
+        Ordered kept = Ordered::object();
+        kept["name"] = tool["name"];
+        kept["description"] = tool["description"];
+        kept["inputSchema"] = tool["inputSchema"];
+        tools.push_back(std::move(kept));
+    }
+    return tools.dump();
+}
+
+// Every object key anywhere in `value`.
+void CollectKeys(const Json &value, std::vector<std::string> &keys)
+{
+    if (value.is_object())
+    {
+        for (const auto &member : value.items())
+        {
+            keys.push_back(member.key());
+            CollectKeys(member.value(), keys);
+        }
+    }
+    else if (value.is_array())
+    {
+        for (const Json &item : value)
+        {
+            CollectKeys(item, keys);
+        }
+    }
+}
+
 // The log of privacy.feature, and the values its scenarios hide.
 constexpr std::string_view PRIVACY_LOG =
     "2026-12-02T10:00:00Z dn228 sshd[4242]: accepted login for alice@example.org from 10.0.0.7 session "
@@ -145,51 +221,93 @@ TEST_CASE("the host offers overview, grep, and search with object schemas", "[mc
     CHECK(tools[0].name == "overview");
     CHECK(tools[1].name == "grep");
     CHECK(tools[2].name == "search");
-    for (const nesso::cli::McpToolSpec &tool : tools)
+    const std::vector<std::vector<std::string>> properties{
+        {"files", "top_k", "by", "max_bytes", "json_field", "privacy"},
+        {"query", "files", "top_k", "mode", "group", "json_field", "privacy", "format"},
+        {"query", "index", "top_k", "mode", "group", "privacy", "format"}};
+    for (std::size_t tool = 0; tool < tools.size(); ++tool)
     {
-        CHECK_FALSE(tool.description.empty());
-        const Json schema = Json::parse(tool.input_schema);
+        CHECK_FALSE(tools[tool].description.empty());
+        const nlohmann::ordered_json schema = nlohmann::ordered_json::parse(tools[tool].input_schema);
         CHECK(schema["type"] == "object");
-        CHECK(schema["additionalProperties"] == false);
-        for (const Json &required : schema["required"])
+        std::vector<std::string> names;
+        for (const auto &member : schema["properties"].items())
+        {
+            names.push_back(member.key());
+        }
+        CHECK(names == properties[tool]);
+        for (const auto &required : schema["required"])
         {
             CHECK(schema["properties"].contains(required.get<std::string>()));
         }
+        CHECK(schema["properties"]["privacy"]["type"] == "boolean");
+        CHECK(schema["properties"]["privacy"]["default"] == true);
     }
     CHECK(Json::parse(tools[0].input_schema)["required"] == Json::parse(R"(["files"])"));
     CHECK(Json::parse(tools[1].input_schema)["required"] == Json::parse(R"(["query","files"])"));
     CHECK(Json::parse(tools[2].input_schema)["required"] == Json::parse(R"(["query","index"])"));
-    for (const nesso::cli::McpToolSpec &tool : tools)
-    {
-        const Json properties = Json::parse(tool.input_schema)["properties"];
-        CHECK(properties["privacy"]["type"] == "boolean");
-        CHECK(properties["privacy"]["default"] == true);
-        CHECK_FALSE(properties.contains("reveal_values"));
-    }
+    CHECK(Json::parse(tools[1].input_schema)["properties"]["top_k"]["default"] == 5);
+    CHECK(Json::parse(tools[2].input_schema)["properties"]["top_k"]["default"] == 5);
     const Fixture shown{false};
     for (const nesso::cli::McpToolSpec &tool : shown.host.Tools())
     {
         CHECK(Json::parse(tool.input_schema)["properties"]["privacy"]["default"] == false);
     }
 }
-
 TEST_CASE("the overview schema states its defaults and its byte budget", "[mcp_tools]")
 {
     const Fixture fixture;
     const nesso::cli::McpToolSpec &overview = fixture.host.Tools().front();
     const Json properties = Json::parse(overview.input_schema)["properties"];
     CHECK(properties["top_k"]["default"] == 10);
-    CHECK(properties["top_k"]["minimum"] == 1);
     CHECK(properties["max_bytes"]["type"] == "integer");
     CHECK(properties["max_bytes"]["default"] == 8192);
-    CHECK(properties["max_bytes"]["minimum"] == 512);
-    CHECK(properties["max_bytes"]["maximum"] == 65536);
+    CHECK(properties["max_bytes"]["description"] == "Size cap, 512 to 65536.");
     CHECK(properties["by"]["enum"] == Json::parse(R"(["rare","new"])"));
     CHECK_FALSE(properties.contains("query"));
-    CHECK(overview.description.contains("record overview"));
-    CHECK_FALSE(overview.description.contains("event_type"));
+    CHECK_FALSE(properties.contains("format"));
+    CHECK(overview.description.contains("first and last position"));
+    CHECK(overview.description.contains("max_bytes"));
 }
 
+TEST_CASE("the tool list is at most 2,500 bytes", "[mcp_tools][budget]")
+{
+    constexpr std::size_t budget = 2500;
+    for (const bool privacy_default : {true, false})
+    {
+        Fixture fixture{privacy_default};
+        const std::string listed = ListedTools(ToolsListLine(fixture.host));
+        CHECK(listed.size() <= budget);
+    }
+}
+
+TEST_CASE("the tool list is pinned", "[mcp_tools][budget]")
+{
+    Fixture fixture;
+    const std::string line = ToolsListLine(fixture.host);
+    CHECK(ListedTools(line) == LISTED_TOOLS);
+    CHECK(line == TOOLS_LIST_LINE);
+    CHECK(LISTED_TOOLS.size() == 2474);
+
+    Fixture shown{false};
+    const std::string shown_line = ToolsListLine(shown.host);
+    CHECK(ListedTools(shown_line) == WithPrivacyOff(LISTED_TOOLS));
+    CHECK(shown_line == WithPrivacyOff(TOOLS_LIST_LINE));
+    CHECK(WithPrivacyOff(LISTED_TOOLS).size() == 2477);
+}
+
+TEST_CASE("the schemas have no title, additionalProperties, minimum, maximum, or minItems", "[mcp_tools][budget]")
+{
+    Fixture fixture;
+    const std::string line = ToolsListLine(fixture.host);
+    std::vector<std::string> keys;
+    CollectKeys(Json::parse(line), keys);
+    for (const char *dropped :
+         {"title", "additionalProperties", "minimum", "maximum", "minItems", "minLength", "oneOf"})
+    {
+        CHECK(std::ranges::find(keys, dropped) == keys.end());
+    }
+}
 TEST_CASE("an unlisted tool is an error outcome", "[mcp_tools]")
 {
     Fixture fixture;
@@ -731,18 +849,12 @@ TEST_CASE("a deeply nested argument is an argument error, not a crash", "[mcp_to
     CHECK(outcome.rows[0] == "query is required and must be a string");
 }
 
-TEST_CASE("top_k is capped, and the schemas say so", "[mcp_tools]")
+TEST_CASE("top_k over the cap is an error result that names the range", "[mcp_tools]")
 {
     Fixture fixture;
     const std::string log = fixture.dir.Write("app.log", "payment timeout on node 1\ndisk sda is healthy\n");
     const std::string files = R"("files":[)" + Quoted(log) + "]";
     static_assert(nesso::cli::MAX_TOOL_TOP_K == 1000);
-
-    for (const nesso::cli::McpToolSpec &tool : fixture.host.Tools())
-    {
-        const Json properties = Json::parse(tool.input_schema)["properties"];
-        CHECK(properties["top_k"]["maximum"] == nesso::cli::MAX_TOOL_TOP_K);
-    }
 
     const auto at_cap = fixture.Call("overview", "{" + files + R"(,"top_k":1000})");
     CHECK_FALSE(at_cap.is_error);
@@ -766,7 +878,6 @@ TEST_CASE("top_k is capped, and the schemas say so", "[mcp_tools]")
     const auto huge = fixture.Call("overview", "{" + files + R"(,"top_k":18446744073709551615})");
     CHECK(huge.is_error);
 }
-
 TEST_CASE("privacy is on by default and each call can turn it off", "[mcp_tools][privacy]")
 {
     Fixture fixture;

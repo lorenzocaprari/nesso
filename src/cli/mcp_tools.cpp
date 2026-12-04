@@ -33,28 +33,27 @@ using Json = nlohmann::json;
 
 template <typename Value> using Parsed = std::expected<Value, std::string>;
 
+// The schemas name each argument and its default. The server checks ranges and
+// lengths and names them in its error result, so the schemas leave them out:
+// the tool list is sent with every request a client makes.
 constexpr std::string_view FILES_SCHEMA =
-    R"("files":{"type":"array","items":{"type":"string"},"minItems":1,)"
-    R"("description":"Log files, directories, or tar/zip bundles to read. Relative paths resolve against the server's working directory. - (stdin) is not accepted."})";
+    R"("files":{"type":"array","items":{"type":"string"},"description":"Log files, directories, or archives."})";
 constexpr std::string_view JSON_FIELD_SCHEMA =
-    R"("json_field":{"type":"string","default":"message","description":"JSON object field to read from JSON Lines input."})";
+    R"("json_field":{"type":"string","description":"JSON Lines field (default message)."})";
 constexpr std::string_view QUERY_SCHEMA =
-    R"("query":{"type":"string","description":"Natural-language query, or an identifier such as a UUID or request id."})";
-constexpr std::string_view TOP_K_SCHEMA =
-    R"("top_k":{"type":"integer","minimum":1,"maximum":1000,"default":5,"description":"Maximum number of matches, or of groups with group. Not with trace."})";
-constexpr std::string_view MODE_SCHEMA =
-    R"("mode":{"type":"string","enum":["auto","hybrid","dense","lexical"],"default":"auto","description":"Ranking mode."})";
+    R"("query":{"type":"string","description":"Natural-language query or identifier."})";
+constexpr std::string_view TOP_K_SCHEMA = R"("top_k":{"type":"integer","default":5,"description":"Maximum matches."})";
+constexpr std::string_view MODE_SCHEMA = R"("mode":{"type":"string","enum":["auto","hybrid","dense","lexical"]})";
+constexpr std::string_view GROUP_SCHEMA =
+    R"("group":{"type":"boolean","description":"One row per dedup group, with its count."})";
 constexpr std::string_view FORMAT_SCHEMA =
     R"("format":{"type":"string","enum":["text","json"],"description":"text (default): line:text rows. json: JSON rows."})";
-constexpr std::string_view GROUP_SCHEMA =
-    R"("group":{"type":"boolean","default":false,"description":"One row per masked dedup group, with its occurrence count. Not with trace."})";
+
 // The server's default goes into the schema, so a client reads the one it gets.
 static auto PrivacySchema(bool privacy_default) -> std::string
 {
     return std::string{R"("privacy":{"type":"boolean","default":)"} + (privacy_default ? "true" : "false") +
-           R"(,"description":"Return masked templates, with <*> in place of variable values such as IP addresses, )"
-           R"(ids, host names, and email addresses, and leave out trace_id and span_id. Counts, ranks, and scores )"
-           R"(stay. Letter-only names that are not part of an email address are not masked."})";
+           R"(,"description":"Mask variable values."})";
 }
 
 static auto Object(std::initializer_list<std::string_view> parts, std::string_view required) -> std::string
@@ -72,7 +71,7 @@ static auto Object(std::initializer_list<std::string_view> parts, std::string_vi
     }
     schema.append(R"(},"required":)");
     schema.append(required);
-    schema.append(R"(,"additionalProperties":false})");
+    schema.push_back('}');
     return schema;
 }
 
@@ -82,46 +81,29 @@ static auto MakeTools(bool privacy_default) -> std::vector<McpToolSpec>
     std::vector<McpToolSpec> tools;
     tools.push_back(
         {.name = "overview",
-         .description = "List the distinct event types of log files, rarest first or latest first, with a count and "
-                        "the masked template of each (with privacy false, its first line). Numbers, ids, and "
-                        "timestamps are masked when grouping. No model is loaded. Start here to see what a log "
-                        "contains. The result is one JSON object (schema_version 2, record overview): by, lines, "
-                        "types, rows, omitted, and truncated. Each row has rank, count, first_seen, last_seen, "
-                        "source, kind, line, and text; first_seen and last_seen are 1-based positions among the "
-                        "counted lines, not timestamps. The object is at most max_bytes long: the last row's text "
-                        "may be cut, or rows left out, and truncated says so. The experimental host, level, and "
-                        "service arguments count only the lines that match them.",
-         .input_schema = Object(
-             {FILES_SCHEMA,
-              R"("top_k":{"type":"integer","minimum":1,"maximum":1000,"default":10,"description":"Maximum number of event types."})",
-              R"("by":{"type":"string","enum":["rare","new"],"default":"rare","description":"rare: fewest lines first. new: latest first appearance first. Pass files oldest first."})",
-              R"("max_bytes":{"type":"integer","minimum":512,"maximum":65536,"default":8192,"description":"Maximum size of the result object in UTF-8 bytes."})",
-              JSON_FIELD_SCHEMA, privacy},
-             R"(["files"])")});
-    tools.push_back(
-        {.name = "grep",
-         .description = "Rank the lines of log files against a natural-language query, by meaning and by words. Embeds "
-                        "the files on every call (the local model loads once, on the first call), so use search on "
-                        "a corpus for repeated queries. Each result block is one JSON row (schema_version 2: rank, "
-                        "source, kind, line, "
-                        "score, text, occurrences, mode, dense, lexical, and trace_id and span_id when the line has "
-                        "them and values are shown). With privacy, text is the masked template. With trace the rows "
-                        "are trace_line records. The experimental host, level, and service arguments rank only the "
-                        "lines that match them.",
-         .input_schema = Object({QUERY_SCHEMA, FILES_SCHEMA, TOP_K_SCHEMA, MODE_SCHEMA, GROUP_SCHEMA, JSON_FIELD_SCHEMA,
-                                 privacy, FORMAT_SCHEMA},
-                                R"(["query","files"])")});
+         .description = "List the event types of log files, rarest or newest first, with count, first and last "
+                        "position, and an example line. One JSON object of at most max_bytes. No model.",
+         .input_schema =
+             Object({FILES_SCHEMA, R"("top_k":{"type":"integer","default":10,"description":"Maximum event types."})",
+                     R"("by":{"type":"string","enum":["rare","new"]})",
+                     R"("max_bytes":{"type":"integer","default":8192,"description":"Size cap, 512 to 65536."})",
+                     JSON_FIELD_SCHEMA, privacy},
+                    R"(["files"])")});
+    tools.push_back({.name = "grep",
+                     .description =
+                         "Rank log lines against a query, by meaning and words. Embeds the files on every call; use "
+                         "search to repeat queries. Rows: line:text, best first.",
+                     .input_schema = Object({QUERY_SCHEMA, FILES_SCHEMA, TOP_K_SCHEMA, MODE_SCHEMA, GROUP_SCHEMA,
+                                             JSON_FIELD_SCHEMA, privacy, FORMAT_SCHEMA},
+                                            R"(["query","files"])")});
     tools.push_back(
         {.name = "search",
-         .description = "Rank the lines of a corpus file that nesso index wrote, by meaning and by words. The server "
-                        "never writes a corpus: run nesso index -o corpus.nesso FILES first. Each result block is "
-                        "one JSON row, as for grep. With host, level, or service the sources are read again, and a "
-                        "line from stdin, an archive member, or a changed or missing file is never kept.",
-         .input_schema = Object(
-             {QUERY_SCHEMA,
-              R"("index":{"type":"string","description":"Corpus file written by nesso index. A relative path resolves against the server's working directory."})",
-              TOP_K_SCHEMA, MODE_SCHEMA, GROUP_SCHEMA, privacy, FORMAT_SCHEMA},
-             R"(["query","index"])")});
+         .description = "Rank the lines of a corpus written by nesso index, by meaning and words. Rows: line:text, "
+                        "best first.",
+         .input_schema =
+             Object({QUERY_SCHEMA, R"("index":{"type":"string","description":"Corpus written by nesso index."})",
+                     TOP_K_SCHEMA, MODE_SCHEMA, GROUP_SCHEMA, privacy, FORMAT_SCHEMA},
+                    R"(["query","index"])")});
     return tools;
 }
 
