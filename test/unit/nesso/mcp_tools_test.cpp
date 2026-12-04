@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <catch2/catch_all.hpp>
+#include <cli/mcp_render.hpp>
 #include <cli/mcp_tools.hpp>
 #include <cli/render_json.hpp>
 #include <cli/value_display.hpp>
@@ -12,7 +13,10 @@
 #include "test_embedder_identity.hpp"
 
 #include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <expected>
 #include <filesystem>
@@ -105,12 +109,114 @@ struct Fixture
 
 auto Quoted(const std::string &text) -> std::string { return Json(text).dump(); }
 
-constexpr std::string_view OTEL_A =
-    R"({"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"checkout"}}]},"scopeLogs":[{"logRecords":[{"timeUnixNano":"100","traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7","body":{"stringValue":"checkout started"}},{"timeUnixNano":"300","traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7","body":{"stringValue":"payment timeout waiting for the bank"}},{"timeUnixNano":"400","body":{"stringValue":"heartbeat ok"}}]}]}]}
-)";
-constexpr std::string_view OTEL_B =
-    R"({"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"gateway"}}]},"scopeLogs":[{"logRecords":[{"timeUnixNano":"200","traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7","body":{"stringValue":"gateway received charge"}},{"timeUnixNano":"500","traceId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","spanId":"00f067aa0ba902b7","body":{"stringValue":"inventory reserved"}}]}]}]}
-)";
+// The tools/list array of a server whose privacy default is true: name,
+// description, and inputSchema of each tool. A wording change edits it on purpose.
+constexpr std::string_view LISTED_TOOLS =
+    R"([)"
+    R"({"name":"overview","description":"List the event types of log files, rarest or newest first, with count, first and last position, and an example line. One JSON object of at most max_bytes. No model.","inputSchema":{"type":"object","properties":{"files":{"type":"array","items":{"type":"string"},"description":"Log files, directories, or archives."},"top_k":{"type":"integer","default":10,"description":"Maximum event types."},"by":{"type":"string","enum":["rare","new"]},"max_bytes":{"type":"integer","default":8192,"description":"Size cap, 512 to 65536."},"json_field":{"type":"string","description":"JSON Lines field (default message)."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."}},"required":["files"]}},)"
+    R"({"name":"grep","description":"Rank log lines against a query, by meaning and words. Embeds the files on every call; use search to repeat queries. Rows: line:text, best first.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Natural-language query or identifier."},"files":{"type":"array","items":{"type":"string"},"description":"Log files, directories, or archives."},"top_k":{"type":"integer","default":5,"description":"Maximum matches."},"mode":{"type":"string","enum":["auto","hybrid","dense","lexical"]},"group":{"type":"boolean","description":"One row per dedup group, with its count."},"json_field":{"type":"string","description":"JSON Lines field (default message)."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."},"format":{"type":"string","enum":["text","json"],"description":"text (default): line:text rows. json: JSON rows."}},"required":["query","files"]}},)"
+    R"({"name":"search","description":"Rank the lines of a corpus written by nesso index, by meaning and words. Rows: line:text, best first.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Natural-language query or identifier."},"index":{"type":"string","description":"Corpus written by nesso index."},"top_k":{"type":"integer","default":5,"description":"Maximum matches."},"mode":{"type":"string","enum":["auto","hybrid","dense","lexical"]},"group":{"type":"boolean","description":"One row per dedup group, with its count."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."},"format":{"type":"string","enum":["text","json"],"description":"text (default): line:text rows. json: JSON rows."}},"required":["query","index"]}}])";
+
+// The whole tools/list response line, annotations included.
+constexpr std::string_view TOOLS_LIST_LINE =
+    R"({"jsonrpc":"2.0","id":2,"result":{"tools":[)"
+    R"({"name":"overview","description":"List the event types of log files, rarest or newest first, with count, first and last position, and an example line. One JSON object of at most max_bytes. No model.","inputSchema":{"type":"object","properties":{"files":{"type":"array","items":{"type":"string"},"description":"Log files, directories, or archives."},"top_k":{"type":"integer","default":10,"description":"Maximum event types."},"by":{"type":"string","enum":["rare","new"]},"max_bytes":{"type":"integer","default":8192,"description":"Size cap, 512 to 65536."},"json_field":{"type":"string","description":"JSON Lines field (default message)."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."}},"required":["files"]},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},)"
+    R"({"name":"grep","description":"Rank log lines against a query, by meaning and words. Embeds the files on every call; use search to repeat queries. Rows: line:text, best first.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Natural-language query or identifier."},"files":{"type":"array","items":{"type":"string"},"description":"Log files, directories, or archives."},"top_k":{"type":"integer","default":5,"description":"Maximum matches."},"mode":{"type":"string","enum":["auto","hybrid","dense","lexical"]},"group":{"type":"boolean","description":"One row per dedup group, with its count."},"json_field":{"type":"string","description":"JSON Lines field (default message)."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."},"format":{"type":"string","enum":["text","json"],"description":"text (default): line:text rows. json: JSON rows."}},"required":["query","files"]},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},)"
+    R"({"name":"search","description":"Rank the lines of a corpus written by nesso index, by meaning and words. Rows: line:text, best first.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Natural-language query or identifier."},"index":{"type":"string","description":"Corpus written by nesso index."},"top_k":{"type":"integer","default":5,"description":"Maximum matches."},"mode":{"type":"string","enum":["auto","hybrid","dense","lexical"]},"group":{"type":"boolean","description":"One row per dedup group, with its count."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."},"format":{"type":"string","enum":["text","json"],"description":"text (default): line:text rows. json: JSON rows."}},"required":["query","index"]},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}]}})";
+
+// The same text for a server started with --no-privacy.
+auto WithPrivacyOff(std::string_view text) -> std::string
+{
+    const std::string from = R"("privacy":{"type":"boolean","default":true,)";
+    const std::string into = R"("privacy":{"type":"boolean","default":false,)";
+    std::string out{text};
+    for (std::size_t at = out.find(from); at != std::string::npos; at = out.find(from, at + into.size()))
+    {
+        out.replace(at, from.size(), into);
+    }
+    return out;
+}
+
+// The tools/list line a server sends after initialize.
+auto ToolsListLine(nesso::cli::NessoToolHost &host) -> std::string
+{
+    nesso::cli::McpServer server{host, "0.0.0"};
+    REQUIRE(
+        server.Handle(R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}})"));
+    const auto line = server.Handle(R"({"jsonrpc":"2.0","id":2,"method":"tools/list"})");
+    REQUIRE(line);
+    return *line;
+}
+
+// name, description, and inputSchema of each tool of a tools/list line, as compact JSON.
+auto ListedTools(const std::string &line) -> std::string
+{
+    using Ordered = nlohmann::ordered_json;
+    Ordered tools = Ordered::array();
+    for (const Ordered &tool : Ordered::parse(line)["result"]["tools"])
+    {
+        Ordered kept = Ordered::object();
+        kept["name"] = tool["name"];
+        kept["description"] = tool["description"];
+        kept["inputSchema"] = tool["inputSchema"];
+        tools.push_back(std::move(kept));
+    }
+    return tools.dump();
+}
+
+// Every object key anywhere in `value`.
+void CollectKeys(const Json &value, std::vector<std::string> &keys)
+{
+    std::vector<const Json *> pending{&value};
+    while (!pending.empty())
+    {
+        const Json *current = pending.back();
+        pending.pop_back();
+        if (current->is_object())
+        {
+            for (const auto &member : current->items())
+            {
+                keys.push_back(member.key());
+                pending.push_back(&member.value());
+            }
+        }
+        else if (current->is_array())
+        {
+            for (const Json &item : *current)
+            {
+                pending.push_back(&item);
+            }
+        }
+    }
+}
+
+// The log of privacy.feature, and the values its scenarios hide.
+constexpr std::string_view PRIVACY_LOG =
+    "2026-12-02T10:00:00Z dn228 sshd[4242]: accepted login for alice@example.org from 10.0.0.7 session "
+    "123e4567-e89b-12d3-a456-426614174000\n"
+    "2026-12-02T10:00:05Z dn229 sshd[4243]: accepted login for bob@example.org from 10.0.0.8 session "
+    "223e4567-e89b-12d3-a456-426614174001\n"
+    "disk sda is healthy\n";
+constexpr std::array<std::string_view, 8> PRIVACY_SECRETS{"dn228",       "10.0.0.7", "123e4567", "alice",
+                                                          "example.org", "bob",      "10.0.0.8", "dn229"};
+
+// The text after `<line>:` of each row of a text block, in order. Header lines are skipped.
+auto TextRows(const std::string &block) -> std::vector<std::string>
+{
+    std::vector<std::string> rows;
+    std::size_t start = 0;
+    while (start <= block.size())
+    {
+        const std::size_t end = std::min(block.find('\n', start), block.size());
+        const std::string line = block.substr(start, end - start);
+        if (!line.starts_with("== "))
+        {
+            rows.push_back(line.substr(line.find(':') + 1));
+        }
+        start = end + 1;
+    }
+    return rows;
+}
 
 } // namespace
 
@@ -122,53 +228,93 @@ TEST_CASE("the host offers overview, grep, and search with object schemas", "[mc
     CHECK(tools[0].name == "overview");
     CHECK(tools[1].name == "grep");
     CHECK(tools[2].name == "search");
-    for (const nesso::cli::McpToolSpec &tool : tools)
+    const std::vector<std::vector<std::string>> properties{
+        {"files", "top_k", "by", "max_bytes", "json_field", "privacy"},
+        {"query", "files", "top_k", "mode", "group", "json_field", "privacy", "format"},
+        {"query", "index", "top_k", "mode", "group", "privacy", "format"}};
+    for (std::size_t tool = 0; tool < tools.size(); ++tool)
     {
-        CHECK_FALSE(tool.title.empty());
-        CHECK_FALSE(tool.description.empty());
-        const Json schema = Json::parse(tool.input_schema);
+        CHECK_FALSE(tools[tool].description.empty());
+        const nlohmann::ordered_json schema = nlohmann::ordered_json::parse(tools[tool].input_schema);
         CHECK(schema["type"] == "object");
-        CHECK(schema["additionalProperties"] == false);
-        for (const Json &required : schema["required"])
+        std::vector<std::string> names;
+        for (const auto &member : schema["properties"].items())
+        {
+            names.push_back(member.key());
+        }
+        CHECK(names == properties[tool]);
+        for (const auto &required : schema["required"])
         {
             CHECK(schema["properties"].contains(required.get<std::string>()));
         }
+        CHECK(schema["properties"]["privacy"]["type"] == "boolean");
+        CHECK(schema["properties"]["privacy"]["default"] == true);
     }
     CHECK(Json::parse(tools[0].input_schema)["required"] == Json::parse(R"(["files"])"));
     CHECK(Json::parse(tools[1].input_schema)["required"] == Json::parse(R"(["query","files"])"));
     CHECK(Json::parse(tools[2].input_schema)["required"] == Json::parse(R"(["query","index"])"));
-    for (const nesso::cli::McpToolSpec &tool : tools)
-    {
-        const Json properties = Json::parse(tool.input_schema)["properties"];
-        CHECK(properties["privacy"]["type"] == "boolean");
-        CHECK(properties["privacy"]["default"] == true);
-        CHECK(properties["reveal_values"]["type"] == "boolean");
-        CHECK(properties["reveal_values"]["default"] == false);
-    }
+    CHECK(Json::parse(tools[1].input_schema)["properties"]["top_k"]["default"] == 5);
+    CHECK(Json::parse(tools[2].input_schema)["properties"]["top_k"]["default"] == 5);
     const Fixture shown{false};
     for (const nesso::cli::McpToolSpec &tool : shown.host.Tools())
     {
         CHECK(Json::parse(tool.input_schema)["properties"]["privacy"]["default"] == false);
     }
 }
-
 TEST_CASE("the overview schema states its defaults and its byte budget", "[mcp_tools]")
 {
     const Fixture fixture;
     const nesso::cli::McpToolSpec &overview = fixture.host.Tools().front();
     const Json properties = Json::parse(overview.input_schema)["properties"];
     CHECK(properties["top_k"]["default"] == 10);
-    CHECK(properties["top_k"]["minimum"] == 1);
     CHECK(properties["max_bytes"]["type"] == "integer");
     CHECK(properties["max_bytes"]["default"] == 8192);
-    CHECK(properties["max_bytes"]["minimum"] == 512);
-    CHECK(properties["max_bytes"]["maximum"] == 65536);
+    CHECK(properties["max_bytes"]["description"] == "Size cap, 512 to 65536.");
     CHECK(properties["by"]["enum"] == Json::parse(R"(["rare","new"])"));
     CHECK_FALSE(properties.contains("query"));
-    CHECK(overview.description.contains("record overview"));
-    CHECK_FALSE(overview.description.contains("event_type"));
+    CHECK_FALSE(properties.contains("format"));
+    CHECK(overview.description.contains("first and last position"));
+    CHECK(overview.description.contains("max_bytes"));
 }
 
+TEST_CASE("the tool list is at most 2,500 bytes", "[mcp_tools][budget]")
+{
+    constexpr std::size_t budget = 2500;
+    for (const bool privacy_default : {true, false})
+    {
+        Fixture fixture{privacy_default};
+        const std::string listed = ListedTools(ToolsListLine(fixture.host));
+        CHECK(listed.size() <= budget);
+    }
+}
+
+TEST_CASE("the tool list is pinned", "[mcp_tools][budget]")
+{
+    Fixture fixture;
+    const std::string line = ToolsListLine(fixture.host);
+    CHECK(ListedTools(line) == LISTED_TOOLS);
+    CHECK(line == TOOLS_LIST_LINE);
+    CHECK(LISTED_TOOLS.size() == 2474);
+
+    Fixture shown{false};
+    const std::string shown_line = ToolsListLine(shown.host);
+    CHECK(ListedTools(shown_line) == WithPrivacyOff(LISTED_TOOLS));
+    CHECK(shown_line == WithPrivacyOff(TOOLS_LIST_LINE));
+    CHECK(WithPrivacyOff(LISTED_TOOLS).size() == 2477);
+}
+
+TEST_CASE("the schemas have no title, additionalProperties, minimum, maximum, or minItems", "[mcp_tools][budget]")
+{
+    Fixture fixture;
+    const std::string line = ToolsListLine(fixture.host);
+    std::vector<std::string> keys;
+    CollectKeys(Json::parse(line), keys);
+    for (const char *dropped :
+         {"title", "additionalProperties", "minimum", "maximum", "minItems", "minLength", "oneOf"})
+    {
+        CHECK(std::ranges::find(keys, dropped) == keys.end());
+    }
+}
 TEST_CASE("an unlisted tool is an error outcome", "[mcp_tools]")
 {
     Fixture fixture;
@@ -187,11 +333,10 @@ TEST_CASE("overview returns one compact object, not the --json rows", "[mcp_tool
     CHECK_FALSE(outcome.is_error);
     REQUIRE(outcome.rows.size() == 1);
     CHECK(outcome.rows[0] ==
-          R"({"schema_version":2,"record":"overview","by":"rare","lines":4,"types":2,"rows":[)"
-          R"({"rank":1,"count":1,"first_seen":1,"last_seen":1,"source":)" +
-              Quoted(log) + R"(,"kind":"line","line":1,"text":"kernel panic"},)" +
-              R"({"rank":2,"count":3,"first_seen":2,"last_seen":4,"source":)" + Quoted(log) +
-              R"(,"kind":"line","line":2,"text":"disk <*> is healthy"}],"omitted":0,"truncated":false})");
+          R"({"schema_version":2,"record":"overview","by":"rare","lines":4,"types":2,"source":)" + Quoted(log) +
+              R"(,"rows":[{"rank":1,"count":1,"first_seen":1,"last_seen":1,"line":1,"text":"kernel panic"},)"
+              R"({"rank":2,"count":3,"first_seen":2,"last_seen":4,"line":2,"text":"disk <*> is healthy"}],)"
+              R"("omitted":0,"truncated":false})");
 
     const auto expected =
         nesso::Overview(nesso::OverviewRequest{.files = {log}, .top_k = nesso::cli::DEFAULT_TOOL_OVERVIEW_TOP_K});
@@ -199,7 +344,20 @@ TEST_CASE("overview returns one compact object, not the --json rows", "[mcp_tool
     CHECK(outcome.rows[0] == nesso::cli::RenderOverviewJson(*expected, nesso::EventOrder::Rare, ValueDisplay::Masked,
                                                             nesso::cli::DEFAULT_OVERVIEW_MAX_BYTES));
     CHECK_FALSE(outcome.rows[0].contains("\"key\""));
+    CHECK_FALSE(outcome.rows[0].contains("\"kind\""));
     CHECK_FALSE(outcome.rows[0].contains("event_type"));
+
+    // Two files name the source on each row instead.
+    const std::string other = fixture.dir.Write("other.log", "kernel oops\n");
+    const auto both = fixture.Call("overview", R"({"files":[)" + Quoted(log) + "," + Quoted(other) + "]}");
+    REQUIRE(both.rows.size() == 1);
+    const Json object = Json::parse(both.rows[0]);
+    CHECK_FALSE(object.contains("source"));
+    for (const Json &row : object["rows"])
+    {
+        CHECK(row.contains("source"));
+        CHECK_FALSE(row.contains("kind"));
+    }
 }
 
 TEST_CASE("overview takes top_k, by, and json_field", "[mcp_tools]")
@@ -296,37 +454,6 @@ TEST_CASE("overview keeps its one object within max_bytes", "[mcp_tools]")
     }
 }
 
-TEST_CASE("overview filters by host, level, and service before it counts", "[mcp_tools]")
-{
-    Fixture fixture;
-    const std::string log = fixture.dir.Write("app.log", "2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda\n"
-                                                         "2026-11-23T10:00:01Z node2 4412 WARN disk slow on sdb\n"
-                                                         "2026-11-23T10:00:02Z node1 4413 INFO disk ok on sdc\n");
-    const std::string base = R"("privacy":false,"files":[)" + Quoted(log) + "]";
-
-    const auto warn = fixture.Call("overview", "{" + base + R"(,"level":"warn"})");
-    CHECK_FALSE(warn.is_error);
-    REQUIRE(warn.rows.size() == 1);
-    const Json object = Json::parse(warn.rows[0]);
-    CHECK(object["lines"] == 1);
-    CHECK(object["types"] == 1);
-    REQUIRE(object["rows"].size() == 1);
-    CHECK(object["rows"][0]["line"] == 2);
-    CHECK(object["rows"][0]["first_seen"] == 1);
-
-    const auto node1 = fixture.Call("overview", "{" + base + R"(,"host":["node1"],"level":["error","info"]})");
-    REQUIRE(node1.rows.size() == 1);
-    CHECK(Json::parse(node1.rows[0])["lines"] == 2);
-
-    const auto none = fixture.Call("overview", "{" + base + R"(,"host":"node1","level":"warn"})");
-    CHECK_FALSE(none.is_error);
-    CHECK(none.rows == std::vector<std::string>{"No matches. Filters kept 0 of 3 lines."});
-
-    const auto no_service = fixture.Call("overview", "{" + base + R"(,"service":"checkout"})");
-    CHECK_FALSE(no_service.is_error);
-    CHECK(no_service.rows == std::vector<std::string>{"No matches. Filters kept 0 of 3 lines."});
-}
-
 TEST_CASE("overview of input with no kept line is a tool failure with a reason", "[mcp_tools]")
 {
     Fixture fixture;
@@ -376,7 +503,7 @@ TEST_CASE("grep returns the match rows and honors mode, top_k, and group", "[mcp
         fixture.dir.Write("app.log", "payment timeout on node 1\npayment timeout on node 2\ndisk sda is healthy\n");
 
     const auto outcome = fixture.Call("grep", R"({"query":"payment timeout","files":[)" + Quoted(log) +
-                                                  R"(],"mode":"lexical","top_k":2})");
+                                                  R"(],"mode":"lexical","top_k":2,"format":"json"})");
     CHECK_FALSE(outcome.is_error);
 
     const auto expected = fixture.app.Grep(nesso::GrepRequest{
@@ -394,57 +521,163 @@ TEST_CASE("grep returns the match rows and honors mode, top_k, and group", "[mcp
     CHECK(row["mode"] == "lexical");
 
     const auto grouped = fixture.Call("grep", R"({"query":"payment timeout","files":[)" + Quoted(log) +
-                                                  R"(],"mode":"lexical","group":true})");
+                                                  R"(],"mode":"lexical","group":true,"format":"json"})");
     CHECK_FALSE(grouped.is_error);
     REQUIRE_FALSE(grouped.rows.empty());
     CHECK(Json::parse(grouped.rows[0])["occurrences"] == 2);
+
+    const auto text = fixture.Call("grep", R"({"query":"payment timeout","files":[)" + Quoted(log) +
+                                               R"(],"mode":"lexical","top_k":2})");
+    CHECK_FALSE(text.is_error);
+    CHECK(text.rows == std::vector<std::string>{nesso::cli::RenderCompactRows(*expected, false, ValueDisplay::Masked)});
+    CHECK(text.rows ==
+          std::vector<std::string>{"== " + log + "\n1:payment timeout on node <*>\n2:payment timeout on node <*>"});
+    CHECK(fixture
+              .Call("grep", R"({"query":"payment timeout","files":[)" + Quoted(log) +
+                                R"(],"mode":"lexical","top_k":2,"format":"text"})")
+              .rows == text.rows);
+
+    const auto grouped_text = fixture.Call("grep", R"({"query":"payment timeout","files":[)" + Quoted(log) +
+                                                       R"(],"mode":"lexical","group":true})");
+    REQUIRE(grouped_text.rows.size() == 1);
+    CHECK(grouped_text.rows[0].starts_with("== " + log + "\n1:payment timeout on node <*> x2"));
 }
 
-TEST_CASE("grep with trace returns trace_line rows", "[mcp_tools]")
+TEST_CASE("grep text rows name each source when it changes", "[mcp_tools]")
 {
     Fixture fixture;
-    const std::string first = fixture.dir.Write("svc-a.jsonl", OTEL_A);
-    const std::string second = fixture.dir.Write("svc-b.jsonl", OTEL_B);
-
-    const auto outcome = fixture.Call("grep", R"({"query":"payment timeout","files":[)" + Quoted(first) + "," +
-                                                  Quoted(second) + R"(],"mode":"lexical","trace":1})");
+    const std::string first = fixture.dir.Write("a.log", "payment timeout on node 1\ndisk sda is healthy\n");
+    const std::string second = fixture.dir.Write("b.log", "payment timeout waiting for the bank\n");
+    std::string arguments = R"({"query":"payment timeout","files":[)";
+    arguments += Quoted(first);
+    arguments += ',';
+    arguments += Quoted(second);
+    arguments += R"(],"mode":"lexical","top_k":2})";
+    const auto outcome = fixture.Call("grep", arguments);
     CHECK_FALSE(outcome.is_error);
-    REQUIRE(outcome.rows.size() == 3);
-    const std::vector<std::string> texts{"checkout started", "gateway received charge",
-                                         "payment timeout waiting for the bank"};
-    for (std::size_t index = 0; index < outcome.rows.size(); ++index)
-    {
-        const Json row = Json::parse(outcome.rows[index]);
-        CHECK(row["schema_version"] == 2);
-        CHECK(row["record"] == "trace_line");
-        CHECK(row["trace"] == 1);
-        CHECK(row["position"] == index + 1);
-        CHECK(row["text"] == texts[index]);
-        CHECK_FALSE(row.contains("trace_id"));
-        CHECK_FALSE(row.contains("span_id"));
-    }
-
-    const auto revealed =
-        fixture.Call("grep", R"({"query":"payment timeout","files":[)" + Quoted(first) + "," + Quoted(second) +
-                                 R"(],"mode":"lexical","trace":1,"reveal_values":true})");
-    CHECK_FALSE(revealed.is_error);
-    REQUIRE(revealed.rows.size() == 3);
-    for (const std::string &text : revealed.rows)
-    {
-        const Json row = Json::parse(text);
-        CHECK(row["trace_id"] == "4bf92f3577b34da6a3ce929d0e0e4736");
-        CHECK(row["span_id"] == "00f067aa0ba902b7");
-    }
+    REQUIRE(outcome.rows.size() == 1);
+    std::string expected = "== ";
+    expected += first;
+    expected += "\n1:payment timeout on node <*>\n== ";
+    expected += second;
+    expected += "\n1:payment timeout waiting for the bank";
+    CHECK(outcome.rows[0] == expected);
 }
 
-TEST_CASE("grep with trace and no trace id says so without failing", "[mcp_tools]")
+TEST_CASE("grep text rows print the json_field the call selects", "[mcp_tools]")
+{
+    Fixture fixture;
+    const std::string log =
+        fixture.dir.Write("rows.jsonl", "{\"msg\":\"payment timeout\",\"message\":\"other\"}\n{\"msg\":\"disk ok\"}\n");
+    const auto outcome = fixture.Call("grep", R"({"query":"payment timeout","files":[)" + Quoted(log) +
+                                                  R"(],"mode":"lexical","top_k":1,"json_field":"msg"})");
+    CHECK_FALSE(outcome.is_error);
+    CHECK(outcome.rows == std::vector<std::string>{"== " + log + "\n1:payment timeout"});
+}
+
+TEST_CASE("format chooses text or json rows and nothing else", "[mcp_tools]")
 {
     Fixture fixture;
     const std::string log = fixture.dir.Write("app.log", "payment timeout on node 1\n");
-    const auto outcome = fixture.Call("grep", R"({"query":"payment timeout","files":[)" + Quoted(log) +
-                                                  R"(],"mode":"lexical","trace":2})");
-    CHECK_FALSE(outcome.is_error);
-    CHECK(outcome.rows == std::vector<std::string>{"No hit has a trace_id to follow."});
+    const std::string corpus = fixture.dir.Path("corpus.nesso");
+    REQUIRE(fixture.app.Index(nesso::IndexRequest{.files = {log}, .output = corpus}));
+    const std::vector<std::pair<std::string, std::string>> calls{
+        {"grep", R"("query":"payment","mode":"lexical","files":[)" + Quoted(log) + "]"},
+        {"search", R"("query":"payment","mode":"lexical","index":)" + Quoted(corpus)}};
+    for (const std::pair<std::string, std::string> &call : calls)
+    {
+        for (const std::pair<std::string, std::string> &bad :
+             {std::pair<std::string, std::string>{R"("xml")", "format must be one of: text, json"},
+              {R"("")", "format must be a non-empty string"},
+              {"1", "format must be a non-empty string"},
+              {R"("TEXT")", "format must be one of: text, json"}})
+        {
+            const auto outcome = fixture.Call(call.first, "{" + call.second + R"(,"format":)" + bad.first + "}");
+            CHECK(outcome.is_error);
+            CHECK(outcome.rows == std::vector<std::string>{bad.second});
+        }
+    }
+    const auto overview = fixture.Call("overview", R"({"files":[)" + Quoted(log) + R"(],"format":"json"})");
+    CHECK(overview.is_error);
+    CHECK(overview.rows == std::vector<std::string>{"unknown argument: format"});
+}
+
+TEST_CASE("results with no match are No matches. in both formats", "[mcp_tools]")
+{
+    for (const auto format : {nesso::cli::ResultFormat::Text, nesso::cli::ResultFormat::Json})
+    {
+        const auto empty =
+            nesso::cli::detail::OutcomeFromResults(nesso::TextResults{}, format, true, ValueDisplay::Masked);
+        CHECK_FALSE(empty.is_error);
+        CHECK(empty.rows == std::vector<std::string>{"No matches."});
+    }
+}
+
+TEST_CASE("every text row is the json row's text on one line", "[mcp_tools][privacy]")
+{
+    nesso::TextResults results;
+    results.matches.push_back(nesso::TextMatch{.source = "a.log",
+                                               .line = 1,
+                                               .score = 1.0F,
+                                               .text = "login alice@example.org\tfrom 10.0.0.7 \x1B[2J on dn228",
+                                               .array_element = false,
+                                               .occurrences = 3,
+                                               .mode = "lexical",
+                                               .dense = std::nullopt,
+                                               .lexical = 1.0F,
+                                               .trace_id = "4bf92f3577b34da6a3ce929d0e0e4736",
+                                               .span_id = "00f067aa0ba902b7"});
+    results.matches.push_back(nesso::TextMatch{.source = "b.log",
+                                               .line = 7,
+                                               .score = 0.5F,
+                                               .text = "bad \xFF byte\xC2\x85 for bob@example.org",
+                                               .array_element = true,
+                                               .occurrences = 1,
+                                               .mode = "lexical",
+                                               .dense = std::nullopt,
+                                               .lexical = 0.5F});
+    for (const ValueDisplay values : {ValueDisplay::Masked, ValueDisplay::Shown})
+    {
+        const auto json = nesso::cli::detail::OutcomeFromResults(results, nesso::cli::ResultFormat::Json, true, values);
+        const auto text = nesso::cli::detail::OutcomeFromResults(results, nesso::cli::ResultFormat::Text, true, values);
+        REQUIRE(json.rows.size() == 2);
+        REQUIRE(text.rows.size() == 1);
+        const std::vector<std::string> rows = TextRows(text.rows[0]);
+        REQUIRE(rows.size() == 2);
+        CHECK(rows[0] == nesso::cli::OneLine(Json::parse(json.rows[0])["text"].get<std::string>()) + " x3");
+        CHECK(rows[1] == nesso::cli::OneLine(Json::parse(json.rows[1])["text"].get<std::string>()));
+        for (std::size_t index = 0; index < json.rows.size(); ++index)
+        {
+            CHECK(json.rows[index] == nesso::cli::RenderMatchJson(results.matches[index], index + 1, values));
+        }
+        CHECK_FALSE(text.rows[0].contains("4bf92f3577b34da6a3ce929d0e0e4736"));
+        CHECK_FALSE(text.rows[0].contains("00f067aa0ba902b7"));
+    }
+}
+
+TEST_CASE("text rows hide the values of the privacy log unless privacy is false", "[mcp_tools][privacy]")
+{
+    Fixture fixture;
+    const std::string log = fixture.dir.Write("app.log", PRIVACY_LOG);
+    const std::string corpus = fixture.dir.Path("corpus.nesso");
+    REQUIRE(fixture.app.Index(nesso::IndexRequest{.files = {log}, .output = corpus}));
+    const std::vector<std::pair<std::string, std::string>> calls{
+        {"grep", R"("query":"accepted login","mode":"lexical","top_k":3,"files":[)" + Quoted(log) + "]"},
+        {"search", R"("query":"accepted login","mode":"lexical","top_k":3,"index":)" + Quoted(corpus)}};
+    for (const std::pair<std::string, std::string> &call : calls)
+    {
+        const auto masked = fixture.Call(call.first, "{" + call.second + "}");
+        CHECK_FALSE(masked.is_error);
+        REQUIRE(masked.rows.size() == 1);
+        CHECK(masked.rows[0].contains("accepted login for <*> from <*> session <*>"));
+        const auto shown = fixture.Call(call.first, "{" + call.second + R"(,"privacy":false})");
+        REQUIRE(shown.rows.size() == 1);
+        for (const std::string_view secret : PRIVACY_SECRETS)
+        {
+            CHECK_FALSE(masked.rows[0].contains(secret));
+            CHECK(shown.rows[0].contains(secret));
+        }
+    }
 }
 
 TEST_CASE("bad grep arguments are error outcomes that name the problem", "[mcp_tools]")
@@ -464,17 +697,9 @@ TEST_CASE("bad grep arguments are error outcomes that name the problem", "[mcp_t
     CHECK(first_row(R"({"query":7,"files":[)" + Quoted(log) + "]}") == "query is required and must be a string");
     CHECK(first_row("{" + base + R"(,"mode":"fuzzy"})") == "mode must be one of: auto, hybrid, dense, lexical");
     CHECK(first_row("{" + base + R"(,"group":"yes"})") == "group must be true or false");
-    CHECK(first_row("{" + base + R"(,"trace":0})") == "trace must be an integer from 1 to 1000");
-    CHECK(first_row("{" + base + R"(,"trace":1001})") == "trace must be an integer from 1 to 1000");
-    CHECK(first_row("{" + base + R"(,"trace":1,"top_k":3})") == "trace cannot be combined with top_k or group");
-    CHECK(first_row("{" + base + R"(,"trace":1,"group":true})") == "trace cannot be combined with top_k or group");
     CHECK(first_row("{" + base + R"(,"index":"x"})") == "unknown argument: index");
     CHECK(first_row("{" + base + R"(,"json_field":false})") == "json_field must be a non-empty string");
     CHECK(first_row(R"({"query":"q","files":["-"]})") == "files cannot be - : stdin carries the MCP messages");
-
-    // group:false next to trace is not a conflict.
-    const auto allowed = fixture.Call("grep", "{" + base + R"(,"trace":1,"group":false,"mode":"lexical"})");
-    CHECK_FALSE(allowed.is_error);
 }
 
 TEST_CASE("grep of input with no kept line is a tool failure with a reason", "[mcp_tools]")
@@ -495,7 +720,7 @@ TEST_CASE("search ranks a corpus that nesso index wrote", "[mcp_tools]")
     REQUIRE(fixture.app.Index(nesso::IndexRequest{.files = {log}, .output = corpus}));
 
     const auto outcome = fixture.Call("search", R"({"query":"payment timeout","index":)" + Quoted(corpus) +
-                                                    R"(,"mode":"lexical","top_k":1})");
+                                                    R"(,"mode":"lexical","top_k":1,"format":"json"})");
     CHECK_FALSE(outcome.is_error);
 
     const auto expected = fixture.app.Search(nesso::SearchRequest{
@@ -504,6 +729,12 @@ TEST_CASE("search ranks a corpus that nesso index wrote", "[mcp_tools]")
     REQUIRE(outcome.rows.size() == 1);
     CHECK(outcome.rows[0] == nesso::cli::RenderMatchJson(expected->matches[0], 1, ValueDisplay::Masked));
     CHECK(Json::parse(outcome.rows[0])["text"] == "payment timeout on node <*>");
+
+    const auto text = fixture.Call("search", R"({"query":"payment timeout","index":)" + Quoted(corpus) +
+                                                 R"(,"mode":"lexical","top_k":1})");
+    CHECK_FALSE(text.is_error);
+    CHECK(text.rows == std::vector<std::string>{nesso::cli::RenderCompactRows(*expected, false, ValueDisplay::Masked)});
+    CHECK(text.rows == std::vector<std::string>{"== " + log + "\n1:payment timeout on node <*>"});
 }
 
 TEST_CASE("search needs an existing corpus and valid arguments", "[mcp_tools]")
@@ -523,8 +754,6 @@ TEST_CASE("search needs an existing corpus and valid arguments", "[mcp_tools]")
     CHECK(first_row(R"({"query":"q","index":"/no/such/corpus.nesso"})") ==
           "index does not exist: /no/such/corpus.nesso");
     CHECK(first_row(R"({"query":"q","index":"c.nesso","files":["a"]})") == "unknown argument: files");
-    CHECK(first_row(R"({"query":"q","index":"c.nesso","trace":2,"top_k":2})") ==
-          "trace cannot be combined with top_k or group");
 
     // A file that is not a corpus fails inside nesso, as a tool failure.
     const auto corrupt = fixture.Call("search", R"({"query":"q","index":)" + Quoted(log) + "}");
@@ -532,109 +761,32 @@ TEST_CASE("search needs an existing corpus and valid arguments", "[mcp_tools]")
     CHECK_FALSE(corrupt.rows.empty());
 }
 
-TEST_CASE("every tool lists host, level, and service", "[mcp_tools]")
+TEST_CASE("dropped arguments are unknown on every tool", "[mcp_tools]")
 {
     Fixture fixture;
-    const auto &tools = fixture.host.Tools();
-    REQUIRE(tools.size() == 3);
-    for (const char *name : {"host", "level", "service"})
-    {
-        for (const std::size_t tool : {std::size_t{0}, std::size_t{1}, std::size_t{2}})
-        {
-            const Json properties = Json::parse(tools[tool].input_schema)["properties"];
-            REQUIRE(properties.contains(name));
-            const Json &schema = properties[name];
-            CHECK(schema["oneOf"][0]["type"] == "string");
-            CHECK(schema["oneOf"][0]["minLength"] == 1);
-            CHECK(schema["oneOf"][1]["type"] == "array");
-            CHECK(schema["oneOf"][1]["minItems"] == 1);
-            CHECK(schema["oneOf"][1]["items"]["minLength"] == 1);
-            CHECK(schema["description"].get<std::string>().starts_with("Experimental."));
-        }
-    }
-}
-
-TEST_CASE("grep filters by host, level, and service", "[mcp_tools]")
-{
-    Fixture fixture;
-    const std::string log = fixture.dir.Write("app.log", "2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda\n"
-                                                         "2026-11-23T10:00:01Z node2 4412 WARN disk slow on sdb\n"
-                                                         "2026-11-23T10:00:02Z node1 4413 INFO disk ok on sdc\n");
-    const std::string base = R"("query":"disk","mode":"lexical","privacy":false,"files":[)" + Quoted(log) + "]";
-
-    const auto one = fixture.Call("grep", "{" + base + R"(,"level":"error"})");
-    CHECK_FALSE(one.is_error);
-    REQUIRE(one.rows.size() == 1);
-    CHECK(Json::parse(one.rows[0])["line"] == 1);
-
-    const auto many = fixture.Call("grep", "{" + base + R"(,"level":["Error","warn"],"host":["node1","node2"]})");
-    CHECK_FALSE(many.is_error);
-    CHECK(many.rows.size() == 2);
-
-    const auto both = fixture.Call("grep", "{" + base + R"(,"host":"node1","level":"warn"})");
-    CHECK_FALSE(both.is_error);
-    CHECK(both.rows == std::vector<std::string>{"No matches. Filters kept 0 of 3 lines."});
-
-    const auto no_service = fixture.Call("grep", "{" + base + R"(,"service":["checkout"]})");
-    CHECK_FALSE(no_service.is_error);
-    CHECK(no_service.rows == std::vector<std::string>{"No matches. Filters kept 0 of 3 lines."});
-}
-
-TEST_CASE("search filters a corpus by level", "[mcp_tools]")
-{
-    Fixture fixture;
-    const std::string log = fixture.dir.Write("app.log", "2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda\n"
-                                                         "2026-11-23T10:00:01Z node2 4412 WARN disk slow on sdb\n");
+    const std::string log = fixture.dir.Write("app.log", "2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda\n");
     const std::string corpus = fixture.dir.Path("corpus.nesso");
     REQUIRE(fixture.app.Index(nesso::IndexRequest{.files = {log}, .output = corpus}));
-
-    const auto outcome = fixture.Call("search", R"({"query":"disk","index":)" + Quoted(corpus) +
-                                                    R"(,"mode":"lexical","privacy":false,"level":"warn"})");
-    CHECK_FALSE(outcome.is_error);
-    REQUIRE(outcome.rows.size() == 1);
-    CHECK(Json::parse(outcome.rows[0])["line"] == 2);
-}
-
-TEST_CASE("a filter argument must be a non-empty string or a non-empty array of them", "[mcp_tools]")
-{
-    Fixture fixture;
-    const std::string log = fixture.dir.Write("app.log", "payment timeout on node 1\n");
-    const std::string base = R"("query":"q","files":[)" + Quoted(log) + "]";
-    const auto first_row = [&](const std::string &tool, const std::string &arguments) -> std::string
+    const std::vector<std::pair<std::string, std::string>> calls{
+        {"overview", R"("files":[)" + Quoted(log) + "]"},
+        {"grep", R"("query":"disk","mode":"lexical","files":[)" + Quoted(log) + "]"},
+        {"search", R"("query":"disk","mode":"lexical","index":)" + Quoted(corpus)}};
+    const std::vector<std::pair<std::string, std::string>> dropped{{"trace", "1"},
+                                                                   {"reveal_values", "true"},
+                                                                   {"host", R"("node1")"},
+                                                                   {"level", R"(["error"])"},
+                                                                   {"service", R"("checkout")"}};
+    for (const std::pair<std::string, std::string> &call : calls)
     {
-        const auto outcome = fixture.Call(tool, arguments);
-        CHECK(outcome.is_error);
-        REQUIRE(outcome.rows.size() == 1);
-        return outcome.rows[0];
-    };
-    const std::vector<std::string> bad_values{R"("")",   "7",          "true",       "null",      "[]",
-                                              R"([""])", R"(["a",3])", R"([["a"]])", R"({"a":1})"};
-    for (const char *name : {"host", "level", "service"})
-    {
-        std::string expected{name};
-        expected += " must be a non-empty string or a non-empty array of them";
-        for (const std::string &bad : bad_values)
+        for (const std::pair<std::string, std::string> &argument : dropped)
         {
-            std::string arguments = "{";
-            arguments += base;
-            arguments += ",\"";
-            arguments += name;
-            arguments += "\":";
-            arguments += bad;
-            arguments += '}';
-            CHECK(first_row("grep", arguments) == expected);
+            const auto outcome =
+                fixture.Call(call.first, "{" + call.second + ",\"" + argument.first + "\":" + argument.second + "}");
+            CHECK(outcome.is_error);
+            CHECK(outcome.rows == std::vector<std::string>{"unknown argument: " + argument.first});
+            CHECK_FALSE(outcome.rows.front().contains("Filters kept"));
         }
     }
-    CHECK(first_row("search", R"({"query":"q","index":"c.nesso","level":""})") ==
-          "level must be a non-empty string or a non-empty array of them");
-    std::string overview_arguments = R"({"files":[)";
-    overview_arguments += Quoted(log);
-    overview_arguments += R"(],"level":[]})";
-    CHECK(first_row("overview", overview_arguments) == "level must be a non-empty string or a non-empty array of them");
-    std::string query_arguments = R"({"files":[)";
-    query_arguments += Quoted(log);
-    query_arguments += R"(],"query":"disk"})";
-    CHECK(first_row("overview", query_arguments) == "unknown argument: query");
 }
 
 static auto ErrorOf(nesso::ErrorKind kind, nesso::ErrorCause cause = nesso::ErrorCause::None) -> nesso::Error
@@ -680,18 +832,22 @@ TEST_CASE("no match is a result with its reason, and no kept line is a failure",
     CHECK(bare.rows.size() == 1);
 }
 
-TEST_CASE("results with no match or no trace give one reason block and no error", "[mcp_tools]")
+TEST_CASE("a no-match result is No matches. with no filter summary", "[mcp_tools]")
+{
+    nesso::Error filtered = ErrorOf(nesso::ErrorKind::NoMatches);
+    filtered.filter = nesso::FilterCounts{.active = true, .total = 3, .kept = 0, .unverified = 0};
+    const auto outcome = nesso::cli::detail::OutcomeFromError(filtered);
+    CHECK_FALSE(outcome.is_error);
+    CHECK(outcome.rows == std::vector<std::string>{"No matches."});
+}
+
+TEST_CASE("results with no match give one reason block and no error", "[mcp_tools]")
 {
     nesso::TextResults none;
-    const auto empty = nesso::cli::detail::OutcomeFromResults(none);
+    const auto empty =
+        nesso::cli::detail::OutcomeFromResults(none, nesso::cli::ResultFormat::Json, false, ValueDisplay::Shown);
     CHECK_FALSE(empty.is_error);
     CHECK(empty.rows == std::vector<std::string>{"No matches."});
-
-    nesso::TextResults untraced;
-    untraced.trace = nesso::TraceResults{};
-    const auto no_trace = nesso::cli::detail::OutcomeFromResults(untraced);
-    CHECK_FALSE(no_trace.is_error);
-    CHECK(no_trace.rows == std::vector<std::string>{"No hit has a trace_id to follow."});
 
     nesso::TextResults ranked;
     nesso::TextMatch match;
@@ -700,37 +856,13 @@ TEST_CASE("results with no match or no trace give one reason block and no error"
     match.score = 0.5F;
     match.text = "x";
     ranked.matches.push_back(match);
-    const auto rows = nesso::cli::detail::OutcomeFromResults(ranked);
+    const auto rows =
+        nesso::cli::detail::OutcomeFromResults(ranked, nesso::cli::ResultFormat::Json, false, ValueDisplay::Shown);
     CHECK_FALSE(rows.is_error);
     CHECK(rows.rows == std::vector<std::string>{nesso::cli::RenderMatchJson(ranked.matches[0], 1)});
-}
-
-TEST_CASE("search with trace follows the trace of a corpus that has trace ids", "[mcp_tools]")
-{
-    Fixture fixture;
-    const std::string first = fixture.dir.Write("svc-a.jsonl", OTEL_A);
-    const std::string second = fixture.dir.Write("svc-b.jsonl", OTEL_B);
-    const std::string corpus = fixture.dir.Path("traces.nesso");
-    REQUIRE(fixture.app.Index(nesso::IndexRequest{.files = {first, second}, .output = corpus}));
-
-    const auto outcome = fixture.Call("search", R"({"query":"payment timeout","index":)" + Quoted(corpus) +
-                                                    R"(,"mode":"lexical","trace":1})");
-    CHECK_FALSE(outcome.is_error);
-    REQUIRE(outcome.rows.size() == 3);
-    CHECK(Json::parse(outcome.rows[0])["record"] == "trace_line");
-}
-
-TEST_CASE("search with trace and no trace id says so without failing", "[mcp_tools]")
-{
-    Fixture fixture;
-    const std::string log = fixture.dir.Write("app.log", "payment timeout on node 1\ndisk sda is healthy\n");
-    const std::string corpus = fixture.dir.Path("plain.nesso");
-    REQUIRE(fixture.app.Index(nesso::IndexRequest{.files = {log}, .output = corpus}));
-
-    const auto outcome = fixture.Call("search", R"({"query":"payment timeout","index":)" + Quoted(corpus) +
-                                                    R"(,"mode":"lexical","trace":2})");
-    CHECK_FALSE(outcome.is_error);
-    CHECK(outcome.rows == std::vector<std::string>{"No hit has a trace_id to follow."});
+    const auto text =
+        nesso::cli::detail::OutcomeFromResults(ranked, nesso::cli::ResultFormat::Text, false, ValueDisplay::Shown);
+    CHECK(text.rows == std::vector<std::string>{"== app.log\n1:x"});
 }
 
 TEST_CASE("a deeply nested argument is an argument error, not a crash", "[mcp_tools]")
@@ -745,18 +877,12 @@ TEST_CASE("a deeply nested argument is an argument error, not a crash", "[mcp_to
     CHECK(outcome.rows[0] == "query is required and must be a string");
 }
 
-TEST_CASE("top_k is capped, and the schemas say so", "[mcp_tools]")
+TEST_CASE("top_k over the cap is an error result that names the range", "[mcp_tools]")
 {
     Fixture fixture;
     const std::string log = fixture.dir.Write("app.log", "payment timeout on node 1\ndisk sda is healthy\n");
     const std::string files = R"("files":[)" + Quoted(log) + "]";
     static_assert(nesso::cli::MAX_TOOL_TOP_K == 1000);
-
-    for (const nesso::cli::McpToolSpec &tool : fixture.host.Tools())
-    {
-        const Json properties = Json::parse(tool.input_schema)["properties"];
-        CHECK(properties["top_k"]["maximum"] == nesso::cli::MAX_TOOL_TOP_K);
-    }
 
     const auto at_cap = fixture.Call("overview", "{" + files + R"(,"top_k":1000})");
     CHECK_FALSE(at_cap.is_error);
@@ -780,8 +906,7 @@ TEST_CASE("top_k is capped, and the schemas say so", "[mcp_tools]")
     const auto huge = fixture.Call("overview", "{" + files + R"(,"top_k":18446744073709551615})");
     CHECK(huge.is_error);
 }
-
-TEST_CASE("privacy is on by default and each call can turn it off or reveal values", "[mcp_tools][privacy]")
+TEST_CASE("privacy is on by default and each call can turn it off", "[mcp_tools][privacy]")
 {
     Fixture fixture;
     const std::string log = fixture.dir.Write("app.log", "login alice@example.org from 10.0.0.7 on dn228\n"
@@ -808,26 +933,28 @@ TEST_CASE("privacy is on by default and each call can turn it off or reveal valu
     REQUIRE(expected->rows.size() == 2);
     CHECK(masked.rows[0] == nesso::cli::RenderOverviewJson(*expected, nesso::EventOrder::Rare, ValueDisplay::Masked,
                                                            nesso::cli::DEFAULT_OVERVIEW_MAX_BYTES));
-    for (const std::string &arguments :
-         {"{" + files + R"(,"privacy":false})", "{" + files + R"(,"privacy":true,"reveal_values":true})",
-          "{" + files + R"(,"reveal_values":true})"})
-    {
-        const auto shown = fixture.Call("overview", arguments);
-        CHECK_FALSE(shown.is_error);
-        REQUIRE(shown.rows.size() == 1);
-        CHECK(shown.rows[0] == nesso::cli::RenderOverviewJson(*expected, nesso::EventOrder::Rare, ValueDisplay::Shown,
-                                                              nesso::cli::DEFAULT_OVERVIEW_MAX_BYTES));
-        CHECK(shown.rows[0].contains("login alice@example.org from 10.0.0.7 on dn228"));
-    }
+    const auto shown = fixture.Call("overview", "{" + files + R"(,"privacy":false})");
+    CHECK_FALSE(shown.is_error);
+    REQUIRE(shown.rows.size() == 1);
+    CHECK(shown.rows[0] == nesso::cli::RenderOverviewJson(*expected, nesso::EventOrder::Rare, ValueDisplay::Shown,
+                                                          nesso::cli::DEFAULT_OVERVIEW_MAX_BYTES));
+    CHECK(shown.rows[0].contains("login alice@example.org from 10.0.0.7 on dn228"));
 
-    const auto grep = fixture.Call("grep", R"({"query":"login",)" + files + R"(,"mode":"lexical"})");
+    const auto grep = fixture.Call("grep", R"({"query":"login",)" + files + R"(,"mode":"lexical","format":"json"})");
     CHECK_FALSE(grep.is_error);
     REQUIRE_FALSE(grep.rows.empty());
     CHECK(Json::parse(grep.rows[0])["text"] == "login <*> from <*> on <*>");
     const auto grep_shown =
-        fixture.Call("grep", R"({"query":"login",)" + files + R"(,"mode":"lexical","privacy":false})");
+        fixture.Call("grep", R"({"query":"login",)" + files + R"(,"mode":"lexical","privacy":false,"format":"json"})");
     REQUIRE_FALSE(grep_shown.rows.empty());
     CHECK(Json::parse(grep_shown.rows[0])["text"] == "login alice@example.org from 10.0.0.7 on dn228");
+
+    const auto grep_text = fixture.Call("grep", R"({"query":"login",)" + files + R"(,"mode":"lexical","top_k":1})");
+    CHECK(grep_text.rows == std::vector<std::string>{"== " + log + "\n1:login <*> from <*> on <*>"});
+    const auto grep_text_shown =
+        fixture.Call("grep", R"({"query":"login",)" + files + R"(,"mode":"lexical","top_k":1,"privacy":false})");
+    CHECK(grep_text_shown.rows ==
+          std::vector<std::string>{"== " + log + "\n1:login alice@example.org from 10.0.0.7 on dn228"});
 }
 
 TEST_CASE("a host started with --no-privacy shows values unless a call asks for privacy", "[mcp_tools][privacy]")
@@ -843,7 +970,7 @@ TEST_CASE("a host started with --no-privacy shows values unless a call asks for 
     CHECK(Json::parse(masked.rows[0])["rows"][0]["text"] == "disk <*> is full");
     const auto refused = fixture.Call("overview", "{" + files + R"(,"reveal_values":true})");
     CHECK(refused.is_error);
-    CHECK(refused.rows == std::vector<std::string>{"reveal_values requires privacy"});
+    CHECK(refused.rows == std::vector<std::string>{"unknown argument: reveal_values"});
 }
 
 TEST_CASE("bad privacy arguments are error outcomes on every tool", "[mcp_tools][privacy]")
@@ -866,9 +993,9 @@ TEST_CASE("bad privacy arguments are error outcomes on every tool", "[mcp_tools]
             REQUIRE(outcome.rows.size() == 1);
             return outcome.rows[0];
         };
-        CHECK(first_row("{" + base + R"(,"privacy":false,"reveal_values":true})") == "reveal_values requires privacy");
+        CHECK(first_row("{" + base + R"(,"privacy":false,"reveal_values":true})") == "unknown argument: reveal_values");
         CHECK(first_row("{" + base + R"(,"privacy":"no"})") == "privacy must be true or false");
-        CHECK(first_row("{" + base + R"(,"reveal_values":1})") == "reveal_values must be true or false");
+        CHECK(first_row("{" + base + R"(,"reveal_values":1})") == "unknown argument: reveal_values");
         CHECK(first_row("{" + base + R"(,"reveal":true})") == "unknown argument: reveal");
     }
 }
@@ -887,10 +1014,14 @@ TEST_CASE("masked results leave out ids and mask the text", "[mcp_tools][privacy
                                               .lexical = std::nullopt,
                                               .trace_id = "4bf92f3577b34da6a3ce929d0e0e4736",
                                               .span_id = "00f067aa0ba902b7"});
-    const auto rows = nesso::cli::detail::OutcomeFromResults(ranked, ValueDisplay::Masked);
+    const auto rows =
+        nesso::cli::detail::OutcomeFromResults(ranked, nesso::cli::ResultFormat::Json, false, ValueDisplay::Masked);
     REQUIRE(rows.rows.size() == 1);
     const Json row = Json::parse(rows.rows[0]);
     CHECK(row["text"] == "user <*> at <*>");
     CHECK_FALSE(row.contains("trace_id"));
     CHECK_FALSE(row.contains("span_id"));
+    const auto text =
+        nesso::cli::detail::OutcomeFromResults(ranked, nesso::cli::ResultFormat::Text, false, ValueDisplay::Masked);
+    CHECK(text.rows == std::vector<std::string>{"== a.log\n1:user <*> at <*>"});
 }

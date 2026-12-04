@@ -65,11 +65,11 @@ A text row cites the type's first line and its line count: `SOURCE:line N (COUNT
 
 `nesso mcp` lets an agent client call `overview`, `grep`, and `search` as tools over the [Model Context Protocol](https://modelcontextprotocol.io/specification/2025-11-25). The client starts `nesso mcp` as a subprocess and talks to it on stdin and stdout. There is no daemon, no port, no network listener, and no HTTP. It is offline like every other command.
 
-**Experimental.** The tool names, their arguments, and the shape of their results may change in a later minor release. The stable command-line contract of [ADR 0009](adr/0009-command-line-contract-and-json-lines.md) does not cover them yet. The rows inside a `grep` or `search` result are the `--json` rows of the command. `overview` returns one compact object instead ([ADR 0021](adr/0021-compact-overview-for-mcp.md)). Both carry `schema_version` 2.
+**Experimental.** The tool names, their arguments, and the shape of their results may change in a later minor release. The stable command-line contract of [ADR 0009](adr/0009-command-line-contract-and-json-lines.md) does not cover them yet. A `grep` or `search` result is one compact text block, or with `"format": "json"` the `--json` rows of the command. `overview` returns one compact object ([ADR 0021](adr/0021-compact-overview-for-mcp.md)). The JSON rows and the object carry `schema_version` 2. [ADR 0022](adr/0022-slim-the-mcp-tool-surface.md) records why the tools are this small.
 
 `nesso mcp` takes only process-level options: `--model-dir` and `--threads`, with the same defaults, `NESSO_MODEL_DIR`, and `NESSO_THREADS` as the other commands, and `--no-privacy`. It takes no query and no input files; the model loads on the first `grep` or `search` call, and `overview` never loads it. Any other option or argument exits 2.
 
-Tool results are in [privacy mode](#privacy-mode) by default: rows carry masked templates, not variable values, and no `trace_id` or `span_id`. A call passes `"reveal_values": true` to get the values, or `"privacy": false` to turn the mode off. `nesso mcp --no-privacy` makes `privacy` false for every call that does not pass it.
+Tool results are in [privacy mode](#privacy-mode) by default: rows carry masked templates, not variable values, and no `trace_id` or `span_id`. A call passes `"privacy": false` to get the values. `nesso mcp --no-privacy` makes `privacy` false for every call that does not pass it.
 
 ### Client configuration
 
@@ -106,23 +106,33 @@ A relative path in a tool call resolves against the working directory the client
 
 ### Tools
 
-A `grep` or `search` result is a list of text blocks, one per row, each exactly a line of the command's `--json` output. An `overview` result is one text block, the compact object below. A call that ranks nothing (no match, no line that passes the filters, or no hit with a `trace_id`) is not an error: its one block gives the reason. Input with no kept line is an error result (`isError: true`), with its reason as the one block.
+A `grep` or `search` result is one text block in the compact format below. With `"format": "json"` it is instead a list of text blocks, one per row, each exactly a line of the command's `--json` output. An `overview` result is one text block, the compact object below. A call that ranks nothing is not an error: its one block reads `No matches.` Input with no kept line is an error result (`isError: true`), with its reason as the one block.
 
-| Tool | Arguments | Rows |
+| Tool | Arguments | Result |
 | --- | --- | --- |
-| `overview` | `files` (required, array), `top_k` (10), `by` (`rare` or `new`), `max_bytes` (8192, from 512 to 65536), `json_field`, `host`, `level`, `service` (experimental, a string or an array of strings), `privacy`, `reveal_values` | one `overview` object |
-| `grep` | `query` and `files` (required), `top_k` (5), `mode` (`auto`, `hybrid`, `dense`, `lexical`), `group`, `json_field`, `trace` (1 to 1000), `host`, `level`, `service` (experimental, a string or an array of strings), `privacy`, `reveal_values` | match records, as `grep --json`; `trace_line` records with `trace` |
-| `search` | `query` and `index` (required), `top_k` (5), `mode`, `group`, `trace`, `host`, `level`, `service` (experimental), `privacy`, `reveal_values` | as `grep` |
+| `overview` | `files` (required, array), `top_k` (10), `by` (`rare` or `new`), `max_bytes` (8192, from 512 to 65536), `json_field`, `privacy` | one `overview` object |
+| `grep` | `query` and `files` (required), `top_k` (5), `mode` (`auto`, `hybrid`, `dense`, `lexical`), `group`, `json_field`, `privacy`, `format` (`text` or `json`) | one text block; with `format: json`, match records as `grep --json` |
+| `search` | `query` and `index` (required), `top_k` (5), `mode`, `group`, `privacy`, `format` | as `grep` |
 
-The `overview` object is one line of JSON. Keys, in order: `schema_version` (2), `record` (`overview`), `by` (`rare` or `new`), `lines` (kept lines that pass the filters), `types` (their distinct event types), `rows`, `omitted` (`types` minus the number of rows), and `truncated`. Each row has, in order: `rank`, `count`, `first_seen`, `last_seen`, `source`, `kind`, `line`, and `text`. `first_seen` and `last_seen` are 1-based positions among the counted lines, in input order, not timestamps. `text` is the type's first line, masked with privacy as on `overview --privacy`; there is no `key`. Invalid UTF-8 becomes U+FFFD. `overview --json` on the command line still prints its `event_type` records with default `-k` 20.
+The text block lists the rows in rank order. It starts with a header line `== <source>`, and a new header line comes whenever the next row has another source, so a call on one file names it once, and a call whose ranks alternate between two files names them again each time. Each row is `<line>:<text>`, with ` x<N>` appended when `group` is true and the group has N > 1 lines. `<line>` is the line number, or the element number in a JSON array: there is no `kind`. `<text>` is the `text` the `--json` row prints, masked with privacy; then each control character (C0, DEL, C1), U+2028, and U+2029 becomes a space and invalid UTF-8 becomes U+FFFD, so every row is one line. A source gets the same replacements. A header starts with `== ` and a row with digits and `:`, so a line whose text starts with `== ` prints as `5:== ...`. Lines are joined by `\n`, with no final newline. Rows carry no rank, score, mode, `occurrences`, `trace_id`, or `span_id`; pass `"format": "json"` to get them. With `json_field`, `grep` prints that field as `<text>`, as on the command line.
 
-`max_bytes` caps the UTF-8 size of that object, not of the JSON-RPC message around it, which escapes it again. Rows are added in rank order. When the next row would pass the cap, its `text` is cut on a code point boundary, never inside an escape, to the longest prefix that fits and is shorter than the whole text. If the row does not fit even with an empty `text`, it is left out. Either way no later row is added and `truncated` is true. A row cut by `top_k` only adds to `omitted`. The same files and arguments return the same bytes.
+```text
+== /srv/logs/app.log
+12:payment timeout on node <*> x4
+3:payment retry scheduled
+== /srv/logs/db.log
+7:connection reset by peer
+```
 
-`host`, `level`, and `service` select lines as the [flags of the same name](#filter-by-field-experimental) do. On `overview` they apply before a line is counted, so `lines`, `types`, counts, and positions are over the lines that pass. Each takes one non-empty string or a non-empty array of non-empty strings (alternatives); a wrong type or an empty string is an error result. When no line passes, the one block reads `No matches. Filters kept 0 of 12 lines.` Privacy mode does not change which lines pass, and it adds no field value to a row.
+The `overview` object is one line of JSON. Keys, in order: `schema_version` (2), `record` (`overview`), `by` (`rare` or `new`), `lines` (kept lines), `types` (their distinct event types), `source` when every row has the same source, `rows`, `omitted` (`types` minus the number of rows), and `truncated`. Each row has, in order: `rank`, `count`, `first_seen`, `last_seen`, `source` (only when the rows have different sources), `line`, and `text`. Whether the source is shared is decided over every ranked row, printed or not, and when there is no row there is no `source`. `first_seen` and `last_seen` are 1-based positions among the counted lines, in input order, not timestamps. `text` is the type's first line, masked with privacy as on `overview --privacy`; there is no `kind` and no `key`. Invalid UTF-8 becomes U+FFFD. `overview --json` on the command line still prints its `event_type` records with default `-k` 20.
 
-`privacy` (boolean) defaults to true, or to false under `nesso mcp --no-privacy`, and the `inputSchema` default says which. With privacy, rows are those of `--privacy`. `reveal_values` (boolean, default false) returns the rows of `--privacy --reveal-values`, which are the rows without privacy; `reveal_values: true` with privacy off is an error result (`reveal_values requires privacy`).
+`max_bytes` caps the UTF-8 size of that object, not of the JSON-RPC message around it, which escapes it again. Rows are added in rank order. When the next row would pass the cap, its `text` is cut on a code point boundary, never inside an escape, to the longest prefix that fits and is shorter than the whole text. If the row does not fit even with an empty `text`, it is left out. Either way no later row is added and `truncated` is true. A shared `source` counts toward the first row, and is left out with it. A row cut by `top_k` only adds to `omitted`. The same files and arguments return the same bytes.
 
-Argument names are the flag names with `_` for `-`. `top_k` is at most 1000 rows (a larger value is an error result), which the CLI `-k` does not limit. `trace` follows at most 1000 hits, but returns every line of each trace. `trace` cannot be combined with `top_k` or `group`, as for `--trace`. `-` (stdin) is not accepted as a file, because stdin carries the protocol. Archive limits keep their defaults. An unknown argument is an error result.
+`privacy` (boolean) defaults to true, or to false under `nesso mcp --no-privacy`, and the `inputSchema` default says which. With privacy, rows are those of `--privacy`; with `privacy: false` they are the rows without it.
+
+Argument names are the flag names with `_` for `-`. `top_k` is at most 1000 rows (a larger value is the error result `top_k must be an integer from 1 to 1000`), which the CLI `-k` does not limit. `-` (stdin) is not accepted as a file, because stdin carries the protocol. Archive limits keep their defaults. An unknown argument is the error result `unknown argument: <key>`. That includes `trace`, `host`, `level`, `service`, and `reveal_values`: for those, run `nesso grep` or `nesso search` with `--trace`, `--host`, `--level`, `--service`, or `--privacy --reveal-values`.
+
+`tools/list` describes each tool in one or two sentences. The schemas name the arguments and their defaults and leave out `title`, `additionalProperties`, and the `minimum`, `maximum`, and `minItems` that the server checks itself and names in its error result. The `name`, `description`, and `inputSchema` of the three tools come to at most 2,500 bytes of compact JSON together (2,470 bytes, or 2,473 under `--no-privacy`), and a unit test keeps that budget, because a client resends the list with every request. Each entry also carries its `annotations` (read-only, not destructive, idempotent, closed world), about 100 bytes each, which the budget does not count.
 
 Every tool is read-only: it reads the files it is given and writes nothing. There is no `index` tool. `search` needs a corpus that you wrote before, with `nesso index -o corpus.nesso FILES`. The server is not sandboxed: a tool call can read any file the user running it can read, so rely on your client's tool approval.
 
@@ -248,7 +258,7 @@ nesso reads OpenTelemetry, container, and journald exports. Export-and-search co
 
 ## Filter by field (experimental)
 
-`grep` and `search` take `--host`, `--level`, and `--service`, and rank only the lines that match. **Experimental.** The flag names and the matching rules may change before the command-line contract is frozen in a later minor release, and [ADR 0009](adr/0009-command-line-contract-and-json-lines.md) does not cover them yet. The `overview` and `index` commands do not take them (exit 2); the `overview` [MCP tool](#tools) does. Time filters do not exist.
+`grep` and `search` take `--host`, `--level`, and `--service`, and rank only the lines that match. **Experimental.** The flag names and the matching rules may change before the command-line contract is frozen in a later minor release, and [ADR 0009](adr/0009-command-line-contract-and-json-lines.md) does not cover them yet. The `overview` and `index` commands do not take them (exit 2), and neither do the [MCP tools](#tools). Time filters do not exist.
 
 ```bash
 nesso grep "connection refused" app.log --level error

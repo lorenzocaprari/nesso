@@ -122,6 +122,36 @@ func TestContentBlocks(t *testing.T) {
 	}
 }
 
+func TestTextBlockLines(t *testing.T) {
+	b := ranWith(`{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"== app.log\n2:disk \"sda\" full x3"}],"isError":false}}` + "\n")
+	if err := b.blockHasLines("1", "1", "2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.blockHasLines("1", "1", "3"); err == nil {
+		t.Error("expected a line count mismatch")
+	}
+	if err := b.blockLineIs("1", "1", "1", "== app.log"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.blockLineIs("1", "1", "2", `2:disk \"sda\" full x3`); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"0", "3", "x"} {
+		if err := b.blockLineIs("1", "1", line, "== app.log"); err == nil {
+			t.Errorf("line %s: expected an error", line)
+		}
+	}
+	if err := b.blockLineIs("1", "1", "1", "== other.log"); err == nil {
+		t.Error("expected a text mismatch")
+	}
+	if err := b.blockHasLines("1", "2", "1"); err == nil {
+		t.Error("a missing block should fail")
+	}
+	if err := b.blockLineIs("1", "2", "1", "x"); err == nil {
+		t.Error("a missing block should fail")
+	}
+}
+
 func TestDecodeObjectRejectsTrailingData(t *testing.T) {
 	for _, line := range []string{`{"a":1} {"b":2}`, `{"a":1}x`, `{"a":1} 7`} {
 		if _, err := decodeObject(line); err == nil {

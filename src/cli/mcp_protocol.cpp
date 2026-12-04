@@ -98,7 +98,6 @@ static auto ToolJson(const McpToolSpec &spec) -> Json
     annotations["openWorldHint"] = false;
     Json tool = Json::object();
     tool["name"] = spec.name;
-    tool["title"] = spec.title;
     tool["description"] = spec.description;
     tool["inputSchema"] = std::move(schema);
     tool["annotations"] = std::move(annotations);

@@ -81,100 +81,20 @@ Feature: MCP server over stdio (experimental)
     And stdout line 2 has "result.tools.0.annotations.readOnlyHint" equal to "true"
     And stdout line 2 has "result.tools.1.inputSchema.required" equal to "[\"query\",\"files\"]"
     And stdout line 2 has "result.tools.2.inputSchema.required" equal to "[\"query\",\"index\"]"
-    And stdout line 2 has "result.tools.2.inputSchema.additionalProperties" equal to "false"
     And stdout line 2 has "result.tools.0.inputSchema.properties.privacy.default" equal to "true"
     And stdout line 2 has "result.tools.1.inputSchema.properties.privacy.default" equal to "true"
-    And stdout line 2 has "result.tools.2.inputSchema.properties.reveal_values.default" equal to "false"
     And stdout line 2 has "result.tools.0.inputSchema.properties.top_k.default" equal to "10"
     And stdout line 2 has "result.tools.0.inputSchema.properties.max_bytes.default" equal to "8192"
-    And stdout line 2 has "result.tools.0.inputSchema.properties.max_bytes.minimum" equal to "512"
-    And stdout line 2 has "result.tools.0.inputSchema.properties.max_bytes.maximum" equal to "65536"
-
-  Scenario: tools/list shows the experimental filter arguments of every tool
-    Given stdin is:
-      """
-      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
-      {"jsonrpc":"2.0","id":2,"method":"tools/list"}
-      """
-    When I run nesso with arguments mcp
-    Then the exit code is 0
-    And stdout line 2 has "result.tools.1.inputSchema.properties.host.oneOf.0.type" equal to "string"
-    And stdout line 2 has "result.tools.1.inputSchema.properties.level.oneOf.1.type" equal to "array"
-    And stdout line 2 has "result.tools.1.inputSchema.properties.service.oneOf.1.minItems" equal to "1"
-    And stdout line 2 has "result.tools.2.inputSchema.properties.host.oneOf.0.type" equal to "string"
-    And stdout line 2 has "result.tools.2.inputSchema.properties.level.oneOf.1.items.minLength" equal to "1"
-    And stdout line 2 has "result.tools.1.inputSchema.properties.level.description" equal to "Experimental. Only lines whose level is this string, or one of these strings, ignoring ASCII case. No aliases: WARN does not match WARNING. A line without a level is left out."
-    And stdout line 2 has "result.tools.0.inputSchema.properties.host.oneOf.0.type" equal to "string"
-    And stdout line 2 has "result.tools.0.inputSchema.properties.level.oneOf.1.type" equal to "array"
-    And stdout line 2 has "result.tools.0.inputSchema.properties.service.oneOf.1.minItems" equal to "1"
-
-  Scenario: grep takes host, level, and service as a string or an array
-    Given a file "app.log" with:
-      """
-      2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda
-      2026-11-23T10:00:01Z node2 4412 WARN disk slow on sdb
-      2026-11-23T10:00:02Z node1 4413 INFO disk ok on sdc
-      """
-    And stdin is:
-      """
-      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
-      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"grep","arguments":{"query":"disk","files":["app.log"],"mode":"lexical","level":["error","warn"]}}}
-      {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"grep","arguments":{"query":"disk","files":["app.log"],"mode":"lexical","host":"node1","level":"info","privacy":false}}}
-      {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"grep","arguments":{"query":"disk","files":["app.log"],"mode":"lexical","host":"NODE1"}}}
-      """
-    When I run nesso with arguments mcp
-    Then the exit code is 0
-    And every stdout line is a JSON-RPC message
-    And stdout line 2 has "result.isError" equal to "false"
-    And stdout line 2 has 2 content blocks
-    And stdout line 3 has 1 content blocks
-    And stdout line 3 content block 1 contains "disk ok on sdc"
-    And stdout line 4 has "result.isError" equal to "false"
-    And stdout line 4 has 1 content blocks
-    And stdout line 4 content block 1 is:
-      """
-      No matches. Filters kept 0 of 3 lines.
-      """
-
-  Scenario: search takes the filter arguments, and bad values are error results
-    Given a file "app.log" with:
-      """
-      2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda
-      2026-11-23T10:00:01Z node2 4412 WARN disk slow on sdb
-      """
-    When I run nesso with arguments index -o corpus.nesso app.log
-    Then the exit code is 0
-    Given stdin is:
-      """
-      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
-      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search","arguments":{"query":"disk","index":"corpus.nesso","mode":"lexical","level":"warn","privacy":false}}}
-      {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"grep","arguments":{"query":"disk","files":["app.log"],"level":""}}}
-      {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"grep","arguments":{"query":"disk","files":["app.log"],"host":7}}}
-      {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"search","arguments":{"query":"disk","index":"corpus.nesso","service":[]}}}
-      {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"overview","arguments":{"files":["app.log"],"query":"disk"}}}
-      {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"overview","arguments":{"files":["app.log"],"service":[]}}}
-      """
-    When I run nesso with arguments mcp
-    Then the exit code is 0
-    And stdout line 2 has 1 content blocks
-    And stdout line 2 content block 1 contains "disk slow on sdb"
-    And stdout line 3 has "result.isError" equal to "true"
-    And stdout line 3 content block 1 is:
-      """
-      level must be a non-empty string or a non-empty array of them
-      """
-    And stdout line 4 has "result.isError" equal to "true"
-    And stdout line 5 has "result.isError" equal to "true"
-    And stdout line 6 has "result.isError" equal to "true"
-    And stdout line 6 content block 1 is:
-      """
-      unknown argument: query
-      """
-    And stdout line 7 has "result.isError" equal to "true"
-    And stdout line 7 content block 1 is:
-      """
-      service must be a non-empty string or a non-empty array of them
-      """
+    And stdout line 2 has "result.tools.1.inputSchema.properties.top_k.default" equal to "5"
+    And stdout line 2 has "result.tools.1.inputSchema.properties.format.enum" equal to "[\"text\",\"json\"]"
+    And stdout line 2 has "result.tools.2.inputSchema.properties.format.enum" equal to "[\"text\",\"json\"]"
+    And stdout does not contain "\"title\""
+    And stdout does not contain "\"additionalProperties\""
+    And stdout does not contain "\"minimum\""
+    And stdout does not contain "\"maximum\""
+    And stdout does not contain "\"trace\""
+    And stdout does not contain "\"reveal_values\""
+    And stdout does not contain "\"level\""
 
   Scenario: overview runs as a tool without a model
     Given a directory "empty-models"
@@ -197,7 +117,7 @@ Feature: MCP server over stdio (experimental)
     And stdout line 2 has 1 content blocks
     And stdout line 2 content block 1 is:
       """
-      {"schema_version":2,"record":"overview","by":"rare","lines":3,"types":2,"rows":[{"rank":1,"count":1,"first_seen":2,"last_seen":2,"source":"app.log","kind":"line","line":2,"text":"kernel panic on <*>"},{"rank":2,"count":2,"first_seen":1,"last_seen":3,"source":"app.log","kind":"line","line":1,"text":"disk sda is healthy"}],"omitted":0,"truncated":false}
+      {"schema_version":2,"record":"overview","by":"rare","lines":3,"types":2,"source":"app.log","rows":[{"rank":1,"count":1,"first_seen":2,"last_seen":2,"line":2,"text":"kernel panic on <*>"},{"rank":2,"count":2,"first_seen":1,"last_seen":3,"line":1,"text":"disk sda is healthy"}],"omitted":0,"truncated":false}
       """
     And stderr is empty
 
@@ -218,7 +138,7 @@ Feature: MCP server over stdio (experimental)
     And stdout line 2 has 1 content blocks
     And stdout line 2 content block 1 is:
       """
-      {"schema_version":2,"record":"overview","by":"new","lines":3,"types":2,"rows":[{"rank":1,"count":1,"first_seen":2,"last_seen":2,"source":"app.log","kind":"line","line":2,"text":"kernel panic on <*>"}],"omitted":1,"truncated":false}
+      {"schema_version":2,"record":"overview","by":"new","lines":3,"types":2,"source":"app.log","rows":[{"rank":1,"count":1,"first_seen":2,"last_seen":2,"line":2,"text":"kernel panic on <*>"}],"omitted":1,"truncated":false}
       """
 
   Scenario: overview lists 10 types by default and stays within max_bytes
@@ -254,13 +174,13 @@ Feature: MCP server over stdio (experimental)
     Then the exit code is 0
     And every stdout line is a JSON-RPC message
     And stdout line 2 has 1 content blocks
-    And stdout line 2 content block 1 contains "\"rows\":[{\"rank\":1,\"count\":1,\"first_seen\":12,\"last_seen\":12,\"source\":\"app.log\",\"kind\":\"line\",\"line\":12,\"text\":\"mu event\"}"
+    And stdout line 2 content block 1 contains "\"types\":12,\"source\":\"app.log\",\"rows\":[{\"rank\":1,\"count\":1,\"first_seen\":12,\"last_seen\":12,\"line\":12,\"text\":\"mu event\"}"
     And stdout line 2 content block 1 contains "{\"rank\":10,"
     And stdout line 2 content block 1 does not contain "{\"rank\":11,"
     And stdout line 2 content block 1 contains "\"omitted\":2,\"truncated\":false}"
     And stdout line 3 has "result.isError" equal to "false"
     And stdout line 3 has 1 content blocks
-    And stdout line 3 content block 1 contains "\"rows\":[{\"rank\":1,\"count\":1,\"first_seen\":2,\"last_seen\":2,\"source\":\"wide.log\",\"kind\":\"line\",\"line\":2,\"text\":\"second wide line yyy"
+    And stdout line 3 content block 1 contains "\"source\":\"wide.log\",\"rows\":[{\"rank\":1,\"count\":1,\"first_seen\":2,\"last_seen\":2,\"line\":2,\"text\":\"second wide line yyy"
     And stdout line 3 content block 1 contains "\"omitted\":1,\"truncated\":true}"
     And stdout line 4 has "result.isError" equal to "true"
     And stdout line 4 content block 1 is:
@@ -273,37 +193,6 @@ Feature: MCP server over stdio (experimental)
       max_bytes must be an integer from 512 to 65536
       """
 
-  Scenario: overview takes host, level, and service, and counts only the lines that pass
-    Given a file "app.log" with:
-      """
-      2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda
-      2026-11-23T10:00:01Z node2 4412 WARN disk slow on sdb
-      2026-11-23T10:00:02Z node1 4413 ERROR disk full on sda
-      """
-    And stdin is:
-      """
-      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
-      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"overview","arguments":{"files":["app.log"],"level":"error","host":["node1","node3"]}}}
-      {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"overview","arguments":{"files":["app.log"],"level":"fatal"}}}
-      {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"overview","arguments":{"files":["app.log"],"service":"checkout"}}}
-      """
-    When I run nesso with arguments mcp
-    Then the exit code is 0
-    And every stdout line is a JSON-RPC message
-    And stdout line 2 has "result.isError" equal to "false"
-    And stdout line 2 has 1 content blocks
-    And stdout line 2 content block 1 contains "\"lines\":2,\"types\":1,\"rows\":[{\"rank\":1,\"count\":2,\"first_seen\":1,\"last_seen\":2,\"source\":\"app.log\",\"kind\":\"line\",\"line\":1,"
-    And stdout line 3 has "result.isError" equal to "false"
-    And stdout line 3 content block 1 is:
-      """
-      No matches. Filters kept 0 of 3 lines.
-      """
-    And stdout line 4 has "result.isError" equal to "false"
-    And stdout line 4 content block 1 is:
-      """
-      No matches. Filters kept 0 of 3 lines.
-      """
-
   Scenario: grep runs as a tool and returns schema_version 2 match rows
     Given a file "app.log" with:
       """
@@ -314,7 +203,7 @@ Feature: MCP server over stdio (experimental)
     And stdin is:
       """
       {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
-      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"grep","arguments":{"query":"payment timeout","files":["app.log"],"top_k":2,"mode":"lexical"}}}
+      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"grep","arguments":{"query":"payment timeout","files":["app.log"],"top_k":2,"mode":"lexical","format":"json"}}}
       """
     When I run nesso with arguments mcp
     Then the exit code is 0
@@ -340,7 +229,7 @@ Feature: MCP server over stdio (experimental)
     And stdin is:
       """
       {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
-      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search","arguments":{"query":"payment timeout","index":"corpus.nesso","top_k":1,"mode":"lexical"}}}
+      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search","arguments":{"query":"payment timeout","index":"corpus.nesso","top_k":1,"mode":"lexical","format":"json"}}}
       """
     When I run nesso with arguments mcp
     Then the exit code is 0
@@ -348,52 +237,6 @@ Feature: MCP server over stdio (experimental)
     And stdout line 2 has 1 content blocks
     And stdout line 2 content block 1 is a schema_version 2 match of rank 1
     And stdout line 2 content block 1 contains "\"text\":\"payment timeout waiting for the bank\""
-
-  Scenario: grep with trace returns the lines of the trace
-    Given a file "svc-a.jsonl" with:
-      """
-      {"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"checkout"}}]},"scopeLogs":[{"logRecords":[{"timeUnixNano":"100","traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7","body":{"stringValue":"checkout started"}},{"timeUnixNano":"300","traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7","body":{"stringValue":"payment timeout waiting for the bank"}},{"timeUnixNano":"400","body":{"stringValue":"heartbeat ok"}}]}]}]}
-      """
-    And a file "svc-b.jsonl" with:
-      """
-      {"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"gateway"}}]},"scopeLogs":[{"logRecords":[{"timeUnixNano":"200","traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7","body":{"stringValue":"gateway received charge"}},{"timeUnixNano":"500","traceId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","spanId":"00f067aa0ba902b7","body":{"stringValue":"inventory reserved"}}]}]}]}
-      """
-    And stdin is:
-      """
-      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
-      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"grep","arguments":{"query":"payment timeout","files":["svc-a.jsonl","svc-b.jsonl"],"mode":"lexical","trace":1}}}
-      """
-    When I run nesso with arguments mcp
-    Then the exit code is 0
-    And stdout line 2 has 3 content blocks
-    And stdout line 2 content block 1 contains "\"record\":\"trace_line\""
-    And stdout line 2 content block 1 contains "\"text\":\"checkout started\""
-    And stdout line 2 content block 2 contains "\"text\":\"gateway received charge\""
-    And stdout line 2 content block 3 contains "\"text\":\"payment timeout waiting for the bank\""
-
-  Scenario: following a trace when no hit has a trace id is a result with a reason
-    Given a file "app.log" with:
-      """
-      disk sda is healthy
-      payment timeout on node 1
-      """
-    When I run nesso with arguments index -o corpus.nesso app.log
-    Then the exit code is 0
-    And stdin is:
-      """
-      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
-      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"grep","arguments":{"query":"payment timeout","files":["app.log"],"mode":"lexical","trace":1}}}
-      {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search","arguments":{"query":"payment timeout","index":"corpus.nesso","mode":"lexical","trace":1}}}
-      """
-    When I run nesso with arguments mcp
-    Then the exit code is 0
-    And every stdout line is a JSON-RPC message
-    And stdout line 2 has "result.isError" equal to "false"
-    And stdout line 2 has 1 content blocks
-    And stdout line 2 content block 1 contains "No hit has a trace_id"
-    And stdout line 3 has "result.isError" equal to "false"
-    And stdout line 3 has 1 content blocks
-    And stdout line 3 content block 1 contains "No hit has a trace_id"
 
   Scenario: a tool that fails is a result with isError, and the server keeps going
     Given a file "app.log" with:
@@ -459,7 +302,7 @@ Feature: MCP server over stdio (experimental)
     And stdout line 3 has 1 content blocks
     And stdout line 3 content block 1 contains "\"lines\":2,\"types\":2,"
 
-  Scenario: top_k over the cap is an error result, and the cap itself is accepted
+  Scenario: top_k over the cap is an error result that names the range, and the cap itself is accepted
     Given a file "app.log" with:
       """
       disk sda is healthy
@@ -484,9 +327,9 @@ Feature: MCP server over stdio (experimental)
     And stdout line 3 has "result.content.0.text" equal to "top_k must be an integer from 1 to 1000"
     And stdout line 4 has "result.content.0.text" equal to "top_k must be an integer from 1 to 1000"
     And stdout line 5 has "result.content.0.text" equal to "top_k must be an integer from 1 to 1000"
-    And stdout line 6 has "result.tools.0.inputSchema.properties.top_k.maximum" equal to "1000"
-    And stdout line 6 has "result.tools.1.inputSchema.properties.top_k.maximum" equal to "1000"
-    And stdout line 6 has "result.tools.2.inputSchema.properties.top_k.maximum" equal to "1000"
+    And stdout line 6 has "result.tools.0.inputSchema.properties.top_k.default" equal to "10"
+    And stdout line 6 has "result.tools.1.inputSchema.properties.top_k.default" equal to "5"
+    And stdout does not contain "\"maximum\""
 
   Scenario: a model that cannot load is a tool error, not a dead server
     Given a directory "empty-models"
@@ -578,7 +421,7 @@ Feature: MCP server over stdio (experimental)
     And running nesso again prints the same stdout
     And running nesso with arguments mcp --threads 4 prints the same stdout
 
-  Scenario: tool results hide values by default, and a call can show them
+  Scenario: tool results hide values by default, and privacy false shows them
     Given a file "app.log" with:
       """
       login alice@example.org from 10.0.0.7 on dn228
@@ -588,10 +431,11 @@ Feature: MCP server over stdio (experimental)
       """
       {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
       {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"overview","arguments":{"files":["app.log"],"by":"new"}}}
-      {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"grep","arguments":{"query":"login","files":["app.log"],"mode":"lexical","top_k":1}}}
+      {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"grep","arguments":{"query":"login","files":["app.log"],"mode":"lexical","top_k":1,"format":"json"}}}
       {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"overview","arguments":{"files":["app.log"],"by":"new","privacy":false}}}
       {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"grep","arguments":{"query":"login","files":["app.log"],"mode":"lexical","top_k":1,"reveal_values":true}}}
       {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"grep","arguments":{"query":"login","files":["app.log"],"privacy":false,"reveal_values":true}}}
+      {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"grep","arguments":{"query":"login","files":["app.log"],"mode":"lexical","top_k":1,"privacy":false}}}
       """
     When I run nesso with arguments mcp
     Then the exit code is 0
@@ -602,12 +446,18 @@ Feature: MCP server over stdio (experimental)
     And stdout line 3 content block 1 contains "\"text\":\"login <*> from <*> on <*>\""
     And stdout line 4 has 1 content blocks
     And stdout line 4 content block 1 contains "\"text\":\"login alice@example.org from 10.0.0.7 on dn228\"}],\"omitted\":0,"
-    And stdout line 5 content block 1 contains "\"text\":\"login alice@example.org from 10.0.0.7 on dn228\""
+    And stdout line 5 has "result.isError" equal to "true"
+    And stdout line 5 content block 1 is:
+      """
+      unknown argument: reveal_values
+      """
     And stdout line 6 has "result.isError" equal to "true"
     And stdout line 6 content block 1 is:
       """
-      reveal_values requires privacy
+      unknown argument: reveal_values
       """
+    And stdout line 7 has "result.isError" equal to "false"
+    And stdout line 7 content block 1 contains "login alice@example.org from 10.0.0.7 on dn228"
     And stdout line 2 content block 1 does not contain "10.0.0.7"
     And stdout line 2 content block 1 does not contain "alice"
     And stdout line 2 content block 1 does not contain "dn228"
@@ -615,27 +465,6 @@ Feature: MCP server over stdio (experimental)
     And stdout line 3 content block 1 does not contain "alice"
     And stdout line 3 content block 1 does not contain "dn228"
     And stderr is empty
-
-  Scenario: trace rows leave out the trace and span ids unless values are revealed
-    Given a file "svc.jsonl" with:
-      """
-      {"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"checkout"}}]},"scopeLogs":[{"logRecords":[{"timeUnixNano":"100","traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7","body":{"stringValue":"checkout started"}},{"timeUnixNano":"300","traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7","body":{"stringValue":"payment timeout waiting for the bank"}}]}]}]}
-      """
-    And stdin is:
-      """
-      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
-      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"grep","arguments":{"query":"payment timeout","files":["svc.jsonl"],"mode":"lexical","trace":1}}}
-      {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"grep","arguments":{"query":"payment timeout","files":["svc.jsonl"],"mode":"lexical","trace":1,"reveal_values":true}}}
-      """
-    When I run nesso with arguments mcp
-    Then the exit code is 0
-    And stdout line 2 has 2 content blocks
-    And stdout line 2 content block 1 is:
-      """
-      {"schema_version":2,"record":"trace_line","trace":1,"rank":1,"position":1,"source":"svc.jsonl","kind":"element","line":1,"text":"checkout started"}
-      """
-    And stdout line 2 content block 2 does not contain "4bf92f3577b34da6a3ce929d0e0e4736"
-    And stdout line 3 content block 1 contains "\"trace_id\":\"4bf92f3577b34da6a3ce929d0e0e4736\",\"span_id\":\"00f067aa0ba902b7\""
 
   Scenario: a server started with --no-privacy shows values unless a call asks for privacy
     Given a file "app.log" with:
@@ -655,4 +484,187 @@ Feature: MCP server over stdio (experimental)
     And stdout line 2 content block 1 contains "\"text\":\"kernel panic on dn228\""
     And stdout line 3 content block 1 contains "\"text\":\"kernel panic on <*>\""
     And stdout line 4 has "result.isError" equal to "true"
+    And stdout line 4 content block 1 is:
+      """
+      unknown argument: reveal_values
+      """
     And stdout line 5 has "result.tools.0.inputSchema.properties.privacy.default" equal to "false"
+
+  Scenario: grep returns one text block with a source header
+    Given a file "app.log" with:
+      """
+      disk sda is healthy
+      payment timeout on node 1
+      payment timeout on node 2
+      """
+    And stdin is:
+      """
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"grep","arguments":{"query":"payment timeout","files":["app.log"],"top_k":2,"mode":"lexical"}}}
+      {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"grep","arguments":{"query":"payment timeout","files":["app.log"],"top_k":2,"mode":"lexical","format":"text"}}}
+      """
+    When I run nesso with arguments mcp
+    Then the exit code is 0
+    And every stdout line is a JSON-RPC message
+    And stdout line 2 has "result.isError" equal to "false"
+    And stdout line 2 has 1 content blocks
+    And stdout line 2 content block 1 is:
+      """
+      == app.log
+      2:payment timeout on node <*>
+      3:payment timeout on node <*>
+      """
+    And stdout line 2 content block 1 has 3 lines
+    And stdout line 2 content block 1 does not contain "\"score\""
+    And stdout line 3 content block 1 is:
+      """
+      == app.log
+      2:payment timeout on node <*>
+      3:payment timeout on node <*>
+      """
+
+  Scenario: two files repeat the header when the source changes
+    Given a file "a.log" with:
+      """
+      payment timeout
+      disk sda is healthy
+      payment timeout on the primary node of the cluster today
+      """
+    And a file "b.log" with:
+      """
+      payment timeout on node 1
+      disk sda is healthy
+      """
+    And stdin is:
+      """
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"grep","arguments":{"query":"payment timeout","files":["a.log","b.log"],"top_k":3,"mode":"lexical"}}}
+      """
+    When I run nesso with arguments mcp
+    Then the exit code is 0
+    And stdout line 2 has 1 content blocks
+    And stdout line 2 content block 1 is:
+      """
+      == a.log
+      1:payment timeout
+      == b.log
+      1:payment timeout on node <*>
+      == a.log
+      3:payment timeout on the primary node of the cluster today
+      """
+
+  Scenario: group appends xN to a group of more than one line
+    Given a file "app.log" with:
+      """
+      payment timeout on node 1
+      payment timeout on node 2
+      payment timeout on node 3
+      disk sda is healthy
+      payment retry scheduled
+      """
+    And stdin is:
+      """
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"grep","arguments":{"query":"payment timeout","files":["app.log"],"top_k":2,"mode":"lexical","group":true}}}
+      {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"grep","arguments":{"query":"payment timeout","files":["app.log"],"top_k":1,"mode":"lexical","group":true,"format":"json"}}}
+      """
+    When I run nesso with arguments mcp
+    Then the exit code is 0
+    And stdout line 2 content block 1 has 3 lines
+    And stdout line 2 content block 1 line 1 is "== app.log"
+    And stdout line 2 content block 1 line 2 is "1:payment timeout on node <*> x3"
+    And stdout line 2 content block 1 line 3 is "5:payment retry scheduled"
+    And stdout line 3 content block 1 is a schema_version 2 match of rank 1
+    And stdout line 3 content block 1 contains "\"occurrences\":3"
+
+  Scenario: a line with a tab and an escape prints as one row, and invalid UTF-8 prints U+FFFD
+    Given a file "odd.log" with hex:
+      """
+      70 61 79 6d 65 6e 74 09 74 69 6d 65 6f 75 74 1b 5b 32 4a 20 6e 6f 77 0a
+      62 61 64 20 ff 20 70 61 79 6d 65 6e 74 20 74 69 6d 65 6f 75 74 0a
+      64 69 73 6b 20 73 64 61 20 69 73 20 68 65 61 6c 74 68 79 0a
+      """
+    And stdin is:
+      """
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"grep","arguments":{"query":"payment timeout","files":["odd.log"],"top_k":2,"mode":"lexical"}}}
+      """
+    When I run nesso with arguments mcp
+    Then the exit code is 0
+    And every stdout line is a JSON-RPC message
+    And stdout line 2 content block 1 has 3 lines
+    And stdout line 2 content block 1 line 1 is "== odd.log"
+    And stdout line 2 content block 1 line 2 is "2:bad � payment timeout"
+    And stdout line 2 content block 1 line 3 is "1:payment timeout [2J now"
+
+  Scenario: text rows hide values by default, and privacy false shows them
+    Given a file "app.log" with:
+      """
+      2026-12-02T10:00:00Z dn228 sshd[4242]: accepted login for alice@example.org from 10.0.0.7 session 123e4567-e89b-12d3-a456-426614174000
+      2026-12-02T10:00:05Z dn229 sshd[4243]: accepted login for bob@example.org from 10.0.0.8 session 223e4567-e89b-12d3-a456-426614174001
+      disk sda is healthy
+      """
+    When I run nesso with arguments index -o corpus.nesso app.log
+    Then the exit code is 0
+    Given stdin is:
+      """
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"grep","arguments":{"query":"accepted login","files":["app.log"],"top_k":2,"mode":"lexical"}}}
+      {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search","arguments":{"query":"accepted login","index":"corpus.nesso","top_k":2,"mode":"lexical"}}}
+      {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"grep","arguments":{"query":"accepted login","files":["app.log"],"top_k":2,"mode":"lexical","privacy":false}}}
+      """
+    When I run nesso with arguments mcp
+    Then the exit code is 0
+    And stdout line 2 content block 1 is:
+      """
+      == app.log
+      1:<*> <*> sshd[<*>]: accepted login for <*> from <*> session <*>
+      2:<*> <*> sshd[<*>]: accepted login for <*> from <*> session <*>
+      """
+    And stdout line 3 content block 1 is:
+      """
+      == app.log
+      1:<*> <*> sshd[<*>]: accepted login for <*> from <*> session <*>
+      2:<*> <*> sshd[<*>]: accepted login for <*> from <*> session <*>
+      """
+    And stdout line 2 content block 1 does not contain "dn228"
+    And stdout line 2 content block 1 does not contain "10.0.0.7"
+    And stdout line 2 content block 1 does not contain "123e4567"
+    And stdout line 2 content block 1 does not contain "alice"
+    And stdout line 2 content block 1 does not contain "example.org"
+    And stdout line 2 content block 1 does not contain "bob"
+    And stdout line 2 content block 1 does not contain "10.0.0.8"
+    And stdout line 2 content block 1 does not contain "dn229"
+    And stdout line 4 content block 1 contains "alice@example.org from 10.0.0.7 session 123e4567"
+    And stdout line 4 content block 1 contains "dn229 sshd[4243]: accepted login for bob@example.org from 10.0.0.8"
+
+  Scenario: format json on search returns the schema_version 2 rows
+    Given a file "app.log" with:
+      """
+      disk sda is healthy
+      payment timeout waiting for the bank
+      """
+    When I run nesso with arguments index -o corpus.nesso app.log
+    Then the exit code is 0
+    Given stdin is:
+      """
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search","arguments":{"query":"payment timeout","index":"corpus.nesso","top_k":1,"mode":"lexical"}}}
+      {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search","arguments":{"query":"payment timeout","index":"corpus.nesso","top_k":1,"mode":"lexical","format":"json"}}}
+      {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"search","arguments":{"query":"payment timeout","index":"corpus.nesso","format":"xml"}}}
+      {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"overview","arguments":{"files":["app.log"],"format":"json"}}}
+      """
+    When I run nesso with arguments mcp
+    Then the exit code is 0
+    And stdout line 2 content block 1 is:
+      """
+      == app.log
+      2:payment timeout waiting for the bank
+      """
+    And stdout line 3 has 1 content blocks
+    And stdout line 3 content block 1 is a schema_version 2 match of rank 1
+    And stdout line 3 content block 1 contains "\"text\":\"payment timeout waiting for the bank\""
+    And stdout line 4 has "result.isError" equal to "true"
+    And stdout line 4 has "result.content.0.text" equal to "format must be one of: text, json"
+    And stdout line 5 has "result.isError" equal to "true"
+    And stdout line 5 has "result.content.0.text" equal to "unknown argument: format"

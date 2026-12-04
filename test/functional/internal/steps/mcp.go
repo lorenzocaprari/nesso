@@ -235,6 +235,42 @@ func (b *bindings) blockOmits(number, position, fragment string) error {
 	return nil
 }
 
+// blockLines splits content block `position` of stdout line `number` on '\n'.
+// A compact text block has no final newline.
+func (b *bindings) blockLines(number, position string) ([]string, error) {
+	text, err := b.block(number, position)
+	if err != nil {
+		return nil, err
+	}
+	return strings.Split(text, "\n"), nil
+}
+
+func (b *bindings) blockHasLines(number, position, count string) error {
+	lines, err := b.blockLines(number, position)
+	if err != nil {
+		return err
+	}
+	if want, convErr := strconv.Atoi(count); convErr != nil || len(lines) != want {
+		return fmt.Errorf("stdout line %s content block %s has %d lines, want %s:\n%s", number, position, len(lines), count, strings.Join(lines, "\n"))
+	}
+	return nil
+}
+
+func (b *bindings) blockLineIs(number, position, line, want string) error {
+	lines, err := b.blockLines(number, position)
+	if err != nil {
+		return err
+	}
+	index, err := strconv.Atoi(line)
+	if err != nil || index < 1 || index > len(lines) {
+		return fmt.Errorf("stdout line %s content block %s has no line %s:\n%s", number, position, line, strings.Join(lines, "\n"))
+	}
+	if want = phrase(want); lines[index-1] != want {
+		return fmt.Errorf("stdout line %s content block %s line %s is %q, want %q", number, position, line, lines[index-1], want)
+	}
+	return nil
+}
+
 func (b *bindings) blockIs(number, position string, content *godog.DocString) error {
 	text, err := b.block(number, position)
 	if err != nil {

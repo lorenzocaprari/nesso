@@ -11,8 +11,15 @@ target_link_libraries(
   PUBLIC nlohmann_json::nlohmann_json
   PRIVATE nesso_options)
 
-add_library(nesso_cli cli.cpp cli_parser.cpp live_view.cpp mcp_tools.cpp
-                      render_json.cpp render_text.cpp)
+add_library(
+  nesso_cli
+  cli.cpp
+  cli_parser.cpp
+  live_view.cpp
+  mcp_render.cpp
+  mcp_tools.cpp
+  render_json.cpp
+  render_text.cpp)
 target_include_directories(
   nesso_cli
   PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"

@@ -35,8 +35,8 @@ class StubHost final : public nesso::cli::McpToolHost
 {
   public:
     StubHost()
-        : tools_{{.name = "echo", .title = "Echo", .description = "Echo.", .input_schema = "{\"type\":\"object\"}"},
-                 {.name = "bad", .title = "Bad", .description = "Bad schema.", .input_schema = "{"}}
+        : tools_{{.name = "echo", .description = "Echo.", .input_schema = "{\"type\":\"object\"}"},
+                 {.name = "bad", .description = "Bad schema.", .input_schema = "{"}}
     {
     }
 
