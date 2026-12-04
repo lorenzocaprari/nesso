@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <catch2/catch_all.hpp>
+#include <nesso/field_filter.hpp>
 #include <nesso/nesso.hpp>
 #include <nesso/overview.hpp>
 
@@ -125,7 +126,8 @@ auto Request(std::vector<std::filesystem::path> files) -> nesso::OverviewRequest
                                   .json_field = "message",
                                   .order = nesso::EventOrder::Rare,
                                   .archive_limits = {},
-                                  .max_types = nesso::DEFAULT_MAX_EVENT_TYPES};
+                                  .max_types = nesso::DEFAULT_MAX_EVENT_TYPES,
+                                  .filter = {}};
 }
 
 auto Texts(const nesso::OverviewResults &results) -> std::vector<std::string>
@@ -340,4 +342,92 @@ TEST_CASE("overview fails past max_types", "[overview]")
     const auto fits = nesso::Overview(request);
     REQUIRE(fits);
     CHECK(fits->types == 4);
+}
+
+TEST_CASE("overview counts only the lines a field filter keeps", "[overview][filter]")
+{
+    const TempDir dir{"nesso_overview_filter"};
+    const auto log = dir.Path() / "app.log";
+    WriteFile(log, "2026-11-23T10:00:00Z node1 4411 ERROR disk 1 full on sda\n"
+                   "2026-11-23T10:00:01Z node2 4412 WARN disk slow on sdb\n"
+                   "2026-11-23T10:00:02Z node1 4413 ERROR disk 2 full on sda\n"
+                   "2026-11-23T10:00:03Z node2 4414 ERROR kernel panic\n");
+
+    nesso::OverviewRequest request = Request({log});
+    request.filter.level = {"Error"};
+    const auto errors = nesso::Overview(request);
+    REQUIRE(errors);
+    CHECK(errors->lines == 3);
+    CHECK(errors->types == 2);
+    REQUIRE(errors->rows.size() == 2);
+    // Ordinals are over the lines that pass: the WARN line has none.
+    CHECK(errors->rows[0].line == 4);
+    CHECK(errors->rows[0].first_seen == 3);
+    CHECK(errors->rows[1].count == 2);
+    CHECK(errors->rows[1].line == 1);
+    CHECK(errors->rows[1].first_seen == 1);
+    CHECK(errors->rows[1].last_seen == 2);
+
+    request.filter.host = {"node1"};
+    const auto node1 = nesso::Overview(request);
+    REQUIRE(node1);
+    CHECK(node1->lines == 2);
+    CHECK(node1->types == 1);
+
+    // Hosts match byte for byte.
+    request.filter = {.host = {"NODE1"}, .level = {}, .service = {}};
+    const auto none = nesso::Overview(request);
+    REQUIRE_FALSE(none);
+    CHECK(none.error().kind == nesso::ErrorKind::NoMatches);
+    CHECK(none.error().filter.active);
+    CHECK(none.error().filter.total == 4);
+    CHECK(none.error().filter.kept == 0);
+    CHECK(nesso::FormatFilterSummary(none.error().filter) == "Filters kept 0 of 4 lines.");
+
+    // A plain line has no service.
+    request.filter = {.host = {}, .level = {}, .service = {"checkout"}};
+    const auto no_service = nesso::Overview(request);
+    REQUIRE_FALSE(no_service);
+    CHECK(no_service.error().kind == nesso::ErrorKind::NoMatches);
+}
+
+TEST_CASE("overview reads a filtered field from a JSON record", "[overview][filter]")
+{
+    const TempDir dir{"nesso_overview_filter_json"};
+    const auto rows = dir.Path() / "rows.jsonl";
+    WriteFile(rows, "{\"message\":\"disk full\",\"host\":\"web-1\"}\n"
+                    "{\"message\":\"disk slow\",\"host\":\"web-2\"}\n"
+                    "{\"message\":\"no host here\"}\n");
+
+    nesso::OverviewRequest request = Request({rows});
+    request.filter.host = {"web-2", "web-1"};
+    const auto results = nesso::Overview(request);
+    REQUIRE(results);
+    CHECK(results->lines == 2);
+    REQUIRE(results->rows.size() == 2);
+    CHECK(results->rows[0].text == "disk slow");
+    CHECK(results->rows[1].text == "disk full");
+}
+
+TEST_CASE("an empty input keeps its own error when a filter is set", "[overview][filter]")
+{
+    const TempDir dir{"nesso_overview_filter_empty"};
+    const auto empty = dir.Path() / "empty.log";
+    WriteFile(empty, "");
+    const auto blank = dir.Path() / "blank.log";
+    WriteFile(blank, "\n   \n");
+
+    nesso::OverviewRequest request = Request({empty});
+    request.filter.level = {"error"};
+    const auto nothing = nesso::Overview(request);
+    REQUIRE_FALSE(nothing);
+    CHECK(nothing.error().kind == nesso::ErrorKind::EmptyInput);
+    CHECK(nothing.error().cause == nesso::ErrorCause::EmptyFile);
+    CHECK_FALSE(nothing.error().filter.active);
+
+    request.files = {empty, blank};
+    const auto skipped = nesso::Overview(request);
+    REQUIRE_FALSE(skipped);
+    CHECK(skipped.error().kind == nesso::ErrorKind::EmptyInput);
+    CHECK(skipped.error().cause == nesso::ErrorCause::NothingIndexable);
 }

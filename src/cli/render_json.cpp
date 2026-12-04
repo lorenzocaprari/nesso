@@ -11,8 +11,10 @@
 #include <memory>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
 #include <charconv>
+#include <cstdint>
 #include <format>
 #include <optional>
 #include <string>
@@ -177,6 +179,102 @@ auto RenderEventTypeJson(const OverviewResults &results, const EventTypeRow &row
     out.append(",\"types\":");
     out.append(std::format("{}", results.types));
     out.push_back('}');
+    return out;
+}
+
+// The text of a compact row before escaping: masked or as stored, with invalid
+// UTF-8 replaced as `DumpString` does, so it can be cut on any code point.
+static auto CompactText(std::string_view text, ValueDisplay values) -> std::string
+{
+    return nlohmann::json::parse(DumpText(text, values)).get<std::string>();
+}
+
+// Bytes of the UTF-8 sequence `lead` starts. `CompactText` is valid UTF-8.
+static auto SequenceLength(unsigned char lead) -> std::size_t
+{
+    if (lead < 0x80U)
+    {
+        return 1;
+    }
+    if (lead < 0xE0U)
+    {
+        return 2;
+    }
+    return lead < 0xF0U ? 3 : 4;
+}
+
+// The longest prefix of valid UTF-8 `text` whose escaped JSON string body is at
+// most `room` bytes. Each code point is escaped on its own, so the sizes add up.
+static auto FittingPrefix(std::string_view text, std::size_t room) -> std::string_view
+{
+    std::size_t end = 0;
+    std::size_t used = 0;
+    while (end < text.size())
+    {
+        const std::size_t length = std::min(SequenceLength(static_cast<unsigned char>(text[end])), text.size() - end);
+        const std::size_t escaped = DumpString(text.substr(end, length)).size() - 2;
+        if (used + escaped > room)
+        {
+            break;
+        }
+        used += escaped;
+        end += length;
+    }
+    return text.substr(0, end);
+}
+
+// One compact row. `quoted_text` is the JSON string of its text.
+static auto CompactRow(const EventTypeRow &row, std::size_t rank, std::string_view quoted_text) -> std::string
+{
+    return std::format(R"({{"rank":{},"count":{},"first_seen":{},"last_seen":{},"source":{},"kind":"{}","line":{},)"
+                       R"("text":{}}})",
+                       rank, row.count, row.first_seen, row.last_seen, DumpString(row.source),
+                       row.array_element ? "element" : "line", row.line, quoted_text);
+}
+
+static auto OverviewTail(std::uint64_t omitted, bool truncated) -> std::string
+{
+    return std::format(R"(],"omitted":{},"truncated":{}}})", omitted, truncated);
+}
+
+auto RenderOverviewJson(const OverviewResults &results, EventOrder order, ValueDisplay values, std::size_t max_bytes)
+    -> std::string
+{
+    std::string out =
+        std::format(R"({{"schema_version":{},"record":"overview","by":"{}","lines":{},"types":{},"rows":[)",
+                    SCHEMA_VERSION, order == EventOrder::New ? "new" : "rare", results.lines, results.types);
+    std::size_t printed = 0;
+    bool truncated = false;
+    for (const EventTypeRow &row : results.rows)
+    {
+        const std::string_view separator = printed == 0 ? "" : ",";
+        const std::uint64_t omitted = results.types - (printed + 1);
+        const std::string text = CompactText(row.text, values);
+        const std::string quoted = DumpString(text);
+        const std::string whole = CompactRow(row, printed + 1, quoted);
+        if (out.size() + separator.size() + whole.size() + OverviewTail(omitted, false).size() <= max_bytes)
+        {
+            out.append(separator);
+            out.append(whole);
+            ++printed;
+            continue;
+        }
+        truncated = true;
+        const std::size_t fixed = out.size() + separator.size() + CompactRow(row, printed + 1, R"("")").size() +
+                                  OverviewTail(omitted, true).size();
+        // The cut text is shorter than the whole one, so an empty text is
+        // never kept as if it were cut.
+        const std::size_t escaped = quoted.size() - 2;
+        if (fixed <= max_bytes && escaped > 0)
+        {
+            out.append(separator);
+            out.append(CompactRow(row, printed + 1,
+                                  DumpString(FittingPrefix(text, std::min(max_bytes - fixed, escaped - 1)))));
+            ++printed;
+        }
+        break;
+    }
+    out.append(OverviewTail(results.types - printed, truncated));
     return out;
 }
 

@@ -20,10 +20,22 @@ namespace nesso::cli
 /// Most rows `top_k` can ask a tool call for. The schemas say the same number.
 inline constexpr std::size_t MAX_TOOL_TOP_K = 1000;
 
+/// `top_k` of an `overview` call that does not pass it. The command's `-k`
+/// default stays `DEFAULT_OVERVIEW_TOP_K`.
+inline constexpr std::size_t DEFAULT_TOOL_OVERVIEW_TOP_K = 10;
+
+/// `max_bytes` of an `overview` call: the default and the accepted range.
+inline constexpr std::size_t DEFAULT_OVERVIEW_MAX_BYTES = 8192;
+inline constexpr std::size_t MIN_OVERVIEW_MAX_BYTES = 512;
+inline constexpr std::size_t MAX_OVERVIEW_MAX_BYTES = 65536;
+
 /// The tools `overview`, `grep`, and `search`, in that order. Each wraps the
-/// command of the same name and returns its `--json` rows, one text block per
-/// row. They read local files and write nothing: there is no `index` tool, so
-/// a corpus for `search` comes from `nesso index`.
+/// command of the same name. `grep` and `search` return the command's `--json`
+/// rows, one text block per row. `overview` returns one text block, the
+/// compact object of `RenderOverviewJson` (record `overview`), capped at
+/// `max_bytes`; it takes the `host`, `level`, and `service` filters of `grep`.
+/// They read local files and write nothing: there is no `index` tool, so a
+/// corpus for `search` comes from `nesso index`.
 ///
 /// Argument names are the flag names with `_` for `-`. A bad argument is an
 /// error outcome, not a throw. The `-` input of the commands is refused,
