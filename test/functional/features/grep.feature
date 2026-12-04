@@ -819,3 +819,28 @@ Feature: grep
     When I run nesso with arguments grep "disk" {dir}/app.log --mode lexical
     Then the exit code is 0
     And stderr does not contain "Filters"
+
+  Scenario: grep and search --json rows keep their bytes
+    Given a file "app.log" with:
+      """
+      disk sda is healthy
+      payment timeout on node 1
+      payment declined for user 42
+      payment timeout waiting for the bank
+      """
+    When I run nesso with arguments grep "payment timeout" {dir}/app.log --mode lexical --json -k 2
+    Then the exit code is 0
+    And stdout is:
+      """
+      {"schema_version":2,"rank":1,"source":"{dir}/app.log","kind":"line","line":2,"score":1.0498221,"text":"payment timeout on node 1","occurrences":1,"mode":"lexical","dense":null,"lexical":1.0498221}
+      {"schema_version":2,"rank":2,"source":"{dir}/app.log","kind":"line","line":4,"score":0.96313953,"text":"payment timeout waiting for the bank","occurrences":1,"mode":"lexical","dense":null,"lexical":0.96313953}
+      """
+    When I run nesso with arguments index -o {dir}/corpus.nesso {dir}/app.log
+    Then the exit code is 0
+    When I run nesso with arguments search "payment timeout" -i {dir}/corpus.nesso --mode lexical --json -k 2
+    Then the exit code is 0
+    And stdout is:
+      """
+      {"schema_version":2,"rank":1,"source":"{dir}/app.log","kind":"line","line":2,"score":1.0498221,"text":"payment timeout on node 1","occurrences":1,"mode":"lexical","dense":null,"lexical":1.0498221}
+      {"schema_version":2,"rank":2,"source":"{dir}/app.log","kind":"line","line":4,"score":0.96313953,"text":"payment timeout waiting for the bank","occurrences":1,"mode":"lexical","dense":null,"lexical":0.96313953}
+      """
