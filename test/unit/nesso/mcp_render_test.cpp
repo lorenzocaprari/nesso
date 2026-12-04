@@ -82,7 +82,7 @@ TEST_CASE("control characters, line separators, and C1 controls become one space
 {
     std::string text = "a\nb\tc\rd";
     text += '\x1B';
-    text += "e";
+    text += 'e';
     text.push_back('\0');
     text += "f\x7Fg\xC2\x85h\xE2\x80\xA8i\xE2\x80\xA9j";
     const auto results = Results({Match("a.log", 1, text)});
@@ -90,8 +90,8 @@ TEST_CASE("control characters, line separators, and C1 controls become one space
 
     CHECK(nesso::cli::OneLine("\xC2\x80\xC2\x9F") == "  ");
     // Printable code points that share a lead byte stay.
-    CHECK(nesso::cli::OneLine("nbsp\xC2\xA0 dash\xE2\x80\x94 sep\xE2\x80\xAA") ==
-          "nbsp\xC2\xA0 dash\xE2\x80\x94 sep\xE2\x80\xAA");
+    CHECK(nesso::cli::OneLine("nbsp\xC2\xA0 dash\xE2\x80\x94 permille\xE2\x80\xB0") ==
+          "nbsp\xC2\xA0 dash\xE2\x80\x94 permille\xE2\x80\xB0");
     CHECK(nesso::cli::OneLine("caf\xC3\xA9 ~") == "caf\xC3\xA9 ~");
     // A lead byte at the end is copied, not read past.
     CHECK(nesso::cli::OneLine("end\xC2") == "end\xC2");

@@ -167,19 +167,25 @@ auto ListedTools(const std::string &line) -> std::string
 // Every object key anywhere in `value`.
 void CollectKeys(const Json &value, std::vector<std::string> &keys)
 {
-    if (value.is_object())
+    std::vector<const Json *> pending{&value};
+    while (!pending.empty())
     {
-        for (const auto &member : value.items())
+        const Json *current = pending.back();
+        pending.pop_back();
+        if (current->is_object())
         {
-            keys.push_back(member.key());
-            CollectKeys(member.value(), keys);
+            for (const auto &member : current->items())
+            {
+                keys.push_back(member.key());
+                pending.push_back(&member.value());
+            }
         }
-    }
-    else if (value.is_array())
-    {
-        for (const Json &item : value)
+        else if (current->is_array())
         {
-            CollectKeys(item, keys);
+            for (const Json &item : *current)
+            {
+                pending.push_back(&item);
+            }
         }
     }
 }
@@ -542,8 +548,12 @@ TEST_CASE("grep text rows name each source when it changes", "[mcp_tools]")
     Fixture fixture;
     const std::string first = fixture.dir.Write("a.log", "payment timeout on node 1\ndisk sda is healthy\n");
     const std::string second = fixture.dir.Write("b.log", "payment timeout waiting for the bank\n");
-    const auto outcome = fixture.Call("grep", R"({"query":"payment timeout","files":[)" + Quoted(first) + "," +
-                                                  Quoted(second) + R"(],"mode":"lexical","top_k":2})");
+    std::string arguments = R"({"query":"payment timeout","files":[)";
+    arguments += Quoted(first);
+    arguments += ',';
+    arguments += Quoted(second);
+    arguments += R"(],"mode":"lexical","top_k":2})";
+    const auto outcome = fixture.Call("grep", arguments);
     CHECK_FALSE(outcome.is_error);
     REQUIRE(outcome.rows.size() == 1);
     CHECK(outcome.rows[0] ==
