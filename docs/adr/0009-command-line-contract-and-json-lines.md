@@ -131,6 +131,7 @@ The experimental MCP tools get a shorter tool list and compact text rows. [ADR 0
 * **Dropped arguments.** No tool takes `trace`, `reveal_values`, `host`, `level`, or `service`. A call that passes one gets `unknown argument: <key>`, as for any key a tool does not list. The `host`, `level`, and `service` of the overview amendment above, and its `Filters kept 0 of N lines.` result, no longer apply.
 * **Overview rows.** The rows of the `overview` object drop `kind`. A `source` key after `types` names the source when every ranked row has the same one, and then no row carries it; otherwise each row has its own `source` after `last_seen`. `schema_version` stays 2 and `record` stays `overview`.
 * **Tool list.** No `title`, no `additionalProperties`, and no `minimum`, `maximum`, or `minItems`: the server still checks each value and names the problem in its error result. The `name`, `description`, and `inputSchema` of the three tools are at most 2,500 bytes of compact JSON together, and a test keeps that budget.
+* **Under revision.** The amendment of 2026-12-04 in ADR 0022 proposes a score on each text row, a low-confidence footer, and a budget of 2,700 bytes. This section is updated when that code lands.
 
 ## Pros and Cons of the Options
 
