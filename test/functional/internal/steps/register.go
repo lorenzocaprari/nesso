@@ -88,6 +88,8 @@ func InitializeScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^stdout line (\d+) content block (\d+) contains "(.*)"$`, b.blockContains)
 	sc.Step(`^stdout line (\d+) content block (\d+) does not contain "(.*)"$`, b.blockOmits)
 	sc.Step(`^stdout line (\d+) content block (\d+) is:$`, b.blockIs)
+	sc.Step(`^stdout line (\d+) content block (\d+) has (\d+) lines$`, b.blockHasLines)
+	sc.Step(`^stdout line (\d+) content block (\d+) line (\d+) is "(.*)"$`, b.blockLineIs)
 	sc.Step(`^stdout is:$`, b.stdoutIs)
 	sc.Step(`^provisional refresh (\d+) contains "(.*)"$`, b.provisionalRefreshContains)
 	sc.Step(`^(stdout|stderr) is empty$`, b.streamIsEmpty)

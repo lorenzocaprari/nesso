@@ -489,3 +489,182 @@ Feature: MCP server over stdio (experimental)
       unknown argument: reveal_values
       """
     And stdout line 5 has "result.tools.0.inputSchema.properties.privacy.default" equal to "false"
+
+  Scenario: grep returns one text block with a source header
+    Given a file "app.log" with:
+      """
+      disk sda is healthy
+      payment timeout on node 1
+      payment timeout on node 2
+      """
+    And stdin is:
+      """
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"grep","arguments":{"query":"payment timeout","files":["app.log"],"top_k":2,"mode":"lexical"}}}
+      {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"grep","arguments":{"query":"payment timeout","files":["app.log"],"top_k":2,"mode":"lexical","format":"text"}}}
+      """
+    When I run nesso with arguments mcp
+    Then the exit code is 0
+    And every stdout line is a JSON-RPC message
+    And stdout line 2 has "result.isError" equal to "false"
+    And stdout line 2 has 1 content blocks
+    And stdout line 2 content block 1 is:
+      """
+      == app.log
+      2:payment timeout on node <*>
+      3:payment timeout on node <*>
+      """
+    And stdout line 2 content block 1 has 3 lines
+    And stdout line 2 content block 1 does not contain "\"score\""
+    And stdout line 3 content block 1 is:
+      """
+      == app.log
+      2:payment timeout on node <*>
+      3:payment timeout on node <*>
+      """
+
+  Scenario: two files repeat the header when the source changes
+    Given a file "a.log" with:
+      """
+      payment timeout
+      disk sda is healthy
+      payment timeout on the primary node of the cluster today
+      """
+    And a file "b.log" with:
+      """
+      payment timeout on node 1
+      disk sda is healthy
+      """
+    And stdin is:
+      """
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"grep","arguments":{"query":"payment timeout","files":["a.log","b.log"],"top_k":3,"mode":"lexical"}}}
+      """
+    When I run nesso with arguments mcp
+    Then the exit code is 0
+    And stdout line 2 has 1 content blocks
+    And stdout line 2 content block 1 is:
+      """
+      == a.log
+      1:payment timeout
+      == b.log
+      1:payment timeout on node <*>
+      == a.log
+      3:payment timeout on the primary node of the cluster today
+      """
+
+  Scenario: group appends xN to a group of more than one line
+    Given a file "app.log" with:
+      """
+      payment timeout on node 1
+      payment timeout on node 2
+      payment timeout on node 3
+      disk sda is healthy
+      payment retry scheduled
+      """
+    And stdin is:
+      """
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"grep","arguments":{"query":"payment timeout","files":["app.log"],"top_k":2,"mode":"lexical","group":true}}}
+      {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"grep","arguments":{"query":"payment timeout","files":["app.log"],"top_k":1,"mode":"lexical","group":true,"format":"json"}}}
+      """
+    When I run nesso with arguments mcp
+    Then the exit code is 0
+    And stdout line 2 content block 1 has 3 lines
+    And stdout line 2 content block 1 line 1 is "== app.log"
+    And stdout line 2 content block 1 line 2 is "1:payment timeout on node <*> x3"
+    And stdout line 2 content block 1 line 3 is "5:payment retry scheduled"
+    And stdout line 3 content block 1 is a schema_version 2 match of rank 1
+    And stdout line 3 content block 1 contains "\"occurrences\":3"
+
+  Scenario: a line with a tab and an escape prints as one row, and invalid UTF-8 prints U+FFFD
+    Given a file "odd.log" with hex:
+      """
+      70 61 79 6d 65 6e 74 09 74 69 6d 65 6f 75 74 1b 5b 32 4a 20 6e 6f 77 0a
+      62 61 64 20 ff 20 70 61 79 6d 65 6e 74 20 74 69 6d 65 6f 75 74 0a
+      64 69 73 6b 20 73 64 61 20 69 73 20 68 65 61 6c 74 68 79 0a
+      """
+    And stdin is:
+      """
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"grep","arguments":{"query":"payment timeout","files":["odd.log"],"top_k":2,"mode":"lexical"}}}
+      """
+    When I run nesso with arguments mcp
+    Then the exit code is 0
+    And every stdout line is a JSON-RPC message
+    And stdout line 2 content block 1 has 3 lines
+    And stdout line 2 content block 1 line 1 is "== odd.log"
+    And stdout line 2 content block 1 line 2 is "2:bad � payment timeout"
+    And stdout line 2 content block 1 line 3 is "1:payment timeout [2J now"
+
+  Scenario: text rows hide values by default, and privacy false shows them
+    Given a file "app.log" with:
+      """
+      2026-12-02T10:00:00Z dn228 sshd[4242]: accepted login for alice@example.org from 10.0.0.7 session 123e4567-e89b-12d3-a456-426614174000
+      2026-12-02T10:00:05Z dn229 sshd[4243]: accepted login for bob@example.org from 10.0.0.8 session 223e4567-e89b-12d3-a456-426614174001
+      disk sda is healthy
+      """
+    When I run nesso with arguments index -o corpus.nesso app.log
+    Then the exit code is 0
+    Given stdin is:
+      """
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"grep","arguments":{"query":"accepted login","files":["app.log"],"top_k":2,"mode":"lexical"}}}
+      {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search","arguments":{"query":"accepted login","index":"corpus.nesso","top_k":2,"mode":"lexical"}}}
+      {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"grep","arguments":{"query":"accepted login","files":["app.log"],"top_k":2,"mode":"lexical","privacy":false}}}
+      """
+    When I run nesso with arguments mcp
+    Then the exit code is 0
+    And stdout line 2 content block 1 is:
+      """
+      == app.log
+      1:<*> <*> sshd[<*>]: accepted login for <*> from <*> session <*>
+      2:<*> <*> sshd[<*>]: accepted login for <*> from <*> session <*>
+      """
+    And stdout line 3 content block 1 is:
+      """
+      == app.log
+      1:<*> <*> sshd[<*>]: accepted login for <*> from <*> session <*>
+      2:<*> <*> sshd[<*>]: accepted login for <*> from <*> session <*>
+      """
+    And stdout line 2 content block 1 does not contain "dn228"
+    And stdout line 2 content block 1 does not contain "10.0.0.7"
+    And stdout line 2 content block 1 does not contain "123e4567"
+    And stdout line 2 content block 1 does not contain "alice"
+    And stdout line 2 content block 1 does not contain "example.org"
+    And stdout line 2 content block 1 does not contain "bob"
+    And stdout line 2 content block 1 does not contain "10.0.0.8"
+    And stdout line 2 content block 1 does not contain "dn229"
+    And stdout line 4 content block 1 contains "alice@example.org from 10.0.0.7 session 123e4567"
+    And stdout line 4 content block 1 contains "dn229 sshd[4243]: accepted login for bob@example.org from 10.0.0.8"
+
+  Scenario: format json on search returns the schema_version 2 rows
+    Given a file "app.log" with:
+      """
+      disk sda is healthy
+      payment timeout waiting for the bank
+      """
+    When I run nesso with arguments index -o corpus.nesso app.log
+    Then the exit code is 0
+    Given stdin is:
+      """
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search","arguments":{"query":"payment timeout","index":"corpus.nesso","top_k":1,"mode":"lexical"}}}
+      {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search","arguments":{"query":"payment timeout","index":"corpus.nesso","top_k":1,"mode":"lexical","format":"json"}}}
+      {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"search","arguments":{"query":"payment timeout","index":"corpus.nesso","format":"xml"}}}
+      {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"overview","arguments":{"files":["app.log"],"format":"json"}}}
+      """
+    When I run nesso with arguments mcp
+    Then the exit code is 0
+    And stdout line 2 content block 1 is:
+      """
+      == app.log
+      2:payment timeout waiting for the bank
+      """
+    And stdout line 3 has 1 content blocks
+    And stdout line 3 content block 1 is a schema_version 2 match of rank 1
+    And stdout line 3 content block 1 contains "\"text\":\"payment timeout waiting for the bank\""
+    And stdout line 4 has "result.isError" equal to "true"
+    And stdout line 4 has "result.content.0.text" equal to "format must be one of: text, json"
+    And stdout line 5 has "result.isError" equal to "true"
+    And stdout line 5 has "result.content.0.text" equal to "unknown argument: format"
