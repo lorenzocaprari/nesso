@@ -556,8 +556,12 @@ TEST_CASE("grep text rows name each source when it changes", "[mcp_tools]")
     const auto outcome = fixture.Call("grep", arguments);
     CHECK_FALSE(outcome.is_error);
     REQUIRE(outcome.rows.size() == 1);
-    CHECK(outcome.rows[0] ==
-          "== " + first + "\n1:payment timeout on node <*>\n== " + second + "\n1:payment timeout waiting for the bank");
+    std::string expected = "== ";
+    expected += first;
+    expected += "\n1:payment timeout on node <*>\n== ";
+    expected += second;
+    expected += "\n1:payment timeout waiting for the bank";
+    CHECK(outcome.rows[0] == expected);
 }
 
 TEST_CASE("grep text rows print the json_field the call selects", "[mcp_tools]")
