@@ -85,8 +85,12 @@ Feature: MCP server over stdio (experimental)
     And stdout line 2 has "result.tools.0.inputSchema.properties.privacy.default" equal to "true"
     And stdout line 2 has "result.tools.1.inputSchema.properties.privacy.default" equal to "true"
     And stdout line 2 has "result.tools.2.inputSchema.properties.reveal_values.default" equal to "false"
+    And stdout line 2 has "result.tools.0.inputSchema.properties.top_k.default" equal to "10"
+    And stdout line 2 has "result.tools.0.inputSchema.properties.max_bytes.default" equal to "8192"
+    And stdout line 2 has "result.tools.0.inputSchema.properties.max_bytes.minimum" equal to "512"
+    And stdout line 2 has "result.tools.0.inputSchema.properties.max_bytes.maximum" equal to "65536"
 
-  Scenario: tools/list shows the experimental filter arguments of grep and search only
+  Scenario: tools/list shows the experimental filter arguments of every tool
     Given stdin is:
       """
       {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
@@ -100,6 +104,9 @@ Feature: MCP server over stdio (experimental)
     And stdout line 2 has "result.tools.2.inputSchema.properties.host.oneOf.0.type" equal to "string"
     And stdout line 2 has "result.tools.2.inputSchema.properties.level.oneOf.1.items.minLength" equal to "1"
     And stdout line 2 has "result.tools.1.inputSchema.properties.level.description" equal to "Experimental. Only lines whose level is this string, or one of these strings, ignoring ASCII case. No aliases: WARN does not match WARNING. A line without a level is left out."
+    And stdout line 2 has "result.tools.0.inputSchema.properties.host.oneOf.0.type" equal to "string"
+    And stdout line 2 has "result.tools.0.inputSchema.properties.level.oneOf.1.type" equal to "array"
+    And stdout line 2 has "result.tools.0.inputSchema.properties.service.oneOf.1.minItems" equal to "1"
 
   Scenario: grep takes host, level, and service as a string or an array
     Given a file "app.log" with:
@@ -144,7 +151,8 @@ Feature: MCP server over stdio (experimental)
       {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"grep","arguments":{"query":"disk","files":["app.log"],"level":""}}}
       {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"grep","arguments":{"query":"disk","files":["app.log"],"host":7}}}
       {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"search","arguments":{"query":"disk","index":"corpus.nesso","service":[]}}}
-      {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"overview","arguments":{"files":["app.log"],"level":"error"}}}
+      {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"overview","arguments":{"files":["app.log"],"query":"disk"}}}
+      {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"overview","arguments":{"files":["app.log"],"service":[]}}}
       """
     When I run nesso with arguments mcp
     Then the exit code is 0
@@ -160,7 +168,12 @@ Feature: MCP server over stdio (experimental)
     And stdout line 6 has "result.isError" equal to "true"
     And stdout line 6 content block 1 is:
       """
-      unknown argument: level
+      unknown argument: query
+      """
+    And stdout line 7 has "result.isError" equal to "true"
+    And stdout line 7 content block 1 is:
+      """
+      service must be a non-empty string or a non-empty array of them
       """
 
   Scenario: overview runs as a tool without a model
@@ -181,14 +194,10 @@ Feature: MCP server over stdio (experimental)
     Then the exit code is 0
     And every stdout line is a JSON-RPC message
     And stdout line 2 has "result.isError" equal to "false"
-    And stdout line 2 has 2 content blocks
+    And stdout line 2 has 1 content blocks
     And stdout line 2 content block 1 is:
       """
-      {"schema_version":2,"record":"event_type","rank":1,"count":1,"source":"app.log","kind":"line","line":2,"text":"kernel panic on <*>","key":"kernel panic on <*>","first_seen":2,"last_seen":2,"lines":3,"types":2}
-      """
-    And stdout line 2 content block 2 is:
-      """
-      {"schema_version":2,"record":"event_type","rank":2,"count":2,"source":"app.log","kind":"line","line":1,"text":"disk sda is healthy","key":"disk sda is healthy","first_seen":1,"last_seen":3,"lines":3,"types":2}
+      {"schema_version":2,"record":"overview","by":"rare","lines":3,"types":2,"rows":[{"rank":1,"count":1,"first_seen":2,"last_seen":2,"source":"app.log","kind":"line","line":2,"text":"kernel panic on <*>"},{"rank":2,"count":2,"first_seen":1,"last_seen":3,"source":"app.log","kind":"line","line":1,"text":"disk sda is healthy"}],"omitted":0,"truncated":false}
       """
     And stderr is empty
 
@@ -207,7 +216,93 @@ Feature: MCP server over stdio (experimental)
     When I run nesso with arguments mcp
     Then the exit code is 0
     And stdout line 2 has 1 content blocks
-    And stdout line 2 content block 1 contains "\"text\":\"kernel panic on <*>\""
+    And stdout line 2 content block 1 is:
+      """
+      {"schema_version":2,"record":"overview","by":"new","lines":3,"types":2,"rows":[{"rank":1,"count":1,"first_seen":2,"last_seen":2,"source":"app.log","kind":"line","line":2,"text":"kernel panic on <*>"}],"omitted":1,"truncated":false}
+      """
+
+  Scenario: overview lists 10 types by default and stays within max_bytes
+    Given a file "app.log" with:
+      """
+      alpha event
+      beta event
+      gamma event
+      delta event
+      epsilon event
+      zeta event
+      eta event
+      theta event
+      iota event
+      kappa event
+      lambda event
+      mu event
+      """
+    And a file "wide.log" with:
+      """
+      first wide line xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+      second wide line yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+      """
+    And stdin is:
+      """
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"overview","arguments":{"files":["app.log"]}}}
+      {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"overview","arguments":{"files":["wide.log"],"max_bytes":512}}}
+      {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"overview","arguments":{"files":["wide.log"],"max_bytes":511}}}
+      {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"overview","arguments":{"files":["wide.log"],"max_bytes":65537}}}
+      """
+    When I run nesso with arguments mcp
+    Then the exit code is 0
+    And every stdout line is a JSON-RPC message
+    And stdout line 2 has 1 content blocks
+    And stdout line 2 content block 1 contains "\"rows\":[{\"rank\":1,\"count\":1,\"first_seen\":12,\"last_seen\":12,\"source\":\"app.log\",\"kind\":\"line\",\"line\":12,\"text\":\"mu event\"}"
+    And stdout line 2 content block 1 contains "{\"rank\":10,"
+    And stdout line 2 content block 1 does not contain "{\"rank\":11,"
+    And stdout line 2 content block 1 contains "\"omitted\":2,\"truncated\":false}"
+    And stdout line 3 has "result.isError" equal to "false"
+    And stdout line 3 has 1 content blocks
+    And stdout line 3 content block 1 contains "\"rows\":[{\"rank\":1,\"count\":1,\"first_seen\":2,\"last_seen\":2,\"source\":\"wide.log\",\"kind\":\"line\",\"line\":2,\"text\":\"second wide line yyy"
+    And stdout line 3 content block 1 contains "\"omitted\":1,\"truncated\":true}"
+    And stdout line 4 has "result.isError" equal to "true"
+    And stdout line 4 content block 1 is:
+      """
+      max_bytes must be an integer from 512 to 65536
+      """
+    And stdout line 5 has "result.isError" equal to "true"
+    And stdout line 5 content block 1 is:
+      """
+      max_bytes must be an integer from 512 to 65536
+      """
+
+  Scenario: overview takes host, level, and service, and counts only the lines that pass
+    Given a file "app.log" with:
+      """
+      2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda
+      2026-11-23T10:00:01Z node2 4412 WARN disk slow on sdb
+      2026-11-23T10:00:02Z node1 4413 ERROR disk full on sda
+      """
+    And stdin is:
+      """
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"overview","arguments":{"files":["app.log"],"level":"error","host":["node1","node3"]}}}
+      {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"overview","arguments":{"files":["app.log"],"level":"fatal"}}}
+      {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"overview","arguments":{"files":["app.log"],"service":"checkout"}}}
+      """
+    When I run nesso with arguments mcp
+    Then the exit code is 0
+    And every stdout line is a JSON-RPC message
+    And stdout line 2 has "result.isError" equal to "false"
+    And stdout line 2 has 1 content blocks
+    And stdout line 2 content block 1 contains "\"lines\":2,\"types\":1,\"rows\":[{\"rank\":1,\"count\":2,\"first_seen\":1,\"last_seen\":2,\"source\":\"app.log\",\"kind\":\"line\",\"line\":1,"
+    And stdout line 3 has "result.isError" equal to "false"
+    And stdout line 3 content block 1 is:
+      """
+      No matches. Filters kept 0 of 3 lines.
+      """
+    And stdout line 4 has "result.isError" equal to "false"
+    And stdout line 4 content block 1 is:
+      """
+      No matches. Filters kept 0 of 3 lines.
+      """
 
   Scenario: grep runs as a tool and returns schema_version 2 match rows
     Given a file "app.log" with:
@@ -361,7 +456,8 @@ Feature: MCP server over stdio (experimental)
     And stdout line 2 has "result.isError" equal to "true"
     And stdout line 2 has "result.content.0.text" equal to "nothing to search in 'rows.jsonl': no indexable lines; 2 lines have no \"message\" field (set json_field)"
     And stdout line 3 has "result.isError" equal to "false"
-    And stdout line 3 has 2 content blocks
+    And stdout line 3 has 1 content blocks
+    And stdout line 3 content block 1 contains "\"lines\":2,\"types\":2,"
 
   Scenario: top_k over the cap is an error result, and the cap itself is accepted
     Given a file "app.log" with:
@@ -382,7 +478,8 @@ Feature: MCP server over stdio (experimental)
     Then the exit code is 0
     And every stdout line is a JSON-RPC message
     And stdout line 2 has "result.isError" equal to "false"
-    And stdout line 2 has 2 content blocks
+    And stdout line 2 has 1 content blocks
+    And stdout line 2 content block 1 contains "\"omitted\":0,\"truncated\":false}"
     And stdout line 3 has "result.isError" equal to "true"
     And stdout line 3 has "result.content.0.text" equal to "top_k must be an integer from 1 to 1000"
     And stdout line 4 has "result.content.0.text" equal to "top_k must be an integer from 1 to 1000"
@@ -499,9 +596,12 @@ Feature: MCP server over stdio (experimental)
     When I run nesso with arguments mcp
     Then the exit code is 0
     And every stdout line is a JSON-RPC message
-    And stdout line 2 content block 2 contains "\"text\":\"login <*> from <*> on <*>\",\"key\":\"login <*> from <*> on <*>\""
+    And stdout line 2 has 1 content blocks
+    And stdout line 2 content block 1 contains "\"text\":\"login <*> from <*> on <*>\"}],\"omitted\":0,"
+    And stdout line 2 content block 1 does not contain "\"key\""
     And stdout line 3 content block 1 contains "\"text\":\"login <*> from <*> on <*>\""
-    And stdout line 4 content block 2 contains "\"text\":\"login alice@example.org from 10.0.0.7 on dn228\""
+    And stdout line 4 has 1 content blocks
+    And stdout line 4 content block 1 contains "\"text\":\"login alice@example.org from 10.0.0.7 on dn228\"}],\"omitted\":0,"
     And stdout line 5 content block 1 contains "\"text\":\"login alice@example.org from 10.0.0.7 on dn228\""
     And stdout line 6 has "result.isError" equal to "true"
     And stdout line 6 content block 1 is:
@@ -509,9 +609,8 @@ Feature: MCP server over stdio (experimental)
       reveal_values requires privacy
       """
     And stdout line 2 content block 1 does not contain "10.0.0.7"
-    And stdout line 2 content block 2 does not contain "10.0.0.7"
-    And stdout line 2 content block 2 does not contain "alice"
-    And stdout line 2 content block 2 does not contain "dn228"
+    And stdout line 2 content block 1 does not contain "alice"
+    And stdout line 2 content block 1 does not contain "dn228"
     And stdout line 3 content block 1 does not contain "10.0.0.7"
     And stdout line 3 content block 1 does not contain "alice"
     And stdout line 3 content block 1 does not contain "dn228"

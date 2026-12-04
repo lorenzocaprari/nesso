@@ -4,6 +4,7 @@
 #ifndef NESSO_OVERVIEW_HPP
 #define NESSO_OVERVIEW_HPP
 
+#include <nesso/field_filter.hpp>
 #include <nesso/nesso.hpp>
 
 #include <core/event_types.hpp>
@@ -38,6 +39,10 @@ struct OverviewRequest
     /// Caps for tar and zip bundles. Plain files ignore them.
     nesso::parser::ArchiveLimits archive_limits{};
     size_t max_types = DEFAULT_MAX_EVENT_TYPES;
+    /// Experimental `host`, `level`, and `service` filters. A kept line that
+    /// does not pass is not tallied. The command line sets none.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    FieldFilter filter{};
 };
 
 /// One event type: the masked key of its kept lines, how many there are, and
@@ -79,6 +84,11 @@ struct OverviewResults
 /// "Later" is input order: arguments as given, directories in byte order, so
 /// pass files oldest first. No kept line is `ErrorKind::EmptyInput`. More than
 /// `max_types` types is `ErrorCause::TooManyEventTypes`.
+///
+/// With `request.filter` set, only the kept lines that pass it are tallied, so
+/// `lines`, `types`, counts, and ordinals are over those lines. Kept lines of
+/// which none pass are `ErrorKind::NoMatches`, with `Error::filter` set; no
+/// kept line at all stays `EmptyInput`.
 [[nodiscard]] auto Overview(const OverviewRequest &request) -> std::expected<OverviewResults, Error>;
 
 } // namespace nesso

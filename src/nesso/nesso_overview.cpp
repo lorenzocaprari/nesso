@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Lorenzo Caprari
 // SPDX-License-Identifier: Apache-2.0
 
+#include <nesso/field_filter.hpp>
 #include <nesso/nesso.hpp>
 #include <nesso/overview.hpp>
 
@@ -36,6 +37,15 @@ static auto TooManyEventTypes(const std::filesystem::path &path, LineCounts coun
     Error error =
         MakeError(ErrorKind::Parse, ErrorCause::TooManyEventTypes, path, std::move(counts), std::move(bundle_skips));
     error.note = std::format("more than {} distinct event types", max_types);
+    return error;
+}
+
+// The no-match outcome when a filter is set and no kept line passed it. It
+// comes after the empty-input check, which keeps its own error.
+static auto NoLineAfterFilter(LineCounts counts, std::vector<BundleSkipSummary> bundle_skips, size_t seen) -> Error
+{
+    Error error = MakeError(ErrorKind::NoMatches, ErrorCause::None, {}, std::move(counts), std::move(bundle_skips));
+    error.filter = FilterCounts{.active = true, .total = seen, .kept = 0, .unverified = 0};
     return error;
 }
 
@@ -83,6 +93,9 @@ auto Overview(const OverviewRequest &request) -> std::expected<OverviewResults, 
     // Only the bundle skip summaries are used.
     Scan scan{};
     nesso::core::EventTypeTally tally{request.max_types};
+    const bool filtered = IsActive(request.filter);
+    // Kept lines the filter looked at, whether or not they passed.
+    size_t seen = 0;
     bool stdin_used = false;
     for (const std::filesystem::path &path : files)
     {
@@ -103,6 +116,11 @@ auto Overview(const OverviewRequest &request) -> std::expected<OverviewResults, 
             [&](const nesso::parser::ParsedChunk &chunk) -> void
             {
                 if (full)
+                {
+                    return;
+                }
+                ++seen;
+                if (filtered && !Matches(request.filter, FieldsOf(chunk.text, chunk.json_headers)))
                 {
                     return;
                 }
@@ -127,11 +145,16 @@ auto Overview(const OverviewRequest &request) -> std::expected<OverviewResults, 
     }
 
     LineCounts counts = MakeLineCounts(stats, std::string{request.json_field});
-    if (tally.Lines() == 0)
+    // Without a filter every kept line is tallied, so `seen` is `tally.Lines()`.
+    if (seen == 0)
     {
         const ErrorCause cause = NoKeptLines(counts) ? ErrorCause::EmptyFile : ErrorCause::NothingIndexable;
         const std::filesystem::path path = files.size() == 1 ? files.front() : std::filesystem::path{};
         return std::unexpected(MakeError(ErrorKind::EmptyInput, cause, path, std::move(counts), scan.bundle_skips));
+    }
+    if (tally.Lines() == 0)
+    {
+        return std::unexpected(NoLineAfterFilter(std::move(counts), std::move(scan.bundle_skips), seen));
     }
     return MakeResults(tally, request, std::move(counts), std::move(scan.bundle_skips));
 }

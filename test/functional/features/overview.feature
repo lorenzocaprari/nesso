@@ -259,3 +259,66 @@ Feature: event type overview
     When I run nesso with arguments overview --by new --json {dir}/logs
     Then the exit code is 0
     And running nesso again prints the same stdout
+
+  Scenario: the command keeps 20 rows by default and its event_type records
+    Given a file "app.log" with:
+      """
+      alpha event
+      beta event
+      gamma event
+      delta event
+      epsilon event
+      zeta event
+      eta event
+      theta event
+      iota event
+      kappa event
+      lambda event
+      mu event
+      nu event
+      xi event
+      omicron event
+      pi event
+      rho event
+      sigma event
+      tau event
+      upsilon event
+      phi event
+      """
+    When I run nesso with arguments overview {dir}/app.log
+    Then the exit code is 0
+    And stdout is:
+      """
+      {dir}/app.log:line 21 (1): phi event
+      {dir}/app.log:line 20 (1): upsilon event
+      {dir}/app.log:line 19 (1): tau event
+      {dir}/app.log:line 18 (1): sigma event
+      {dir}/app.log:line 17 (1): rho event
+      {dir}/app.log:line 16 (1): pi event
+      {dir}/app.log:line 15 (1): omicron event
+      {dir}/app.log:line 14 (1): xi event
+      {dir}/app.log:line 13 (1): nu event
+      {dir}/app.log:line 12 (1): mu event
+      {dir}/app.log:line 11 (1): lambda event
+      {dir}/app.log:line 10 (1): kappa event
+      {dir}/app.log:line 9 (1): iota event
+      {dir}/app.log:line 8 (1): theta event
+      {dir}/app.log:line 7 (1): eta event
+      {dir}/app.log:line 6 (1): zeta event
+      {dir}/app.log:line 5 (1): epsilon event
+      {dir}/app.log:line 4 (1): delta event
+      {dir}/app.log:line 3 (1): gamma event
+      {dir}/app.log:line 2 (1): beta event
+      """
+    And stderr contains "Listed 20 of 21 event types in 21 lines."
+    When I run nesso with arguments overview --json {dir}/app.log
+    Then the exit code is 0
+    And stdout line count is 20
+    And stdout contains "{\"schema_version\":2,\"record\":\"event_type\",\"rank\":1,\"count\":1,"
+    And stdout contains "\"kind\":\"line\",\"line\":21,\"text\":\"phi event\",\"key\":\"phi event\",\"first_seen\":21,\"last_seen\":21,\"lines\":21,\"types\":21}"
+    And stdout contains "\"rank\":20,\"count\":1,"
+    And stdout contains "\"kind\":\"line\",\"line\":2,\"text\":\"beta event\",\"key\":\"beta event\",\"first_seen\":2,\"last_seen\":2,\"lines\":21,\"types\":21}"
+    And stdout does not contain "alpha event"
+    And stdout does not contain "\"record\":\"overview\""
+    And stdout does not contain "\"truncated\""
+    And running nesso with arguments overview --json -k 20 {dir}/app.log prints the same stdout

@@ -113,6 +113,15 @@ nesso reads OpenTelemetry Collector file JSON, Docker `json-file`, `journalctl -
 * **MCP.** Each tool takes `privacy` (boolean, default true, or false under `nesso mcp --no-privacy`) and `reveal_values` (boolean, default false). They are in each tool's `inputSchema`; with `additionalProperties: false`, any other key is still an error result. `reveal_values: true` with privacy off is an error result. With privacy, a tool returns the rows `--privacy` prints. This changes the default rows of the experimental tools.
 * **Stable.** The two flags, their meaning, and the usage error are stable like other options. The set of masked classes is not part of the stable contract: a later release may mask more, and then says so in `CHANGELOG.md`.
 
+## Amendment 2026-12-04 (mcp overview)
+
+The experimental `overview` tool of `nesso mcp` returns one compact object instead of the `--json` rows. [ADR 0021](0021-compact-overview-for-mcp.md) records why.
+
+* **Command line.** `nesso overview` is unchanged: its text rows and `--json` `event_type` records are byte for byte what they were, and `-k` still defaults to 20. The command does not take `--host`, `--level`, or `--service`.
+* **Result.** One text block holding one JSON object. Keys, in order: `schema_version` (2), `record` (`overview`), `by`, `lines`, `types`, `rows`, `omitted`, `truncated`. Each row's keys, in order: `rank`, `count`, `first_seen`, `last_seen`, `source`, `kind`, `line`, `text`, with no `key`. This is a new `record` value; `event_type` and match records keep their keys, and `schema_version` stays 2.
+* **Arguments.** `top_k` defaults to 10 (still at most 1000). `max_bytes` (default 8192, from 512 to 65536) caps the UTF-8 size of the object: the row that would pass it has its `text` cut on a code point, or is left out when it does not fit with an empty `text`, and no later row is added. `host`, `level`, and `service` work as on `grep` and apply before a line is counted. There is no time-window and no query argument.
+* **Rows rule.** The **Rows** item of the 2026-12-01 amendment now covers `grep` and `search` only. The tools stay experimental.
+
 ## Pros and Cons of the Options
 
 ### JSON Lines: one object per match, each with `schema_version`

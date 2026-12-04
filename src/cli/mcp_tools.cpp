@@ -101,12 +101,18 @@ static auto MakeTools(bool privacy_default) -> std::vector<McpToolSpec>
          .description = "List the distinct event types of log files, rarest first or latest first, with a count and "
                         "the masked template of each (with privacy false, its first line). Numbers, ids, and "
                         "timestamps are masked when grouping. No model is loaded. Start here to see what a log "
-                        "contains. Each result block is one JSON row (schema_version 2, record event_type).",
+                        "contains. The result is one JSON object (schema_version 2, record overview): by, lines, "
+                        "types, rows, omitted, and truncated. Each row has rank, count, first_seen, last_seen, "
+                        "source, kind, line, and text; first_seen and last_seen are 1-based positions among the "
+                        "counted lines, not timestamps. The object is at most max_bytes long: the last row's text "
+                        "may be cut, or rows left out, and truncated says so. The experimental host, level, and "
+                        "service arguments count only the lines that match them.",
          .input_schema = Object(
              {FILES_SCHEMA,
-              R"("top_k":{"type":"integer","minimum":1,"maximum":1000,"default":20,"description":"Maximum number of event types."})",
+              R"("top_k":{"type":"integer","minimum":1,"maximum":1000,"default":10,"description":"Maximum number of event types."})",
               R"("by":{"type":"string","enum":["rare","new"],"default":"rare","description":"rare: fewest lines first. new: latest first appearance first. Pass files oldest first."})",
-              JSON_FIELD_SCHEMA, privacy, REVEAL_VALUES_SCHEMA},
+              R"("max_bytes":{"type":"integer","minimum":512,"maximum":65536,"default":8192,"description":"Maximum size of the result object in UTF-8 bytes."})",
+              JSON_FIELD_SCHEMA, HOST_SCHEMA, LEVEL_SCHEMA, SERVICE_SCHEMA, privacy, REVEAL_VALUES_SCHEMA},
              R"(["files"])")});
     tools.push_back(
         {.name = "grep",
@@ -222,21 +228,40 @@ static auto OptionalBool(const Json &arguments, std::string_view key) -> Parsed<
     return member->get<bool>();
 }
 
+namespace
+{
+// The integers an argument accepts, from `minimum` to `maximum`, and its value when absent.
+struct CountRange
+{
+    std::size_t fallback = 0;
+    std::size_t minimum = 1;
+    std::size_t maximum = 0;
+};
+} // namespace
+
+// An integer in `range`. Absent is `range.fallback`.
+static auto OptionalRange(const Json &arguments, std::string_view key, const CountRange &range) -> Parsed<std::size_t>
+{
+    const auto member = arguments.find(key);
+    if (member == arguments.end())
+    {
+        return range.fallback;
+    }
+    if (!member->is_number_unsigned() || member->get<std::uint64_t>() < range.minimum ||
+        member->get<std::uint64_t>() > range.maximum)
+    {
+        return std::unexpected(std::string{key} + " must be an integer from " + std::to_string(range.minimum) + " to " +
+                               std::to_string(range.maximum));
+    }
+    return member->get<std::size_t>();
+}
+
 // An integer from 1 to `maximum`. Absent is `fallback`.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a default and an upper bound, both counts.
 static auto OptionalCount(const Json &arguments, std::string_view key, std::size_t fallback, std::size_t maximum)
     -> Parsed<std::size_t>
 {
-    const auto member = arguments.find(key);
-    if (member == arguments.end())
-    {
-        return fallback;
-    }
-    if (!member->is_number_unsigned() || member->get<std::uint64_t>() == 0 || member->get<std::uint64_t>() > maximum)
-    {
-        return std::unexpected(std::string{key} + " must be an integer from 1 to " + std::to_string(maximum));
-    }
-    return member->get<std::size_t>();
+    return OptionalRange(arguments, key, {.fallback = fallback, .minimum = 1, .maximum = maximum});
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the key names the argument, the fallback is its default.
@@ -464,41 +489,44 @@ auto detail::OutcomeFromResults(const TextResults &results, ValueDisplay values)
 
 static auto RunOverview(const Json &arguments, bool privacy_default) -> McpToolOutcome
 {
-    if (const auto keys = CheckKeys(arguments, {"files", "top_k", "by", "json_field", "privacy", "reveal_values"});
+    if (const auto keys = CheckKeys(arguments, {"files", "top_k", "by", "max_bytes", "json_field", "host", "level",
+                                                "service", "privacy", "reveal_values"});
         !keys)
     {
         return Failure(keys.error());
     }
     auto files = ParseFiles(arguments);
-    auto top_k = OptionalCount(arguments, "top_k", DEFAULT_OVERVIEW_TOP_K, MAX_TOOL_TOP_K);
+    auto top_k = OptionalCount(arguments, "top_k", DEFAULT_TOOL_OVERVIEW_TOP_K, MAX_TOOL_TOP_K);
     auto order = OptionalChoice(arguments, "by", "rare", {"rare", "new"});
+    auto max_bytes = OptionalRange(
+        arguments, "max_bytes",
+        {.fallback = DEFAULT_OVERVIEW_MAX_BYTES, .minimum = MIN_OVERVIEW_MAX_BYTES, .maximum = MAX_OVERVIEW_MAX_BYTES});
     auto json_field = OptionalString(arguments, "json_field", "message");
+    auto filter = ParseFilter(arguments);
     auto values = ParseValues(arguments, privacy_default);
     for (const std::string *problem :
          {files ? nullptr : &files.error(), top_k ? nullptr : &top_k.error(), order ? nullptr : &order.error(),
-          json_field ? nullptr : &json_field.error(), values ? nullptr : &values.error()})
+          max_bytes ? nullptr : &max_bytes.error(), json_field ? nullptr : &json_field.error(),
+          filter ? nullptr : &filter.error(), values ? nullptr : &values.error()})
     {
         if (problem != nullptr)
         {
             return Failure(*problem);
         }
     }
+    const EventOrder by = *order == "new" ? EventOrder::New : EventOrder::Rare;
     const auto results = Overview(OverviewRequest{.files = std::move(*files),
                                                   .top_k = *top_k,
                                                   .json_field = std::move(*json_field),
-                                                  .order = *order == "new" ? EventOrder::New : EventOrder::Rare,
+                                                  .order = by,
                                                   .archive_limits = {},
-                                                  .max_types = DEFAULT_MAX_EVENT_TYPES});
+                                                  .max_types = DEFAULT_MAX_EVENT_TYPES,
+                                                  .filter = std::move(*filter)});
     if (!results)
     {
         return detail::OutcomeFromError(results.error());
     }
-    McpToolOutcome outcome;
-    for (std::size_t index = 0; index < results->rows.size(); ++index)
-    {
-        outcome.rows.push_back(RenderEventTypeJson(*results, results->rows[index], index + 1, *values));
-    }
-    return outcome;
+    return McpToolOutcome{.rows = {RenderOverviewJson(*results, by, *values, *max_bytes)}, .is_error = false};
 }
 
 static auto RunGrep(const Nesso &nesso, const Json &arguments, bool privacy_default) -> McpToolOutcome

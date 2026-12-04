@@ -445,7 +445,8 @@ static auto MakeOverviewCommand(const TextOptions &text) -> ParsedCommand
                                                                         .order = text.order == "new" ? EventOrder::New
                                                                                                      : EventOrder::Rare,
                                                                         .archive_limits = text.overview_archive_limits,
-                                                                        .max_types = DEFAULT_MAX_EVENT_TYPES},
+                                                                        .max_types = DEFAULT_MAX_EVENT_TYPES,
+                                                                        .filter = {}},
                                              .json = text.json,
                                              .values = ValueDisplayFor(text.privacy, text.reveal_values)}};
 }
