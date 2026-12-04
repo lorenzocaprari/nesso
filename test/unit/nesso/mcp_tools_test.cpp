@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <catch2/catch_all.hpp>
+#include <cli/mcp_render.hpp>
 #include <cli/mcp_tools.hpp>
 #include <cli/render_json.hpp>
 #include <cli/value_display.hpp>
@@ -13,6 +14,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <expected>
 #include <filesystem>
@@ -104,6 +106,34 @@ struct Fixture
 };
 
 auto Quoted(const std::string &text) -> std::string { return Json(text).dump(); }
+
+// The log of privacy.feature, and the values its scenarios hide.
+constexpr std::string_view PRIVACY_LOG =
+    "2026-12-02T10:00:00Z dn228 sshd[4242]: accepted login for alice@example.org from 10.0.0.7 session "
+    "123e4567-e89b-12d3-a456-426614174000\n"
+    "2026-12-02T10:00:05Z dn229 sshd[4243]: accepted login for bob@example.org from 10.0.0.8 session "
+    "223e4567-e89b-12d3-a456-426614174001\n"
+    "disk sda is healthy\n";
+const std::vector<std::string> PRIVACY_SECRETS{"dn228",       "10.0.0.7", "123e4567", "alice",
+                                               "example.org", "bob",      "10.0.0.8", "dn229"};
+
+// The text after `<line>:` of each row of a text block, in order. Header lines are skipped.
+auto TextRows(const std::string &block) -> std::vector<std::string>
+{
+    std::vector<std::string> rows;
+    std::size_t start = 0;
+    while (start <= block.size())
+    {
+        const std::size_t end = std::min(block.find('\n', start), block.size());
+        const std::string line = block.substr(start, end - start);
+        if (!line.starts_with("== "))
+        {
+            rows.push_back(line.substr(line.find(':') + 1));
+        }
+        start = end + 1;
+    }
+    return rows;
+}
 
 } // namespace
 
@@ -336,7 +366,7 @@ TEST_CASE("grep returns the match rows and honors mode, top_k, and group", "[mcp
         fixture.dir.Write("app.log", "payment timeout on node 1\npayment timeout on node 2\ndisk sda is healthy\n");
 
     const auto outcome = fixture.Call("grep", R"({"query":"payment timeout","files":[)" + Quoted(log) +
-                                                  R"(],"mode":"lexical","top_k":2})");
+                                                  R"(],"mode":"lexical","top_k":2,"format":"json"})");
     CHECK_FALSE(outcome.is_error);
 
     const auto expected = fixture.app.Grep(nesso::GrepRequest{
@@ -354,10 +384,155 @@ TEST_CASE("grep returns the match rows and honors mode, top_k, and group", "[mcp
     CHECK(row["mode"] == "lexical");
 
     const auto grouped = fixture.Call("grep", R"({"query":"payment timeout","files":[)" + Quoted(log) +
-                                                  R"(],"mode":"lexical","group":true})");
+                                                  R"(],"mode":"lexical","group":true,"format":"json"})");
     CHECK_FALSE(grouped.is_error);
     REQUIRE_FALSE(grouped.rows.empty());
     CHECK(Json::parse(grouped.rows[0])["occurrences"] == 2);
+
+    const auto text = fixture.Call("grep", R"({"query":"payment timeout","files":[)" + Quoted(log) +
+                                               R"(],"mode":"lexical","top_k":2})");
+    CHECK_FALSE(text.is_error);
+    CHECK(text.rows == std::vector<std::string>{nesso::cli::RenderCompactRows(*expected, false, ValueDisplay::Masked)});
+    CHECK(text.rows ==
+          std::vector<std::string>{"== " + log + "\n1:payment timeout on node <*>\n2:payment timeout on node <*>"});
+    CHECK(fixture
+              .Call("grep", R"({"query":"payment timeout","files":[)" + Quoted(log) +
+                                R"(],"mode":"lexical","top_k":2,"format":"text"})")
+              .rows == text.rows);
+
+    const auto grouped_text = fixture.Call("grep", R"({"query":"payment timeout","files":[)" + Quoted(log) +
+                                                       R"(],"mode":"lexical","group":true})");
+    REQUIRE(grouped_text.rows.size() == 1);
+    CHECK(grouped_text.rows[0].starts_with("== " + log + "\n1:payment timeout on node <*> x2"));
+}
+
+TEST_CASE("grep text rows name each source when it changes", "[mcp_tools]")
+{
+    Fixture fixture;
+    const std::string first = fixture.dir.Write("a.log", "payment timeout on node 1\ndisk sda is healthy\n");
+    const std::string second = fixture.dir.Write("b.log", "payment timeout waiting for the bank\n");
+    const auto outcome = fixture.Call("grep", R"({"query":"payment timeout","files":[)" + Quoted(first) + "," +
+                                                  Quoted(second) + R"(],"mode":"lexical","top_k":2})");
+    CHECK_FALSE(outcome.is_error);
+    REQUIRE(outcome.rows.size() == 1);
+    CHECK(outcome.rows[0] ==
+          "== " + first + "\n1:payment timeout on node <*>\n== " + second + "\n1:payment timeout waiting for the bank");
+}
+
+TEST_CASE("grep text rows print the json_field the call selects", "[mcp_tools]")
+{
+    Fixture fixture;
+    const std::string log =
+        fixture.dir.Write("rows.jsonl", "{\"msg\":\"payment timeout\",\"message\":\"other\"}\n{\"msg\":\"disk ok\"}\n");
+    const auto outcome = fixture.Call("grep", R"({"query":"payment timeout","files":[)" + Quoted(log) +
+                                                  R"(],"mode":"lexical","top_k":1,"json_field":"msg"})");
+    CHECK_FALSE(outcome.is_error);
+    CHECK(outcome.rows == std::vector<std::string>{"== " + log + "\n1:payment timeout"});
+}
+
+TEST_CASE("format chooses text or json rows and nothing else", "[mcp_tools]")
+{
+    Fixture fixture;
+    const std::string log = fixture.dir.Write("app.log", "payment timeout on node 1\n");
+    const std::string corpus = fixture.dir.Path("corpus.nesso");
+    REQUIRE(fixture.app.Index(nesso::IndexRequest{.files = {log}, .output = corpus}));
+    const std::vector<std::pair<std::string, std::string>> calls{
+        {"grep", R"("query":"payment","mode":"lexical","files":[)" + Quoted(log) + "]"},
+        {"search", R"("query":"payment","mode":"lexical","index":)" + Quoted(corpus)}};
+    for (const std::pair<std::string, std::string> &call : calls)
+    {
+        for (const std::pair<std::string, std::string> &bad :
+             {std::pair<std::string, std::string>{R"("xml")", "format must be one of: text, json"},
+              {R"("")", "format must be a non-empty string"},
+              {"1", "format must be a non-empty string"},
+              {R"("TEXT")", "format must be one of: text, json"}})
+        {
+            const auto outcome = fixture.Call(call.first, "{" + call.second + R"(,"format":)" + bad.first + "}");
+            CHECK(outcome.is_error);
+            CHECK(outcome.rows == std::vector<std::string>{bad.second});
+        }
+    }
+    const auto overview = fixture.Call("overview", R"({"files":[)" + Quoted(log) + R"(],"format":"json"})");
+    CHECK(overview.is_error);
+    CHECK(overview.rows == std::vector<std::string>{"unknown argument: format"});
+}
+
+TEST_CASE("results with no match are No matches. in both formats", "[mcp_tools]")
+{
+    for (const auto format : {nesso::cli::ResultFormat::Text, nesso::cli::ResultFormat::Json})
+    {
+        const auto empty =
+            nesso::cli::detail::OutcomeFromResults(nesso::TextResults{}, format, true, ValueDisplay::Masked);
+        CHECK_FALSE(empty.is_error);
+        CHECK(empty.rows == std::vector<std::string>{"No matches."});
+    }
+}
+
+TEST_CASE("every text row is the json row's text on one line", "[mcp_tools][privacy]")
+{
+    nesso::TextResults results;
+    results.matches.push_back(nesso::TextMatch{.source = "a.log",
+                                               .line = 1,
+                                               .score = 1.0F,
+                                               .text = "login alice@example.org\tfrom 10.0.0.7 \x1B[2J on dn228",
+                                               .array_element = false,
+                                               .occurrences = 3,
+                                               .mode = "lexical",
+                                               .dense = std::nullopt,
+                                               .lexical = 1.0F,
+                                               .trace_id = "4bf92f3577b34da6a3ce929d0e0e4736",
+                                               .span_id = "00f067aa0ba902b7"});
+    results.matches.push_back(nesso::TextMatch{.source = "b.log",
+                                               .line = 7,
+                                               .score = 0.5F,
+                                               .text = "bad \xFF byte\xC2\x85 for bob@example.org",
+                                               .array_element = true,
+                                               .occurrences = 1,
+                                               .mode = "lexical",
+                                               .dense = std::nullopt,
+                                               .lexical = 0.5F});
+    for (const ValueDisplay values : {ValueDisplay::Masked, ValueDisplay::Shown})
+    {
+        const auto json = nesso::cli::detail::OutcomeFromResults(results, nesso::cli::ResultFormat::Json, true, values);
+        const auto text = nesso::cli::detail::OutcomeFromResults(results, nesso::cli::ResultFormat::Text, true, values);
+        REQUIRE(json.rows.size() == 2);
+        REQUIRE(text.rows.size() == 1);
+        const std::vector<std::string> rows = TextRows(text.rows[0]);
+        REQUIRE(rows.size() == 2);
+        CHECK(rows[0] == nesso::cli::OneLine(Json::parse(json.rows[0])["text"].get<std::string>()) + " x3");
+        CHECK(rows[1] == nesso::cli::OneLine(Json::parse(json.rows[1])["text"].get<std::string>()));
+        for (std::size_t index = 0; index < json.rows.size(); ++index)
+        {
+            CHECK(json.rows[index] == nesso::cli::RenderMatchJson(results.matches[index], index + 1, values));
+        }
+        CHECK_FALSE(text.rows[0].contains("4bf92f3577b34da6a3ce929d0e0e4736"));
+        CHECK_FALSE(text.rows[0].contains("00f067aa0ba902b7"));
+    }
+}
+
+TEST_CASE("text rows hide the values of the privacy log unless privacy is false", "[mcp_tools][privacy]")
+{
+    Fixture fixture;
+    const std::string log = fixture.dir.Write("app.log", PRIVACY_LOG);
+    const std::string corpus = fixture.dir.Path("corpus.nesso");
+    REQUIRE(fixture.app.Index(nesso::IndexRequest{.files = {log}, .output = corpus}));
+    const std::vector<std::pair<std::string, std::string>> calls{
+        {"grep", R"("query":"accepted login","mode":"lexical","top_k":3,"files":[)" + Quoted(log) + "]"},
+        {"search", R"("query":"accepted login","mode":"lexical","top_k":3,"index":)" + Quoted(corpus)}};
+    for (const std::pair<std::string, std::string> &call : calls)
+    {
+        const auto masked = fixture.Call(call.first, "{" + call.second + "}");
+        CHECK_FALSE(masked.is_error);
+        REQUIRE(masked.rows.size() == 1);
+        CHECK(masked.rows[0].contains("accepted login for <*> from <*> session <*>"));
+        const auto shown = fixture.Call(call.first, "{" + call.second + R"(,"privacy":false})");
+        REQUIRE(shown.rows.size() == 1);
+        for (const std::string &secret : PRIVACY_SECRETS)
+        {
+            CHECK_FALSE(masked.rows[0].contains(secret));
+            CHECK(shown.rows[0].contains(secret));
+        }
+    }
 }
 
 TEST_CASE("bad grep arguments are error outcomes that name the problem", "[mcp_tools]")
@@ -400,7 +575,7 @@ TEST_CASE("search ranks a corpus that nesso index wrote", "[mcp_tools]")
     REQUIRE(fixture.app.Index(nesso::IndexRequest{.files = {log}, .output = corpus}));
 
     const auto outcome = fixture.Call("search", R"({"query":"payment timeout","index":)" + Quoted(corpus) +
-                                                    R"(,"mode":"lexical","top_k":1})");
+                                                    R"(,"mode":"lexical","top_k":1,"format":"json"})");
     CHECK_FALSE(outcome.is_error);
 
     const auto expected = fixture.app.Search(nesso::SearchRequest{
@@ -409,6 +584,12 @@ TEST_CASE("search ranks a corpus that nesso index wrote", "[mcp_tools]")
     REQUIRE(outcome.rows.size() == 1);
     CHECK(outcome.rows[0] == nesso::cli::RenderMatchJson(expected->matches[0], 1, ValueDisplay::Masked));
     CHECK(Json::parse(outcome.rows[0])["text"] == "payment timeout on node <*>");
+
+    const auto text = fixture.Call("search", R"({"query":"payment timeout","index":)" + Quoted(corpus) +
+                                                 R"(,"mode":"lexical","top_k":1})");
+    CHECK_FALSE(text.is_error);
+    CHECK(text.rows == std::vector<std::string>{nesso::cli::RenderCompactRows(*expected, false, ValueDisplay::Masked)});
+    CHECK(text.rows == std::vector<std::string>{"== " + log + "\n1:payment timeout on node <*>"});
 }
 
 TEST_CASE("search needs an existing corpus and valid arguments", "[mcp_tools]")
@@ -517,7 +698,8 @@ TEST_CASE("a no-match result is No matches. with no filter summary", "[mcp_tools
 TEST_CASE("results with no match give one reason block and no error", "[mcp_tools]")
 {
     nesso::TextResults none;
-    const auto empty = nesso::cli::detail::OutcomeFromResults(none);
+    const auto empty =
+        nesso::cli::detail::OutcomeFromResults(none, nesso::cli::ResultFormat::Json, false, ValueDisplay::Shown);
     CHECK_FALSE(empty.is_error);
     CHECK(empty.rows == std::vector<std::string>{"No matches."});
 
@@ -528,9 +710,13 @@ TEST_CASE("results with no match give one reason block and no error", "[mcp_tool
     match.score = 0.5F;
     match.text = "x";
     ranked.matches.push_back(match);
-    const auto rows = nesso::cli::detail::OutcomeFromResults(ranked);
+    const auto rows =
+        nesso::cli::detail::OutcomeFromResults(ranked, nesso::cli::ResultFormat::Json, false, ValueDisplay::Shown);
     CHECK_FALSE(rows.is_error);
     CHECK(rows.rows == std::vector<std::string>{nesso::cli::RenderMatchJson(ranked.matches[0], 1)});
+    const auto text =
+        nesso::cli::detail::OutcomeFromResults(ranked, nesso::cli::ResultFormat::Text, false, ValueDisplay::Shown);
+    CHECK(text.rows == std::vector<std::string>{"== app.log\n1:x"});
 }
 
 TEST_CASE("a deeply nested argument is an argument error, not a crash", "[mcp_tools]")
@@ -615,14 +801,21 @@ TEST_CASE("privacy is on by default and each call can turn it off", "[mcp_tools]
                                                           nesso::cli::DEFAULT_OVERVIEW_MAX_BYTES));
     CHECK(shown.rows[0].contains("login alice@example.org from 10.0.0.7 on dn228"));
 
-    const auto grep = fixture.Call("grep", R"({"query":"login",)" + files + R"(,"mode":"lexical"})");
+    const auto grep = fixture.Call("grep", R"({"query":"login",)" + files + R"(,"mode":"lexical","format":"json"})");
     CHECK_FALSE(grep.is_error);
     REQUIRE_FALSE(grep.rows.empty());
     CHECK(Json::parse(grep.rows[0])["text"] == "login <*> from <*> on <*>");
     const auto grep_shown =
-        fixture.Call("grep", R"({"query":"login",)" + files + R"(,"mode":"lexical","privacy":false})");
+        fixture.Call("grep", R"({"query":"login",)" + files + R"(,"mode":"lexical","privacy":false,"format":"json"})");
     REQUIRE_FALSE(grep_shown.rows.empty());
     CHECK(Json::parse(grep_shown.rows[0])["text"] == "login alice@example.org from 10.0.0.7 on dn228");
+
+    const auto grep_text = fixture.Call("grep", R"({"query":"login",)" + files + R"(,"mode":"lexical","top_k":1})");
+    CHECK(grep_text.rows == std::vector<std::string>{"== " + log + "\n1:login <*> from <*> on <*>"});
+    const auto grep_text_shown =
+        fixture.Call("grep", R"({"query":"login",)" + files + R"(,"mode":"lexical","top_k":1,"privacy":false})");
+    CHECK(grep_text_shown.rows ==
+          std::vector<std::string>{"== " + log + "\n1:login alice@example.org from 10.0.0.7 on dn228"});
 }
 
 TEST_CASE("a host started with --no-privacy shows values unless a call asks for privacy", "[mcp_tools][privacy]")
@@ -682,10 +875,14 @@ TEST_CASE("masked results leave out ids and mask the text", "[mcp_tools][privacy
                                               .lexical = std::nullopt,
                                               .trace_id = "4bf92f3577b34da6a3ce929d0e0e4736",
                                               .span_id = "00f067aa0ba902b7"});
-    const auto rows = nesso::cli::detail::OutcomeFromResults(ranked, ValueDisplay::Masked);
+    const auto rows =
+        nesso::cli::detail::OutcomeFromResults(ranked, nesso::cli::ResultFormat::Json, false, ValueDisplay::Masked);
     REQUIRE(rows.rows.size() == 1);
     const Json row = Json::parse(rows.rows[0]);
     CHECK(row["text"] == "user <*> at <*>");
     CHECK_FALSE(row.contains("trace_id"));
     CHECK_FALSE(row.contains("span_id"));
+    const auto text =
+        nesso::cli::detail::OutcomeFromResults(ranked, nesso::cli::ResultFormat::Text, false, ValueDisplay::Masked);
+    CHECK(text.rows == std::vector<std::string>{"== a.log\n1:user <*> at <*>"});
 }

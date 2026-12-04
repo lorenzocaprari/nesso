@@ -5,6 +5,7 @@
 #define NESSO_MCP_TOOLS_HPP
 
 #include <cli/mcp_protocol.hpp>
+#include <cli/mcp_render.hpp>
 #include <cli/value_display.hpp>
 #include <nesso/nesso.hpp>
 
@@ -30,8 +31,9 @@ inline constexpr std::size_t MIN_OVERVIEW_MAX_BYTES = 512;
 inline constexpr std::size_t MAX_OVERVIEW_MAX_BYTES = 65536;
 
 /// The tools `overview`, `grep`, and `search`, in that order. Each wraps the
-/// command of the same name. `grep` and `search` return the command's `--json`
-/// rows, one text block per row. `overview` returns one text block, the
+/// command of the same name. `grep` and `search` return one text block of
+/// `RenderCompactRows`, or with `format: json` the command's `--json` rows,
+/// one text block per row. `overview` returns one text block, the
 /// compact object of `RenderOverviewJson` (record `overview`), capped at
 /// `max_bytes`. They read local files and write nothing: there is no `index`
 /// tool, so a corpus for `search` comes from `nesso index`.
@@ -67,8 +69,9 @@ namespace detail
 /// with its reason, and any other error is a failure.
 [[nodiscard]] auto OutcomeFromError(const Error &error) -> McpToolOutcome;
 
-/// One text block per `--json` row of `results`, or the reason when there is none. Not an error.
-[[nodiscard]] auto OutcomeFromResults(const TextResults &results, ValueDisplay values = ValueDisplay::Shown)
+/// `Text`: one block, `RenderCompactRows(results, group, values)`. `Json`: one block per `--json` row of
+/// `results`. With no match, the one block is the reason. Not an error.
+[[nodiscard]] auto OutcomeFromResults(const TextResults &results, ResultFormat format, bool group, ValueDisplay values)
     -> McpToolOutcome;
 } // namespace detail
 

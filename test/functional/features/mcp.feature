@@ -196,7 +196,7 @@ Feature: MCP server over stdio (experimental)
     And stdin is:
       """
       {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
-      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"grep","arguments":{"query":"payment timeout","files":["app.log"],"top_k":2,"mode":"lexical"}}}
+      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"grep","arguments":{"query":"payment timeout","files":["app.log"],"top_k":2,"mode":"lexical","format":"json"}}}
       """
     When I run nesso with arguments mcp
     Then the exit code is 0
@@ -222,7 +222,7 @@ Feature: MCP server over stdio (experimental)
     And stdin is:
       """
       {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
-      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search","arguments":{"query":"payment timeout","index":"corpus.nesso","top_k":1,"mode":"lexical"}}}
+      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search","arguments":{"query":"payment timeout","index":"corpus.nesso","top_k":1,"mode":"lexical","format":"json"}}}
       """
     When I run nesso with arguments mcp
     Then the exit code is 0
@@ -424,7 +424,7 @@ Feature: MCP server over stdio (experimental)
       """
       {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
       {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"overview","arguments":{"files":["app.log"],"by":"new"}}}
-      {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"grep","arguments":{"query":"login","files":["app.log"],"mode":"lexical","top_k":1}}}
+      {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"grep","arguments":{"query":"login","files":["app.log"],"mode":"lexical","top_k":1,"format":"json"}}}
       {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"overview","arguments":{"files":["app.log"],"by":"new","privacy":false}}}
       {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"grep","arguments":{"query":"login","files":["app.log"],"mode":"lexical","top_k":1,"reveal_values":true}}}
       {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"grep","arguments":{"query":"login","files":["app.log"],"privacy":false,"reveal_values":true}}}

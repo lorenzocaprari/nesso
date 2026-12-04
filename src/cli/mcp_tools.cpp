@@ -4,6 +4,7 @@
 #include "nesso/nesso.hpp"
 #include "nesso/overview.hpp"
 #include <cli/mcp_protocol.hpp>
+#include <cli/mcp_render.hpp>
 #include <cli/mcp_tools.hpp>
 #include <cli/render_json.hpp>
 #include <cli/render_text.hpp>
@@ -43,6 +44,8 @@ constexpr std::string_view TOP_K_SCHEMA =
     R"("top_k":{"type":"integer","minimum":1,"maximum":1000,"default":5,"description":"Maximum number of matches, or of groups with group. Not with trace."})";
 constexpr std::string_view MODE_SCHEMA =
     R"("mode":{"type":"string","enum":["auto","hybrid","dense","lexical"],"default":"auto","description":"Ranking mode."})";
+constexpr std::string_view FORMAT_SCHEMA =
+    R"("format":{"type":"string","enum":["text","json"],"description":"text (default): line:text rows. json: JSON rows."})";
 constexpr std::string_view GROUP_SCHEMA =
     R"("group":{"type":"boolean","default":false,"description":"One row per masked dedup group, with its occurrence count. Not with trace."})";
 // The server's default goes into the schema, so a client reads the one it gets.
@@ -105,9 +108,9 @@ static auto MakeTools(bool privacy_default) -> std::vector<McpToolSpec>
                         "them and values are shown). With privacy, text is the masked template. With trace the rows "
                         "are trace_line records. The experimental host, level, and service arguments rank only the "
                         "lines that match them.",
-         .input_schema =
-             Object({QUERY_SCHEMA, FILES_SCHEMA, TOP_K_SCHEMA, MODE_SCHEMA, GROUP_SCHEMA, JSON_FIELD_SCHEMA, privacy},
-                    R"(["query","files"])")});
+         .input_schema = Object({QUERY_SCHEMA, FILES_SCHEMA, TOP_K_SCHEMA, MODE_SCHEMA, GROUP_SCHEMA, JSON_FIELD_SCHEMA,
+                                 privacy, FORMAT_SCHEMA},
+                                R"(["query","files"])")});
     tools.push_back(
         {.name = "search",
          .description = "Rank the lines of a corpus file that nesso index wrote, by meaning and by words. The server "
@@ -117,7 +120,7 @@ static auto MakeTools(bool privacy_default) -> std::vector<McpToolSpec>
          .input_schema = Object(
              {QUERY_SCHEMA,
               R"("index":{"type":"string","description":"Corpus file written by nesso index. A relative path resolves against the server's working directory."})",
-              TOP_K_SCHEMA, MODE_SCHEMA, GROUP_SCHEMA, privacy},
+              TOP_K_SCHEMA, MODE_SCHEMA, GROUP_SCHEMA, privacy, FORMAT_SCHEMA},
              R"(["query","index"])")});
     return tools;
 }
@@ -329,6 +332,7 @@ struct RankArguments
     std::size_t top_k = DEFAULT_TEXT_TOP_K;
     SearchMode mode = SearchMode::Auto;
     bool group = false;
+    ResultFormat format = ResultFormat::Text;
 };
 } // namespace
 
@@ -354,17 +358,35 @@ static auto ParseRank(const Json &arguments) -> Parsed<RankArguments>
     {
         return std::unexpected(group.error());
     }
-    return RankArguments{.query = std::move(*query), .top_k = *top_k, .mode = ToSearchMode(*mode), .group = *group};
+    auto format = OptionalChoice(arguments, "format", "text", {"text", "json"});
+    if (!format)
+    {
+        return std::unexpected(format.error());
+    }
+    return RankArguments{.query = std::move(*query),
+                         .top_k = *top_k,
+                         .mode = ToSearchMode(*mode),
+                         .group = *group,
+                         .format = *format == "json" ? ResultFormat::Json : ResultFormat::Text};
 }
 
-auto detail::OutcomeFromResults(const TextResults &results, ValueDisplay values) -> McpToolOutcome
+auto detail::OutcomeFromResults(const TextResults &results, ResultFormat format, bool group, ValueDisplay values)
+    -> McpToolOutcome
 {
+    if (results.matches.empty())
+    {
+        return Empty("No matches.");
+    }
+    if (format == ResultFormat::Text)
+    {
+        return McpToolOutcome{.rows = {RenderCompactRows(results, group, values)}, .is_error = false};
+    }
     McpToolOutcome outcome;
     for (std::size_t index = 0; index < results.matches.size(); ++index)
     {
         outcome.rows.push_back(RenderMatchJson(results.matches[index], index + 1, values));
     }
-    return outcome.rows.empty() ? Empty("No matches.") : outcome;
+    return outcome;
 }
 
 static auto RunOverview(const Json &arguments, bool privacy_default) -> McpToolOutcome
@@ -406,7 +428,8 @@ static auto RunOverview(const Json &arguments, bool privacy_default) -> McpToolO
 
 static auto RunGrep(const Nesso &nesso, const Json &arguments, bool privacy_default) -> McpToolOutcome
 {
-    if (const auto keys = CheckKeys(arguments, {"query", "files", "top_k", "mode", "group", "json_field", "privacy"});
+    if (const auto keys =
+            CheckKeys(arguments, {"query", "files", "top_k", "mode", "group", "json_field", "privacy", "format"});
         !keys)
     {
         return Failure(keys.error());
@@ -436,12 +459,14 @@ static auto RunGrep(const Nesso &nesso, const Json &arguments, bool privacy_defa
                                                 .archive_limits = {},
                                                 .observer = nullptr,
                                                 .filter = {}});
-    return results ? detail::OutcomeFromResults(*results, *values) : detail::OutcomeFromError(results.error());
+    return results ? detail::OutcomeFromResults(*results, rank->format, rank->group, *values)
+                   : detail::OutcomeFromError(results.error());
 }
 
 static auto RunSearch(const Nesso &nesso, const Json &arguments, bool privacy_default) -> McpToolOutcome
 {
-    if (const auto keys = CheckKeys(arguments, {"query", "index", "top_k", "mode", "group", "privacy"}); !keys)
+    if (const auto keys = CheckKeys(arguments, {"query", "index", "top_k", "mode", "group", "privacy", "format"});
+        !keys)
     {
         return Failure(keys.error());
     }
@@ -469,7 +494,8 @@ static auto RunSearch(const Nesso &nesso, const Json &arguments, bool privacy_de
                                                     .group = rank->group,
                                                     .trace = 0,
                                                     .filter = {}});
-    return results ? detail::OutcomeFromResults(*results, *values) : detail::OutcomeFromError(results.error());
+    return results ? detail::OutcomeFromResults(*results, rank->format, rank->group, *values)
+                   : detail::OutcomeFromError(results.error());
 }
 
 NessoToolHost::NessoToolHost(const Nesso &nesso, bool privacy_default)
