@@ -46,7 +46,7 @@ Chosen option: "A display policy over the existing template, with an explicit re
 
 ### Confirmation
 
-`test/unit/parser/privacy_mask_test.cpp` covers the address rule and its near-misses. `test/unit/nesso/render_json_test.cpp`, `render_text_test.cpp`, `overview_render_test.cpp`, `live_view_test.cpp`, and `mcp_tools_test.cpp` check the masked rows, the ids that are left out, and that `Shown` is today's bytes. `test/functional/features/privacy.feature` and `mcp.feature` check that IPs, UUIDs, mixed host names, addresses, timestamps, and trace ids do not reach stdout or stderr, that `--reveal-values` and `reveal_values` restore the bytes, and that exit codes do not change. `test/fuzz/fuzz_parser.cpp` checks that the privacy text is the template with addresses masked, never longer, and unchanged by a second pass.
+`test/unit/parser/privacy_mask_test.cpp` covers the address rule and its near-misses. `test/unit/nesso/render_json_test.cpp`, `render_text_test.cpp`, `overview_render_test.cpp`, `live_view_test.cpp`, and `mcp_tools_test.cpp` check the masked rows, the ids that are left out, and that `Shown` is today's bytes. `test/functional/features/privacy.feature` and `mcp.feature` check that IPs, UUIDs, mixed host names, addresses, timestamps, and trace ids do not reach stdout or stderr, that `--reveal-values` and, through MCP, `privacy: false` restore the bytes, and that exit codes do not change. `test/fuzz/fuzz_parser.cpp` checks that the privacy text is the template with addresses masked, never longer, and unchanged by a second pass.
 
 ## Pros and Cons of the Options
 
