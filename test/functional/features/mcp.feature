@@ -117,7 +117,7 @@ Feature: MCP server over stdio (experimental)
     And stdout line 2 has 1 content blocks
     And stdout line 2 content block 1 is:
       """
-      {"schema_version":2,"record":"overview","by":"rare","lines":3,"types":2,"rows":[{"rank":1,"count":1,"first_seen":2,"last_seen":2,"source":"app.log","kind":"line","line":2,"text":"kernel panic on <*>"},{"rank":2,"count":2,"first_seen":1,"last_seen":3,"source":"app.log","kind":"line","line":1,"text":"disk sda is healthy"}],"omitted":0,"truncated":false}
+      {"schema_version":2,"record":"overview","by":"rare","lines":3,"types":2,"source":"app.log","rows":[{"rank":1,"count":1,"first_seen":2,"last_seen":2,"line":2,"text":"kernel panic on <*>"},{"rank":2,"count":2,"first_seen":1,"last_seen":3,"line":1,"text":"disk sda is healthy"}],"omitted":0,"truncated":false}
       """
     And stderr is empty
 
@@ -138,7 +138,7 @@ Feature: MCP server over stdio (experimental)
     And stdout line 2 has 1 content blocks
     And stdout line 2 content block 1 is:
       """
-      {"schema_version":2,"record":"overview","by":"new","lines":3,"types":2,"rows":[{"rank":1,"count":1,"first_seen":2,"last_seen":2,"source":"app.log","kind":"line","line":2,"text":"kernel panic on <*>"}],"omitted":1,"truncated":false}
+      {"schema_version":2,"record":"overview","by":"new","lines":3,"types":2,"source":"app.log","rows":[{"rank":1,"count":1,"first_seen":2,"last_seen":2,"line":2,"text":"kernel panic on <*>"}],"omitted":1,"truncated":false}
       """
 
   Scenario: overview lists 10 types by default and stays within max_bytes
@@ -174,13 +174,13 @@ Feature: MCP server over stdio (experimental)
     Then the exit code is 0
     And every stdout line is a JSON-RPC message
     And stdout line 2 has 1 content blocks
-    And stdout line 2 content block 1 contains "\"rows\":[{\"rank\":1,\"count\":1,\"first_seen\":12,\"last_seen\":12,\"source\":\"app.log\",\"kind\":\"line\",\"line\":12,\"text\":\"mu event\"}"
+    And stdout line 2 content block 1 contains "\"types\":12,\"source\":\"app.log\",\"rows\":[{\"rank\":1,\"count\":1,\"first_seen\":12,\"last_seen\":12,\"line\":12,\"text\":\"mu event\"}"
     And stdout line 2 content block 1 contains "{\"rank\":10,"
     And stdout line 2 content block 1 does not contain "{\"rank\":11,"
     And stdout line 2 content block 1 contains "\"omitted\":2,\"truncated\":false}"
     And stdout line 3 has "result.isError" equal to "false"
     And stdout line 3 has 1 content blocks
-    And stdout line 3 content block 1 contains "\"rows\":[{\"rank\":1,\"count\":1,\"first_seen\":2,\"last_seen\":2,\"source\":\"wide.log\",\"kind\":\"line\",\"line\":2,\"text\":\"second wide line yyy"
+    And stdout line 3 content block 1 contains "\"source\":\"wide.log\",\"rows\":[{\"rank\":1,\"count\":1,\"first_seen\":2,\"last_seen\":2,\"line\":2,\"text\":\"second wide line yyy"
     And stdout line 3 content block 1 contains "\"omitted\":1,\"truncated\":true}"
     And stdout line 4 has "result.isError" equal to "true"
     And stdout line 4 content block 1 is:

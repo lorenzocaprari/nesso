@@ -204,8 +204,8 @@ TEST_CASE("the compact overview is one object with its keys in order", "[overvie
     CHECK(
         nesso::cli::RenderOverviewJson(results, nesso::EventOrder::Rare, nesso::cli::ValueDisplay::Shown, 8192) ==
         R"({"schema_version":2,"record":"overview","by":"rare","lines":2000,"types":146,"rows":[)"
-        R"({"rank":1,"count":3,"first_seen":7,"last_seen":90,"source":"app.log","kind":"line","line":12,"text":"disk 3 failed"},)"
-        R"({"rank":2,"count":1,"first_seen":2000,"last_seen":2000,"source":"rows.json","kind":"element","line":4,"text":"say \"hi\"\n"}],)"
+        R"({"rank":1,"count":3,"first_seen":7,"last_seen":90,"source":"app.log","line":12,"text":"disk 3 failed"},)"
+        R"({"rank":2,"count":1,"first_seen":2000,"last_seen":2000,"source":"rows.json","line":4,"text":"say \"hi\"\n"}],)"
         R"("omitted":144,"truncated":false})");
     CHECK(nesso::cli::RenderOverviewJson(results, nesso::EventOrder::New, nesso::cli::ValueDisplay::Shown, 8192)
               .starts_with(R"({"schema_version":2,"record":"overview","by":"new","lines":2000,)"));
@@ -224,11 +224,10 @@ TEST_CASE("the compact overview masks text under privacy and has no key", "[over
                                         .last_seen = 90}};
     const std::string masked =
         nesso::cli::RenderOverviewJson(results, nesso::EventOrder::Rare, nesso::cli::ValueDisplay::Masked, 8192);
-    CHECK(
-        masked ==
-        R"({"schema_version":2,"record":"overview","by":"rare","lines":2000,"types":146,"rows":[)"
-        R"({"rank":1,"count":3,"first_seen":7,"last_seen":90,"source":"app.log","kind":"line","line":12,"text":"mail to <*> failed <*> times"}],)"
-        R"("omitted":145,"truncated":false})");
+    CHECK(masked ==
+          R"({"schema_version":2,"record":"overview","by":"rare","lines":2000,"types":146,"source":"app.log","rows":[)"
+          R"({"rank":1,"count":3,"first_seen":7,"last_seen":90,"line":12,"text":"mail to <*> failed <*> times"}],)"
+          R"("omitted":145,"truncated":false})");
     CHECK_FALSE(masked.contains("\"key\""));
     CHECK_FALSE(masked.contains("alice"));
     CHECK(Compact(results, 8192).contains(R"("text":"mail to alice@example.org failed 3 times")"));
@@ -237,11 +236,11 @@ TEST_CASE("the compact overview masks text under privacy and has no key", "[over
 TEST_CASE("the compact overview replaces invalid utf-8 and may list no rows", "[overview][mcp]")
 {
     const nesso::OverviewResults results = Results({Row("a\xFF.log", 1, "bad \xC3 end \xC3\xA9")}, 1);
-    CHECK(
-        Compact(results, 8192) ==
-        "{\"schema_version\":2,\"record\":\"overview\",\"by\":\"rare\",\"lines\":100,\"types\":1,\"rows\":["
-        "{\"rank\":1,\"count\":1,\"first_seen\":1,\"last_seen\":1,\"source\":\"a\xEF\xBF\xBD.log\","
-        "\"kind\":\"line\",\"line\":1,\"text\":\"bad \xEF\xBF\xBD end \xC3\xA9\"}],\"omitted\":0,\"truncated\":false}");
+    CHECK(Compact(results, 8192) ==
+          "{\"schema_version\":2,\"record\":\"overview\",\"by\":\"rare\",\"lines\":100,\"types\":1,"
+          "\"source\":\"a\xEF\xBF\xBD.log\",\"rows\":["
+          "{\"rank\":1,\"count\":1,\"first_seen\":1,\"last_seen\":1,"
+          "\"line\":1,\"text\":\"bad \xEF\xBF\xBD end \xC3\xA9\"}],\"omitted\":0,\"truncated\":false}");
 
     CHECK(
         Compact(Results({}, 7), 8192) ==
@@ -319,7 +318,9 @@ TEST_CASE("max_bytes leaves out a row that does not fit with empty text, and eve
     const std::string empty_text = Compact(single, whole.size() - 4);
     CHECK(empty_text.ends_with(R"("text":""}],"omitted":0,"truncated":true})"));
     CHECK(empty_text.size() == whole.size() - 4);
-    CHECK(Compact(single, whole.size() - 5).ends_with(R"("rows":[],"omitted":1,"truncated":true})"));
+    CHECK(
+        Compact(single, whole.size() - 5) ==
+        R"({"schema_version":2,"record":"overview","by":"rare","lines":100,"types":1,"rows":[],"omitted":1,"truncated":true})");
 }
 
 TEST_CASE("the compact overview repeats its bytes and stays within max_bytes", "[overview][mcp][budget]")
@@ -339,4 +340,63 @@ TEST_CASE("the compact overview repeats its bytes and stays within max_bytes", "
         CHECK(parsed["omitted"].get<std::size_t>() == 60 - parsed["rows"].size());
         CHECK(parsed["truncated"].get<bool>() == (budget != WIDE_OPEN));
     }
+}
+
+TEST_CASE("two sources put source on every row and none at the top", "[overview][mcp]")
+{
+    const std::string object =
+        Compact(Results({Row("a.log", 1, "one"), Row("b.log", 2, "two"), Row("a.log", 3, "three")}, 3), WIDE_OPEN);
+    CHECK(object == R"({"schema_version":2,"record":"overview","by":"rare","lines":100,"types":3,"rows":[)"
+                    R"({"rank":1,"count":1,"first_seen":1,"last_seen":1,"source":"a.log","line":1,"text":"one"},)"
+                    R"({"rank":2,"count":1,"first_seen":2,"last_seen":2,"source":"b.log","line":2,"text":"two"},)"
+                    R"({"rank":3,"count":1,"first_seen":3,"last_seen":3,"source":"a.log","line":3,"text":"three"}],)"
+                    R"("omitted":0,"truncated":false})");
+    CHECK_FALSE(object.contains("\"kind\""));
+}
+
+TEST_CASE("one shared source is named once, after types", "[overview][mcp]")
+{
+    const std::string object = Compact(Results({Row("a.log", 1, "one"), Row("a.log", 2, "two")}, 2), WIDE_OPEN);
+    CHECK(object ==
+          R"({"schema_version":2,"record":"overview","by":"rare","lines":100,"types":2,"source":"a.log","rows":[)"
+          R"({"rank":1,"count":1,"first_seen":1,"last_seen":1,"line":1,"text":"one"},)"
+          R"({"rank":2,"count":1,"first_seen":2,"last_seen":2,"line":2,"text":"two"}],"omitted":0,"truncated":false})");
+}
+
+TEST_CASE("a source longer than max_bytes prints no row and no source key", "[overview][mcp][budget]")
+{
+    const std::string long_source = std::string(600, 's') + ".log";
+    CHECK(
+        Compact(Results({Row(long_source, 1, "x"), Row(long_source, 2, "y")}, 2), 512) ==
+        R"({"schema_version":2,"record":"overview","by":"rare","lines":100,"types":2,"rows":[],"omitted":2,"truncated":true})");
+}
+
+TEST_CASE("one row ending exactly at max_bytes with the shared source is kept whole", "[overview][mcp][budget]")
+{
+    const nesso::OverviewResults results = Results({Row("shared.log", 4, "abc")}, 1);
+    const std::string whole = Compact(results, WIDE_OPEN);
+    CHECK(whole ==
+          R"({"schema_version":2,"record":"overview","by":"rare","lines":100,"types":1,"source":"shared.log","rows":[)"
+          R"({"rank":1,"count":1,"first_seen":4,"last_seen":4,"line":4,"text":"abc"}],"omitted":0,"truncated":false})");
+    CHECK(Compact(results, whole.size()) == whole);
+    // One byte less cuts the text, and the source stays with the row.
+    const std::string cut = Compact(results, whole.size() - 1);
+    CHECK(cut.contains(R"("types":1,"source":"shared.log","rows":[)"));
+    CHECK(cut.ends_with(R"("text":"ab"}],"omitted":0,"truncated":true})"));
+}
+
+TEST_CASE("a row that is not printed decides the layout too", "[overview][mcp][budget]")
+{
+    const nesso::OverviewResults results = Results({Row("a.log", 1, "first"), Row("b.log", 2, "second")}, 2);
+    const std::string first_only = Compact(Results({Row("a.log", 1, "first")}, 2), WIDE_OPEN);
+    // Room for the first row with its own source, and not for the second.
+    const std::string capped = Compact(results, first_only.size() + std::string(R"(,"source":"a.log")").size());
+    CHECK(capped.contains(R"("types":2,"rows":[{"rank":1,"count":1,"first_seen":1,"last_seen":1,"source":"a.log",)"));
+    CHECK_FALSE(capped.contains("b.log"));
+    CHECK(capped.ends_with(R"(}],"omitted":1,"truncated":true})"));
+}
+
+TEST_CASE("no rows means no source key", "[overview][mcp]")
+{
+    CHECK_FALSE(Compact(Results({}, 7), WIDE_OPEN).contains("source"));
 }

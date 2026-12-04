@@ -19,6 +19,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace nesso::cli
 {
@@ -221,13 +222,28 @@ static auto FittingPrefix(std::string_view text, std::size_t room) -> std::strin
     return text.substr(0, end);
 }
 
-// One compact row. `quoted_text` is the JSON string of its text.
-static auto CompactRow(const EventTypeRow &row, std::size_t rank, std::string_view quoted_text) -> std::string
+// One compact row. `quoted_text` is the JSON string of its text. The row names
+// its source only when the rows do not share one.
+static auto CompactRow(const EventTypeRow &row, std::size_t rank, std::string_view quoted_text, bool with_source)
+    -> std::string
 {
-    return std::format(R"({{"rank":{},"count":{},"first_seen":{},"last_seen":{},"source":{},"kind":"{}","line":{},)"
-                       R"("text":{}}})",
-                       rank, row.count, row.first_seen, row.last_seen, DumpString(row.source),
-                       row.array_element ? "element" : "line", row.line, quoted_text);
+    std::string out = std::format(R"({{"rank":{},"count":{},"first_seen":{},"last_seen":{},)", rank, row.count,
+                                  row.first_seen, row.last_seen);
+    if (with_source)
+    {
+        out.append(R"("source":)");
+        out.append(DumpString(row.source));
+        out.push_back(',');
+    }
+    out.append(std::format(R"("line":{},"text":{}}})", row.line, quoted_text));
+    return out;
+}
+
+// True when there is a row and every row has the source of the first.
+static auto SharesOneSource(const std::vector<EventTypeRow> &rows) -> bool
+{
+    return !rows.empty() && std::ranges::all_of(rows, [&rows](const EventTypeRow &row) -> bool
+                                                { return row.source == rows.front().source; });
 }
 
 static auto OverviewTail(std::uint64_t omitted, bool truncated) -> std::string
@@ -239,17 +255,24 @@ auto RenderOverviewJson(const OverviewResults &results, EventOrder order, ValueD
     -> std::string
 {
     std::string out =
-        std::format(R"({{"schema_version":{},"record":"overview","by":"{}","lines":{},"types":{},"rows":[)",
-                    SCHEMA_VERSION, order == EventOrder::New ? "new" : "rare", results.lines, results.types);
+        std::format(R"({{"schema_version":{},"record":"overview","by":"{}","lines":{},"types":{})", SCHEMA_VERSION,
+                    order == EventOrder::New ? "new" : "rare", results.lines, results.types);
+    // The layout is decided over every ranked row, printed or not. A shared
+    // source is charged to the first row and printed only with it.
+    const bool shared = SharesOneSource(results.rows);
+    constexpr std::string_view rows_key = R"(,"rows":[)";
+    const std::string opening = shared
+                                    ? R"(,"source":)" + DumpString(results.rows.front().source) + std::string{rows_key}
+                                    : std::string{rows_key};
     std::size_t printed = 0;
     bool truncated = false;
     for (const EventTypeRow &row : results.rows)
     {
-        const std::string_view separator = printed == 0 ? "" : ",";
+        const std::string_view separator = printed == 0 ? std::string_view{opening} : ",";
         const std::uint64_t omitted = results.types - (printed + 1);
         const std::string text = PrintedText(row.text, values);
         const std::string quoted = DumpString(text);
-        const std::string whole = CompactRow(row, printed + 1, quoted);
+        const std::string whole = CompactRow(row, printed + 1, quoted, !shared);
         if (out.size() + separator.size() + whole.size() + OverviewTail(omitted, false).size() <= max_bytes)
         {
             out.append(separator);
@@ -258,7 +281,8 @@ auto RenderOverviewJson(const OverviewResults &results, EventOrder order, ValueD
             continue;
         }
         truncated = true;
-        const std::size_t fixed = out.size() + separator.size() + CompactRow(row, printed + 1, R"("")").size() +
+        const std::size_t fixed = out.size() + separator.size() +
+                                  CompactRow(row, printed + 1, R"("")", !shared).size() +
                                   OverviewTail(omitted, true).size();
         // The cut text is shorter than the whole one, so an empty text is
         // never kept as if it were cut.
@@ -267,10 +291,14 @@ auto RenderOverviewJson(const OverviewResults &results, EventOrder order, ValueD
         {
             out.append(separator);
             out.append(CompactRow(row, printed + 1,
-                                  DumpString(FittingPrefix(text, std::min(max_bytes - fixed, escaped - 1)))));
+                                  DumpString(FittingPrefix(text, std::min(max_bytes - fixed, escaped - 1))), !shared));
             ++printed;
         }
         break;
+    }
+    if (printed == 0)
+    {
+        out.append(rows_key);
     }
     out.append(OverviewTail(results.types - printed, truncated));
     return out;

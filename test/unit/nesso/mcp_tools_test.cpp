@@ -16,6 +16,7 @@
 #include <nlohmann/json_fwd.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <expected>
 #include <filesystem>
@@ -190,8 +191,8 @@ constexpr std::string_view PRIVACY_LOG =
     "2026-12-02T10:00:05Z dn229 sshd[4243]: accepted login for bob@example.org from 10.0.0.8 session "
     "223e4567-e89b-12d3-a456-426614174001\n"
     "disk sda is healthy\n";
-const std::vector<std::string> PRIVACY_SECRETS{"dn228",       "10.0.0.7", "123e4567", "alice",
-                                               "example.org", "bob",      "10.0.0.8", "dn229"};
+constexpr std::array<std::string_view, 8> PRIVACY_SECRETS{"dn228",       "10.0.0.7", "123e4567", "alice",
+                                                          "example.org", "bob",      "10.0.0.8", "dn229"};
 
 // The text after `<line>:` of each row of a text block, in order. Header lines are skipped.
 auto TextRows(const std::string &block) -> std::vector<std::string>
@@ -326,11 +327,10 @@ TEST_CASE("overview returns one compact object, not the --json rows", "[mcp_tool
     CHECK_FALSE(outcome.is_error);
     REQUIRE(outcome.rows.size() == 1);
     CHECK(outcome.rows[0] ==
-          R"({"schema_version":2,"record":"overview","by":"rare","lines":4,"types":2,"rows":[)"
-          R"({"rank":1,"count":1,"first_seen":1,"last_seen":1,"source":)" +
-              Quoted(log) + R"(,"kind":"line","line":1,"text":"kernel panic"},)" +
-              R"({"rank":2,"count":3,"first_seen":2,"last_seen":4,"source":)" + Quoted(log) +
-              R"(,"kind":"line","line":2,"text":"disk <*> is healthy"}],"omitted":0,"truncated":false})");
+          R"({"schema_version":2,"record":"overview","by":"rare","lines":4,"types":2,"source":)" + Quoted(log) +
+              R"(,"rows":[{"rank":1,"count":1,"first_seen":1,"last_seen":1,"line":1,"text":"kernel panic"},)"
+              R"({"rank":2,"count":3,"first_seen":2,"last_seen":4,"line":2,"text":"disk <*> is healthy"}],)"
+              R"("omitted":0,"truncated":false})");
 
     const auto expected =
         nesso::Overview(nesso::OverviewRequest{.files = {log}, .top_k = nesso::cli::DEFAULT_TOOL_OVERVIEW_TOP_K});
@@ -338,7 +338,20 @@ TEST_CASE("overview returns one compact object, not the --json rows", "[mcp_tool
     CHECK(outcome.rows[0] == nesso::cli::RenderOverviewJson(*expected, nesso::EventOrder::Rare, ValueDisplay::Masked,
                                                             nesso::cli::DEFAULT_OVERVIEW_MAX_BYTES));
     CHECK_FALSE(outcome.rows[0].contains("\"key\""));
+    CHECK_FALSE(outcome.rows[0].contains("\"kind\""));
     CHECK_FALSE(outcome.rows[0].contains("event_type"));
+
+    // Two files name the source on each row instead.
+    const std::string other = fixture.dir.Write("other.log", "kernel oops\n");
+    const auto both = fixture.Call("overview", R"({"files":[)" + Quoted(log) + "," + Quoted(other) + "]}");
+    REQUIRE(both.rows.size() == 1);
+    const Json object = Json::parse(both.rows[0]);
+    CHECK_FALSE(object.contains("source"));
+    for (const Json &row : object["rows"])
+    {
+        CHECK(row.contains("source"));
+        CHECK_FALSE(row.contains("kind"));
+    }
 }
 
 TEST_CASE("overview takes top_k, by, and json_field", "[mcp_tools]")
@@ -645,7 +658,7 @@ TEST_CASE("text rows hide the values of the privacy log unless privacy is false"
         CHECK(masked.rows[0].contains("accepted login for <*> from <*> session <*>"));
         const auto shown = fixture.Call(call.first, "{" + call.second + R"(,"privacy":false})");
         REQUIRE(shown.rows.size() == 1);
-        for (const std::string &secret : PRIVACY_SECRETS)
+        for (const std::string_view secret : PRIVACY_SECRETS)
         {
             CHECK_FALSE(masked.rows[0].contains(secret));
             CHECK(shown.rows[0].contains(secret));
@@ -757,6 +770,7 @@ TEST_CASE("dropped arguments are unknown on every tool", "[mcp_tools]")
                 fixture.Call(call.first, "{" + call.second + ",\"" + argument.first + "\":" + argument.second + "}");
             CHECK(outcome.is_error);
             CHECK(outcome.rows == std::vector<std::string>{"unknown argument: " + argument.first});
+            CHECK_FALSE(outcome.rows.front().contains("Filters kept"));
         }
     }
 }

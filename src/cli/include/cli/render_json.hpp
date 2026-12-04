@@ -56,17 +56,20 @@ namespace nesso::cli
 
 /// The `overview` MCP result: one JSON object of at most `max_bytes` UTF-8
 /// bytes. Keys, in order: schema_version (2), record (`overview`), by (`rare`
-/// or `new`, from `order`), lines, types, rows, omitted, truncated. Each row
-/// has, in order: rank, count, first_seen, last_seen, source, kind, line, text.
-/// There is no `key`. `text` is the first line of the type, `PrivacyMask`ed
-/// under `Masked`, and invalid UTF-8 in `source` and `text` becomes U+FFFD.
+/// or `new`, from `order`), lines, types, source when every row of `results`
+/// has the same source, rows, omitted, truncated. Each row has, in order:
+/// rank, count, first_seen, last_seen, source when the rows of `results` do
+/// not share one, line, text. There is no `kind` and no `key`. `text` is the
+/// first line of the type, `PrivacyMask`ed under `Masked`, and invalid UTF-8
+/// in `source` and `text` becomes U+FFFD.
 ///
 /// Rows of `results` are added in order. When the next one would pass
 /// `max_bytes`, its `text` is cut on a code point, never inside an escape, to
 /// the longest prefix that fits and is shorter than the whole text. If it does
 /// not fit with an empty `text`, it is left out. Either way no later row is
-/// added and `truncated` is true. `omitted` is `results.types` minus the rows
-/// printed. Only an object with no row can be longer than `max_bytes`.
+/// added and `truncated` is true. A shared `source` counts toward the first
+/// row and is printed only with it. `omitted` is `results.types` minus the
+/// rows printed. Only an object with no row can be longer than `max_bytes`.
 [[nodiscard]] auto RenderOverviewJson(const OverviewResults &results, EventOrder order, ValueDisplay values,
                                       std::size_t max_bytes) -> std::string;
 
