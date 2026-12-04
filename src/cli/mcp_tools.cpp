@@ -97,7 +97,6 @@ static auto MakeTools(bool privacy_default) -> std::vector<McpToolSpec>
     std::vector<McpToolSpec> tools;
     tools.push_back(
         {.name = "overview",
-         .title = "List event types",
          .description = "List the distinct event types of log files, rarest first or latest first, with a count and "
                         "the masked template of each (with privacy false, its first line). Numbers, ids, and "
                         "timestamps are masked when grouping. No model is loaded. Start here to see what a log "
@@ -116,7 +115,6 @@ static auto MakeTools(bool privacy_default) -> std::vector<McpToolSpec>
              R"(["files"])")});
     tools.push_back(
         {.name = "grep",
-         .title = "Search files by meaning",
          .description = "Rank the lines of log files against a natural-language query, by meaning and by words. Embeds "
                         "the files on every call (the local model loads once, on the first call), so use search on "
                         "a corpus for repeated queries. Each result block is one JSON row (schema_version 2: rank, "
@@ -131,7 +129,6 @@ static auto MakeTools(bool privacy_default) -> std::vector<McpToolSpec>
                     R"(["query","files"])")});
     tools.push_back(
         {.name = "search",
-         .title = "Search a corpus by meaning",
          .description = "Rank the lines of a corpus file that nesso index wrote, by meaning and by words. The server "
                         "never writes a corpus: run nesso index -o corpus.nesso FILES first. Each result block is "
                         "one JSON row, as for grep. With host, level, or service the sources are read again, and a "

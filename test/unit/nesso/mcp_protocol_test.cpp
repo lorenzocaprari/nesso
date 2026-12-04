@@ -23,7 +23,6 @@ class FakeHost final : public nesso::cli::McpToolHost
   public:
     FakeHost()
         : tools_{{.name = "echo",
-                  .title = "Echo",
                   .description = "Echo rows.",
                   .input_schema = R"({"type":"object","properties":{"fail":{"type":"boolean"}}})"}}
     {
@@ -155,7 +154,7 @@ TEST_CASE("tools/list names each tool with its schema and read-only annotations"
     session.Initialize();
     CHECK(
         session.Send(R"({"jsonrpc":"2.0","id":2,"method":"tools/list"})") ==
-        R"({"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"echo","title":"Echo","description":"Echo rows.","inputSchema":{"type":"object","properties":{"fail":{"type":"boolean"}}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}]}})");
+        R"({"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"echo","description":"Echo rows.","inputSchema":{"type":"object","properties":{"fail":{"type":"boolean"}}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}]}})");
 }
 
 TEST_CASE("tools/call returns one text block per row", "[mcp]")

@@ -124,7 +124,6 @@ TEST_CASE("the host offers overview, grep, and search with object schemas", "[mc
     CHECK(tools[2].name == "search");
     for (const nesso::cli::McpToolSpec &tool : tools)
     {
-        CHECK_FALSE(tool.title.empty());
         CHECK_FALSE(tool.description.empty());
         const Json schema = Json::parse(tool.input_schema);
         CHECK(schema["type"] == "object");

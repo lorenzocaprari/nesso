@@ -29,7 +29,6 @@ inline constexpr int JSONRPC_INVALID_PARAMS = -32602;
 struct McpToolSpec
 {
     std::string name;
-    std::string title;
     std::string description;
     std::string input_schema;
 };
