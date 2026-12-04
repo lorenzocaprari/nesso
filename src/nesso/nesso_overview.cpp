@@ -40,10 +40,17 @@ static auto TooManyEventTypes(const std::filesystem::path &path, LineCounts coun
     return error;
 }
 
-// The no-match outcome when a filter is set and no kept line passed it. It
-// comes after the empty-input check, which keeps its own error.
-static auto NoLineAfterFilter(LineCounts counts, std::vector<BundleSkipSummary> bundle_skips, size_t seen) -> Error
+// Why nothing was counted. No kept line at all is the empty-input error, as
+// without a filter. Kept lines that the filter all left out are a no-match.
+static auto NothingCounted(const std::vector<std::filesystem::path> &files, LineCounts counts,
+                           std::vector<BundleSkipSummary> bundle_skips, size_t seen) -> Error
 {
+    if (seen == 0)
+    {
+        const ErrorCause cause = NoKeptLines(counts) ? ErrorCause::EmptyFile : ErrorCause::NothingIndexable;
+        const std::filesystem::path path = files.size() == 1 ? files.front() : std::filesystem::path{};
+        return MakeError(ErrorKind::EmptyInput, cause, path, std::move(counts), std::move(bundle_skips));
+    }
     Error error = MakeError(ErrorKind::NoMatches, ErrorCause::None, {}, std::move(counts), std::move(bundle_skips));
     error.filter = FilterCounts{.active = true, .total = seen, .kept = 0, .unverified = 0};
     return error;
@@ -146,15 +153,9 @@ auto Overview(const OverviewRequest &request) -> std::expected<OverviewResults, 
 
     LineCounts counts = MakeLineCounts(stats, std::string{request.json_field});
     // Without a filter every kept line is tallied, so `seen` is `tally.Lines()`.
-    if (seen == 0)
-    {
-        const ErrorCause cause = NoKeptLines(counts) ? ErrorCause::EmptyFile : ErrorCause::NothingIndexable;
-        const std::filesystem::path path = files.size() == 1 ? files.front() : std::filesystem::path{};
-        return std::unexpected(MakeError(ErrorKind::EmptyInput, cause, path, std::move(counts), scan.bundle_skips));
-    }
     if (tally.Lines() == 0)
     {
-        return std::unexpected(NoLineAfterFilter(std::move(counts), std::move(scan.bundle_skips), seen));
+        return std::unexpected(NothingCounted(files, std::move(counts), std::move(scan.bundle_skips), seen));
     }
     return MakeResults(tally, request, std::move(counts), std::move(scan.bundle_skips));
 }

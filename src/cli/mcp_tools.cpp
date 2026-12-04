@@ -514,11 +514,11 @@ static auto RunOverview(const Json &arguments, bool privacy_default) -> McpToolO
             return Failure(*problem);
         }
     }
-    const EventOrder by = *order == "new" ? EventOrder::New : EventOrder::Rare;
+    const EventOrder event_order = *order == "new" ? EventOrder::New : EventOrder::Rare;
     const auto results = Overview(OverviewRequest{.files = std::move(*files),
                                                   .top_k = *top_k,
                                                   .json_field = std::move(*json_field),
-                                                  .order = by,
+                                                  .order = event_order,
                                                   .archive_limits = {},
                                                   .max_types = DEFAULT_MAX_EVENT_TYPES,
                                                   .filter = std::move(*filter)});
@@ -526,7 +526,7 @@ static auto RunOverview(const Json &arguments, bool privacy_default) -> McpToolO
     {
         return detail::OutcomeFromError(results.error());
     }
-    return McpToolOutcome{.rows = {RenderOverviewJson(*results, by, *values, *max_bytes)}, .is_error = false};
+    return McpToolOutcome{.rows = {RenderOverviewJson(*results, event_order, *values, *max_bytes)}, .is_error = false};
 }
 
 static auto RunGrep(const Nesso &nesso, const Json &arguments, bool privacy_default) -> McpToolOutcome
