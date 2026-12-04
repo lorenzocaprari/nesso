@@ -8,7 +8,10 @@
 #include <nesso/nesso.hpp>
 
 #include <expected>
+#include <string>
+#include <string_view>
 #include <variant>
+#include <vector>
 
 namespace nesso::cli
 {
@@ -25,6 +28,10 @@ struct ParsedCommand
 /// command should run: help and version yield 0, and a usage error yields 2
 /// after printing CLI11's diagnostic.
 [[nodiscard]] auto ParseCommandLine(int argc, char **argv) -> std::expected<ParsedCommand, int>;
+
+/// Every option `grep` or `index` accepts: the long name, or the name of a
+/// positional. `--help` is left out. Empty for any other subcommand.
+[[nodiscard]] auto SubcommandOptionNames(std::string_view subcommand) -> std::vector<std::string>;
 
 } // namespace nesso::cli
 

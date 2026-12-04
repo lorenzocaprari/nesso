@@ -1,5 +1,6 @@
 add_library(
   nesso_core
+  cache_namespace.cpp
   distance.cpp
   corpus_format.cpp
   corpus_policy.cpp

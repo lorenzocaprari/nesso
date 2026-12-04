@@ -28,6 +28,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace nesso::cli
@@ -586,6 +587,37 @@ auto ParseCommandLine(int argc, char **argv) -> std::expected<ParsedCommand, int
                              .request = McpCommand{.privacy = !text.no_privacy}};
     }
     return MakeParsedCommand(*grep.cmd, *index.cmd, *model_dir_opt, text, *threads);
+}
+
+auto SubcommandOptionNames(std::string_view subcommand) -> std::vector<std::string>
+{
+    TextOptions text;
+    CLI::App app;
+    const TextSubcommand grep = AddGrepSubcommand(app, text);
+    const TextSubcommand index = AddIndexSubcommand(app, text);
+    const CLI::App *command = nullptr;
+    if (subcommand == "grep")
+    {
+        command = grep.cmd;
+    }
+    else if (subcommand == "index")
+    {
+        command = index.cmd;
+    }
+    std::vector<std::string> names;
+    if (command == nullptr)
+    {
+        return names;
+    }
+    for (const CLI::Option *option : command->get_options())
+    {
+        std::string name = option->get_name();
+        if (option != command->get_help_ptr() && name != "--help")
+        {
+            names.push_back(std::move(name));
+        }
+    }
+    return names;
 }
 
 } // namespace nesso::cli

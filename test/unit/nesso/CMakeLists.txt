@@ -142,7 +142,18 @@ set_property(
   PROPERTY CXX_COMPILER_LAUNCHER
            "${CMAKE_CURRENT_SOURCE_DIR}/strip-coverage-flags")
 
+add_executable(cache_keys_test cache_keys_test.cpp)
+add_test(NAME cache_keys_test COMMAND cache_keys_test)
+target_link_libraries(
+  cache_keys_test PRIVATE nesso_options nesso_cli nesso_lib nesso_embed
+                          nesso_core Catch2::Catch2WithMain)
+set_property(
+  TARGET cache_keys_test
+  PROPERTY CXX_COMPILER_LAUNCHER
+           "${CMAKE_CURRENT_SOURCE_DIR}/strip-coverage-flags")
+
 set_tests_properties(
+  cache_keys_test
   model_paths_test
   nesso_facade_test
   error_test
