@@ -54,3 +54,4 @@ record.
 | 0018 | Map export fields onto header slots and follow a trace | accepted | 2026-12-01 |
 | 0019 | Hide variable values in output on request | proposed | 2026-12-02 |
 | 0020 | Keep a local cache of embeddings and per-source corpora | proposed | 2026-12-02 |
+| 0021 | Serve a compact overview through MCP and keep the CLI table | proposed | 2026-12-04 |
