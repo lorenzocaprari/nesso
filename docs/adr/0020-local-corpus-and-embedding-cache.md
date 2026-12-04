@@ -1,6 +1,6 @@
 ---
-status: "proposed"
-date: "2026-12-02"
+status: "accepted"
+date: "2026-12-04"
 decision-makers: Lorenzo Caprari
 ---
 
@@ -65,12 +65,12 @@ Should nesso keep a local cache, what should be in it, and how is a hit kept exa
 * E2. Next to the source or the `-o` file.
 * E3. A directory named by the user, with no default.
 
-**F. When it is used (open)**
+**F. When it is used**
 
 * F1. Opt-in: off unless the user passes `--cache` or sets an environment variable.
 * F2. On by default: `--no-cache` or an environment variable turns it off.
 
-**G. How big it may grow (open)**
+**G. How big it may grow**
 
 * G1. A fixed byte cap with a default, settable by the user, evicting the least recently used entries.
 * G2. A fraction of the free space on the cache's file system.
@@ -79,7 +79,7 @@ Should nesso keep a local cache, what should be in it, and how is a hit kept exa
 
 ## Decision Outcome
 
-Chosen for A to E: **A1, with A2 only after a measurement, and B3, C2, D1 and E1.** Two points are **open** and are not decided by this record: F, whether the cache is opt-in or on by default, and G, its size cap. Each is set out below with a recommendation. The record stays proposed until both are decided, and any later decision is an amendment to it.
+Chosen option: **A1, with A2 only after a measurement, and B3, C2, D1, E1, F1 and G1.** F and G were left open when this record was first written and are settled in [Amendment 2026-12-04](#amendment-2026-12-04).
 
 * **A: A1, and A2 only if a measurement asks for it.** The embedding store removes the cost that dominates on the measured host: a `grep` of the 10,000-line profile log took about as long as `index` of it (3.7 s against 3.9 s, [More Information](#more-information)), and both are embedding. The per-source corpus store saves parsing and building the lexical section, and no measurement shows that is worth a second store. So the embedding store ships first, with a benchmark that times a warm `grep`. The corpus store ships only if that benchmark shows parse and index-build time that a user would notice. It also needs a `grep` path that reads a corpus and prints the bytes a cold `grep` prints, which is a second implementation to keep equal. A4 is declined: ADR 0016 made batch-keyed entries unnecessary, and they hit less often.
 * **B: B3.** The namespace of every entry is a digest of the policy keys that can change a vector (every key except `bm25`, `lexical.terms`, `dedup` and `mask`), the nesso version, the build's source digest, the ONNX Runtime version, the CPU architecture and the instruction-set class that selects its kernels (ADR 0016), and a cache-format number. A release, a source change or a CPU change starts cold. That costs one cold run and removes the risk of a stale hit after a tokenizer or runtime change. An entry's key is the SHA-256 of the exact message text that is embedded. A unit test fails when `MakeCorpusPolicy` gains a key that is in neither list, so a new key cannot be forgotten.
@@ -95,46 +95,18 @@ Chosen for A to E: **A1, with A2 only after a measurement, and B3, C2, D1 and E1
   The namespace already holds `embed.text`, `truncate`, `tokens.max` and the model keys, which cover the header rule, the cut at 4096 code points and the model. `--model-dir` and `NESSO_MODEL_DIR` act through `model.sha256` and `vocab.sha256`. These options change only what is shown, so they are in neither: `--privacy`, `--reveal-values`, `--trace`, `--group`, `--json`, `-k`, `--mode`, `--provisional`, `--quiet` and `--threads`. A hit and a cold run give them the same parsed lines, so they render the same bytes ([ADR 0019](0019-hide-variable-values-on-request.md) stores nothing masked). `overview` loads no model and does not use the cache. A new option that changes parsing, source validation or text goes into the key or the namespace. A unit test lists every option of `grep` and `index` as keyed or display-only and fails on one it does not know.
 * **D: D1.** Piped input is the usual route for sensitive logs and has no path the user can later find and clear. Stdin is neither looked up nor stored. A gzip or archive member is cached under its container file.
 * **E: E1.** The directory is created `0700` and its files `0600`. On open, a directory that another user owns, or that is group- or world-writable, disables the cache with a warning. Writing next to a source (E2) fails on read-only log directories such as `/var/log`. E3 gives no default.
+* **F: F1.** The cache is off unless the user passes `--cache` or sets the environment variable. A run then still writes only stdout, stderr and, for `index`, the corpus, unless the user asks for the cache ([ADR 0005](0005-offline-local-data.md)). With F1, `nesso mcp` stays read-only (`docs/usage.md`, [ADR 0009](0009-command-line-contract-and-json-lines.md)): it writes nothing unless started with the cache option, so that promise needs no exception. Common developer tools (pip, npm, cargo, ccache) cache by default under the user's cache directory; nesso does not, because the entries are vectors derived from the user's logs, which can contain secrets. A later move to on-by-default is a new record; it would change only what the command writes, not stdout or exit codes. The option and environment variable names are left to the implementation record.
+* **G: G1.** A fixed byte cap, settable by the user, evicting the least recently used entries. The default is 1.5 GiB (1,610,612,736 bytes). One run at nesso's distinct-text limit needs `MAX_DISTINCT` times 1,536 = 1,536,000,000 bytes of vectors, about 1.43 GiB (`MAX_DISTINCT` is 1,000,000 in `src/core/corpus_detail.hpp`; a vector is 384 f32 dimensions, `MINILM_EMBEDDING_DIMENSIONS` in `src/embed/include/embed/embed_types.hpp`, stored as `distinct_count * dimensions * sizeof(float)` in `src/core/corpus_writer.cpp`). 1.5 GB as 1,500,000,000 bytes would fall 36,000,000 bytes short of that run, before per-entry overhead. 1.5 GiB leaves 74,612,736 bytes, about 71 MiB, for that overhead. The profile log in [More Information](#more-information) has 9,013 distinct texts and needs 13,843,968 bytes (about 13.8 MB).
 
-Behaviour, for any option chosen on F and G:
+Behaviour:
 
 * **Entries.** An entry lives under its namespace, which includes the build identity, and its key is complete as set out above. An entry holds the vector and a checksum of it. An entry that is missing, truncated or fails its checksum is a miss, and is deleted. A hit and a miss print the same stdout and exit with the same status. Cache messages go to stderr, and their wording is not stable.
 * **Publishing.** A writer writes a temporary file in the same directory and renames it into place, the rename that `ReplaceFileAtomically` does for the corpus writer (`src/platform/file.cpp`). Entries are immutable, so readers take no lock. Two writers of one key write the same bytes, because a key fixes the vector.
 * **Locking.** Eviction and size accounting hold an advisory lock on one file in the cache root. A process that cannot take it at once skips eviction for that run. It never waits, so a cache can slow a command only by its own I/O.
-* **Failure.** A cache that cannot be created, read or written (read-only home, full disk, wrong owner) is disabled for the run, with one stderr line, and the command exits as it would without a cache. `nesso mcp` keeps its read-only promise unless started with the cache option, and `docs/usage.md` says so when the cache lands.
+* **Failure.** A cache that cannot be created, read or written (read-only home, full disk, wrong owner) is disabled for the run, with one stderr line, and the command exits as it would without a cache. With F1, `nesso mcp` keeps its read-only promise and needs no exception: it writes nothing unless started with the cache option, and `docs/usage.md` says so when the cache lands.
 * **What is stored.** Hashes, vectors and, for A2, corpora. A corpus contains log text and paths. The embedding store contains no log text, but a vector is derived from a line, so it is still data from the user's logs. A SHA-256 of a short or predictable line can be confirmed by guessing the line, so the cache has the same sensitivity as the logs it came from.
 * **Layout.** Entries live under a versioned directory, then under their namespace directory, so the layout can change by bumping the number and starting cold. A per-source entry (A2) holds the per-source key above, with its options, in the entry. One file per vector, one file per window, and packed segment files differ in file count and in space lost to file system blocks. That choice is left to the implementation record and does not affect any decision here.
 * **Out of scope.** A `clean` command, and moving `index` onto the cache. The directory is plain files that can be removed by hand.
-
-### The two open decisions
-
-**F. Opt-in or on by default.** Neither is decided.
-
-| | F1. Opt-in (`--cache`) | F2. On by default (`--no-cache`) |
-| --- | --- | --- |
-| First run | Unchanged. | Unchanged, plus a write of the entries. |
-| Repeat runs | Fast only for users who know the option. | Fast for everyone. |
-| What `grep` writes | Nothing, until asked. | Files under the user's cache directory, from the first run. |
-| [ADR 0005](0005-offline-local-data.md) | A user who never asks never has derived data on disk. | Derived data from every log a user greps stays on disk until cleared. |
-| `nesso mcp` | Stays read-only unless started with the option. | Must be read-only by exception, or its documentation changes. |
-| Compatibility | Additive. | A new default behaviour, and the flag is additive. |
-| Changing later | Moving to on-by-default later changes only what the command writes, not its stdout or exit codes. | Moving back to opt-in later removes a behaviour users may rely on. |
-| Cost of a mistake | A slower repeat run. | Unexpected files on disk, possibly on a shared or synced home. |
-
-Recommendation: **F1.** The choice that is hard to undo is the default: turning it on later is a small step, and turning it off later is not. With F1 the first release of the cache can be measured on real use before it writes anything unasked. The option and environment variable names are left to the implementation record.
-
-**G. Size cap.** Neither the form nor the value is decided. Arithmetic, not a proposal: at 1536 bytes a vector, 1 GiB holds 699,050 vectors, ignoring per-entry overhead. A run at nesso's own distinct-text limit needs 1,536,000,000 bytes, about 1.43 GiB. The profile log in [More Information](#more-information) has 9,013 distinct texts and needs 13,843,968 bytes.
-
-| | G1. Fixed bytes | G2. Fraction of free space | G3. One run at nesso's limits | G4. No cap |
-| --- | --- | --- | --- | --- |
-| Predictable | Yes: the same on every machine. | No: it moves with the disk. | Yes. | No. |
-| Protects a small disk | Only if the default is small. | Yes. | No: 1.43 GiB is large for some hosts. | No. |
-| A run at the limits fits | Only if the cap is at least that big. | Depends on the disk. | Yes. | Yes. |
-| Needs a number from Lorenzo | Yes. | Yes (a fraction). | No: it is derived from `MAX_DISTINCT`. | No. |
-| Needs eviction code | Yes (LRU). | Yes (LRU). | Yes (LRU). | No. |
-| Failure mode | Hot entries are evicted by a large run. | The cache shrinks without warning. | A large cache on a small disk. | The disk fills. |
-
-Recommendation: **G1**, a fixed byte cap with least-recently-used eviction and a user setting, with the default chosen after the first implementation has measured entry counts on real logs. Until then no default is proposed, and the example above is not one. If a number is wanted now, G3 is the one that can be justified from the code, and it is generous.
 
 ### Consequences
 
@@ -143,6 +115,7 @@ Recommendation: **G1**, a fixed byte cap with least-recently-used eviction and a
 * Good, because a build with uncommitted changes never shares entries with a clean build of the same commit, and a build with no identity does not use the cache.
 * Good, because every option that changes text is in a key, and the rest is display only, with one rule for a new option.
 * Good, because the cache cannot make a command fail, and with F1 it writes nothing unless asked.
+* Good, because a fixed 1.5 GiB cap is the same on every machine, is large enough for one run at `MAX_DISTINCT`, and the user can set another size.
 * Good, because the per-source store waits for a measurement instead of adding a second `grep` path first.
 * Bad, because every release, every source change and every CPU change starts cold, including a change that cannot alter a vector.
 * Bad, because the configure step reads every file under `src/` to compute the digest.
@@ -150,6 +123,8 @@ Recommendation: **G1**, a fixed byte cap with least-recently-used eviction and a
 * Bad, because the cache holds derived data from the user's logs. It adds an artifact to protect, and the `0700` check protects it only on file systems that honour permissions.
 * Bad, because `grep` now fingerprints the model files when the cache is on, which is a read of 22,972,370 bytes (0.020 s on the measured host) that it did not do before.
 * Bad, because an extra lock file and eviction code are new state to test.
+* Bad, because opt-in means a repeat `grep` stays slow until the user passes `--cache`.
+* Bad, because 1.5 GiB can be large for a small disk; the user can lower the cap.
 * Neutral, because an attacker who can write the user's cache directory can already replace the user's files. The checksum guards against corruption, not against that attacker.
 
 ### Confirmation
@@ -162,6 +137,54 @@ Recommendation: **G1**, a fixed byte cap with least-recently-used eviction and a
 * A fuzz target for the entry parser, next to `test/fuzz/fuzz_corpus.cpp`, with seeds for truncated and checksum-failing entries.
 * Functional scenarios: a second `grep` hits; stdin does not write; a read-only cache directory warns and exits as without a cache; a directory with the wrong owner or mode disables the cache; concurrent runs on one cache print the same bytes.
 * A `scripts/bench` tier that times a warm `grep`, which decides whether the per-source store ships.
+
+## Amendment 2026-12-04
+
+F and G are no longer open. The record is accepted.
+
+**F. Opt-in or on by default.** Chosen: **F1**, opt-in with `--cache` or an environment variable.
+
+| | F1. Opt-in (`--cache`) | F2. On by default (`--no-cache`) |
+| --- | --- | --- |
+| First run | Unchanged. | Unchanged, plus a write of the entries. |
+| Repeat runs | Fast only for users who know the option. | Fast for everyone. |
+| What `grep` writes | Nothing, until asked. | Files under the user's cache directory, from the first run. |
+| [ADR 0005](0005-offline-local-data.md) | A user who never asks never has derived data on disk. | Derived data from every log a user greps stays on disk until cleared. |
+| `nesso mcp` | Stays read-only unless started with the option. | Must be read-only by exception, or its documentation changes. |
+| Compatibility | Additive. | A new default behaviour, and the flag is additive. |
+| Changing later | Moving to on-by-default later changes only what the command writes, not its stdout or exit codes. | Moving back to opt-in later removes a behaviour users may rely on. |
+| Cost of a mistake | A slower repeat run. | Unexpected files on disk, possibly on a shared or synced home. |
+
+F1 was chosen because a user who never asks never has derived data on disk, which
+matches what a run writes today ([ADR 0005](0005-offline-local-data.md): stdout,
+stderr and, for `index`, the corpus), and because `nesso mcp` can keep its
+read-only promise without an exception ([ADR 0009](0009-command-line-contract-and-json-lines.md),
+`docs/usage.md`). Developer tools such as pip, npm, cargo and ccache cache by
+default under the user's cache directory; nesso departs from that because the
+cache holds vectors derived from the user's logs, which can contain secrets.
+Turning the cache on by default later is a new record, not an unrecorded change
+of this one. The option and environment variable names remain with the
+implementation record.
+
+**G. Size cap.** Chosen: **G1**, a fixed byte cap with least-recently-used eviction
+and a user setting. The default is 1.5 GiB (1,610,612,736 bytes).
+
+| | G1. Fixed bytes | G2. Fraction of free space | G3. One run at nesso's limits | G4. No cap |
+| --- | --- | --- | --- | --- |
+| Predictable | Yes: the same on every machine. | No: it moves with the disk. | Yes. | No. |
+| Protects a small disk | Only if the default is small. | Yes. | No: 1.43 GiB is large for some hosts. | No. |
+| A run at the limits fits | Only if the cap is at least that big. | Depends on the disk. | Yes. | Yes. |
+| Needs a number from Lorenzo | Yes. | Yes (a fraction). | No: it is derived from `MAX_DISTINCT`. | No. |
+| Needs eviction code | Yes (LRU). | Yes (LRU). | Yes (LRU). | No. |
+| Failure mode | Hot entries are evicted by a large run. | The cache shrinks without warning. | A large cache on a small disk. | The disk fills. |
+
+Arithmetic, not a new measurement: at 1536 bytes a vector, 1 GiB holds 699,050
+vectors, ignoring per-entry overhead. A run at nesso's own distinct-text limit
+needs 1,536,000,000 bytes, about 1.43 GiB (`MAX_DISTINCT` is 1,000,000 in
+`src/core/corpus_detail.hpp`). A default of 1.5 GB (1,500,000,000 bytes) would
+not hold that run. 1.5 GiB does, with 74,612,736 bytes (about 71 MiB) left for
+per-entry overhead. The profile log in [More Information](#more-information)
+has 9,013 distinct texts and needs 13,843,968 bytes (about 13.8 MB).
 
 ## Pros and Cons of the Options
 
@@ -263,4 +286,4 @@ On the profile log, `index` took 3.9 s and a `grep` for `connection timeout` too
 
 The build version was checked against `CMakeLists.txt` and `src/cli/include/cli/version.hpp`, and the options against `src/cli/cli_parser.cpp`, all at `76239f4`.
 
-This record builds on [ADR 0015](0015-index-migration-and-the-model-header.md) for the header keys, [ADR 0016](0016-embed-each-text-alone.md) for per-text exactness and the CPU caveat, [ADR 0017](0017-embed-the-log-message-without-its-header.md) for what is embedded, and [ADR 0005](0005-offline-local-data.md) and [ADR 0009](0009-command-line-contract-and-json-lines.md) for local data and the stable contract. It supersedes none of them. The implementation lands in a later release, after the two open points are decided.
+This record builds on [ADR 0015](0015-index-migration-and-the-model-header.md) for the header keys, [ADR 0016](0016-embed-each-text-alone.md) for per-text exactness and the CPU caveat, [ADR 0017](0017-embed-the-log-message-without-its-header.md) for what is embedded, and [ADR 0005](0005-offline-local-data.md) and [ADR 0009](0009-command-line-contract-and-json-lines.md) for local data and the stable contract. It supersedes none of them. The implementation lands in a later release.
