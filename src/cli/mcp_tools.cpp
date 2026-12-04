@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Lorenzo Caprari
 // SPDX-License-Identifier: Apache-2.0
 
-#include "nesso/field_filter.hpp"
 #include "nesso/nesso.hpp"
 #include "nesso/overview.hpp"
-#include <cli/cli.hpp>
 #include <cli/mcp_protocol.hpp>
 #include <cli/mcp_tools.hpp>
 #include <cli/render_json.hpp>
@@ -47,22 +45,6 @@ constexpr std::string_view MODE_SCHEMA =
     R"("mode":{"type":"string","enum":["auto","hybrid","dense","lexical"],"default":"auto","description":"Ranking mode."})";
 constexpr std::string_view GROUP_SCHEMA =
     R"("group":{"type":"boolean","default":false,"description":"One row per masked dedup group, with its occurrence count. Not with trace."})";
-constexpr std::string_view TRACE_SCHEMA =
-    R"("trace":{"type":"integer","minimum":1,"maximum":1000,"description":"Return every line that shares a trace_id with the top N hits, instead of the matches. Not with top_k or group."})";
-
-constexpr std::string_view HOST_SCHEMA =
-    R"("host":{"oneOf":[{"type":"string","minLength":1},{"type":"array","items":{"type":"string","minLength":1},"minItems":1}],)"
-    R"("description":"Experimental. Only lines whose host is exactly this string, or one of these strings. Reads the host of a JSON, OpenTelemetry, or journald record, or of a plain line's header. A line without a host is left out."})";
-constexpr std::string_view LEVEL_SCHEMA =
-    R"("level":{"oneOf":[{"type":"string","minLength":1},{"type":"array","items":{"type":"string","minLength":1},"minItems":1}],)"
-    R"("description":"Experimental. Only lines whose level is this string, or one of these strings, ignoring ASCII case. No aliases: WARN does not match WARNING. A line without a level is left out."})";
-constexpr std::string_view SERVICE_SCHEMA =
-    R"("service":{"oneOf":[{"type":"string","minLength":1},{"type":"array","items":{"type":"string","minLength":1},"minItems":1}],)"
-    R"("description":"Experimental. Only lines whose service is exactly this string, or one of these strings (OpenTelemetry service.name, journald unit or identifier). Plain lines have none. A line without a service is left out."})";
-
-constexpr std::string_view REVEAL_VALUES_SCHEMA =
-    R"("reveal_values":{"type":"boolean","default":false,"description":"With privacy, return the variable values and ids after all. An error when privacy is false."})";
-
 // The server's default goes into the schema, so a client reads the one it gets.
 static auto PrivacySchema(bool privacy_default) -> std::string
 {
@@ -111,7 +93,7 @@ static auto MakeTools(bool privacy_default) -> std::vector<McpToolSpec>
               R"("top_k":{"type":"integer","minimum":1,"maximum":1000,"default":10,"description":"Maximum number of event types."})",
               R"("by":{"type":"string","enum":["rare","new"],"default":"rare","description":"rare: fewest lines first. new: latest first appearance first. Pass files oldest first."})",
               R"("max_bytes":{"type":"integer","minimum":512,"maximum":65536,"default":8192,"description":"Maximum size of the result object in UTF-8 bytes."})",
-              JSON_FIELD_SCHEMA, HOST_SCHEMA, LEVEL_SCHEMA, SERVICE_SCHEMA, privacy, REVEAL_VALUES_SCHEMA},
+              JSON_FIELD_SCHEMA, privacy},
              R"(["files"])")});
     tools.push_back(
         {.name = "grep",
@@ -124,8 +106,7 @@ static auto MakeTools(bool privacy_default) -> std::vector<McpToolSpec>
                         "are trace_line records. The experimental host, level, and service arguments rank only the "
                         "lines that match them.",
          .input_schema =
-             Object({QUERY_SCHEMA, FILES_SCHEMA, TOP_K_SCHEMA, MODE_SCHEMA, GROUP_SCHEMA, JSON_FIELD_SCHEMA,
-                     TRACE_SCHEMA, HOST_SCHEMA, LEVEL_SCHEMA, SERVICE_SCHEMA, privacy, REVEAL_VALUES_SCHEMA},
+             Object({QUERY_SCHEMA, FILES_SCHEMA, TOP_K_SCHEMA, MODE_SCHEMA, GROUP_SCHEMA, JSON_FIELD_SCHEMA, privacy},
                     R"(["query","files"])")});
     tools.push_back(
         {.name = "search",
@@ -136,8 +117,7 @@ static auto MakeTools(bool privacy_default) -> std::vector<McpToolSpec>
          .input_schema = Object(
              {QUERY_SCHEMA,
               R"("index":{"type":"string","description":"Corpus file written by nesso index. A relative path resolves against the server's working directory."})",
-              TOP_K_SCHEMA, MODE_SCHEMA, GROUP_SCHEMA, TRACE_SCHEMA, HOST_SCHEMA, LEVEL_SCHEMA, SERVICE_SCHEMA, privacy,
-              REVEAL_VALUES_SCHEMA},
+              TOP_K_SCHEMA, MODE_SCHEMA, GROUP_SCHEMA, privacy},
              R"(["query","index"])")});
     return tools;
 }
@@ -159,12 +139,7 @@ auto detail::OutcomeFromError(const Error &error) -> McpToolOutcome
     // Nothing ranked is a result. No kept line to rank is a failure, with its reason.
     if (error.kind == ErrorKind::NoMatches)
     {
-        const std::string filter = FormatFilterSummary(error.filter);
-        if (text.empty())
-        {
-            text = filter.empty() ? "No matches." : "No matches. " + filter;
-        }
-        return Empty(std::move(text));
+        return Empty(text.empty() ? "No matches." : std::move(text));
     }
     if (error.kind == ErrorKind::EmptyInput)
     {
@@ -279,28 +254,19 @@ static auto OptionalChoice(const Json &arguments, std::string_view key, std::str
     return value;
 }
 
-// `privacy` (absent: the server default) and `reveal_values` (absent: false).
-static auto ParseValues(const Json &arguments, bool privacy_default) -> Parsed<ValueDisplay>
+// `privacy`. Absent is the server default.
+static auto ParsePrivacy(const Json &arguments, bool privacy_default) -> Parsed<ValueDisplay>
 {
-    bool privacy = privacy_default;
-    if (const auto member = arguments.find("privacy"); member != arguments.end())
+    const auto member = arguments.find("privacy");
+    if (member == arguments.end())
     {
-        if (!member->is_boolean())
-        {
-            return std::unexpected("privacy must be true or false");
-        }
-        privacy = member->get<bool>();
+        return ValueDisplayFor(privacy_default, false);
     }
-    const auto reveal_values = OptionalBool(arguments, "reveal_values");
-    if (!reveal_values)
+    if (!member->is_boolean())
     {
-        return std::unexpected(reveal_values.error());
+        return std::unexpected("privacy must be true or false");
     }
-    if (*reveal_values && !privacy)
-    {
-        return std::unexpected("reveal_values requires privacy");
-    }
-    return ValueDisplayFor(privacy, *reveal_values);
+    return ValueDisplayFor(member->get<bool>(), false);
 }
 
 static auto ToSearchMode(std::string_view mode) -> SearchMode
@@ -354,56 +320,6 @@ static auto ParseFiles(const Json &arguments) -> Parsed<std::vector<std::filesys
     return files;
 }
 
-// A non-empty string, or a non-empty array of them. Absent is no value.
-static auto OptionalStrings(const Json &arguments, std::string_view key) -> Parsed<std::vector<std::string>>
-{
-    const auto member = arguments.find(key);
-    if (member == arguments.end())
-    {
-        return std::vector<std::string>{};
-    }
-    const std::string problem = std::string{key} + " must be a non-empty string or a non-empty array of them";
-    if (member->is_string())
-    {
-        if (member->get_ref<const std::string &>().empty())
-        {
-            return std::unexpected(problem);
-        }
-        return std::vector<std::string>{member->get<std::string>()};
-    }
-    if (!member->is_array() || member->empty())
-    {
-        return std::unexpected(problem);
-    }
-    std::vector<std::string> values;
-    for (const Json &item : *member)
-    {
-        if (!item.is_string() || item.get_ref<const std::string &>().empty())
-        {
-            return std::unexpected(problem);
-        }
-        values.push_back(item.get<std::string>());
-    }
-    return values;
-}
-
-// The experimental `host`, `level`, and `service` arguments.
-static auto ParseFilter(const Json &arguments) -> Parsed<FieldFilter>
-{
-    auto host = OptionalStrings(arguments, "host");
-    auto level = OptionalStrings(arguments, "level");
-    auto service = OptionalStrings(arguments, "service");
-    for (const std::string *problem :
-         {host ? nullptr : &host.error(), level ? nullptr : &level.error(), service ? nullptr : &service.error()})
-    {
-        if (problem != nullptr)
-        {
-            return std::unexpected(*problem);
-        }
-    }
-    return FieldFilter{.host = std::move(*host), .level = std::move(*level), .service = std::move(*service)};
-}
-
 namespace
 {
 // The arguments grep and search share.
@@ -413,8 +329,6 @@ struct RankArguments
     std::size_t top_k = DEFAULT_TEXT_TOP_K;
     SearchMode mode = SearchMode::Auto;
     bool group = false;
-    std::size_t trace = 0;
-    FieldFilter filter;
 };
 } // namespace
 
@@ -440,43 +354,12 @@ static auto ParseRank(const Json &arguments) -> Parsed<RankArguments>
     {
         return std::unexpected(group.error());
     }
-    auto trace = OptionalCount(arguments, "trace", 0, MAX_TRACE_HITS);
-    if (!trace)
-    {
-        return std::unexpected(trace.error());
-    }
-    if (arguments.contains("trace") && (arguments.contains("top_k") || *group))
-    {
-        return std::unexpected("trace cannot be combined with top_k or group");
-    }
-    auto filter = ParseFilter(arguments);
-    if (!filter)
-    {
-        return std::unexpected(filter.error());
-    }
-    return RankArguments{.query = std::move(*query),
-                         .top_k = *top_k,
-                         .mode = ToSearchMode(*mode),
-                         .group = *group,
-                         .trace = *trace,
-                         .filter = std::move(*filter)};
+    return RankArguments{.query = std::move(*query), .top_k = *top_k, .mode = ToSearchMode(*mode), .group = *group};
 }
 
 auto detail::OutcomeFromResults(const TextResults &results, ValueDisplay values) -> McpToolOutcome
 {
     McpToolOutcome outcome;
-    if (results.trace)
-    {
-        const std::vector<FollowedTrace> &traces = results.trace->traces;
-        for (std::size_t index = 0; index < traces.size(); ++index)
-        {
-            for (std::size_t position = 0; position < traces[index].rows.size(); ++position)
-            {
-                outcome.rows.push_back(RenderTraceLineJson(traces[index], index + 1, position + 1, values));
-            }
-        }
-        return outcome.rows.empty() ? Empty("No hit has a trace_id to follow.") : outcome;
-    }
     for (std::size_t index = 0; index < results.matches.size(); ++index)
     {
         outcome.rows.push_back(RenderMatchJson(results.matches[index], index + 1, values));
@@ -486,9 +369,7 @@ auto detail::OutcomeFromResults(const TextResults &results, ValueDisplay values)
 
 static auto RunOverview(const Json &arguments, bool privacy_default) -> McpToolOutcome
 {
-    if (const auto keys = CheckKeys(arguments, {"files", "top_k", "by", "max_bytes", "json_field", "host", "level",
-                                                "service", "privacy", "reveal_values"});
-        !keys)
+    if (const auto keys = CheckKeys(arguments, {"files", "top_k", "by", "max_bytes", "json_field", "privacy"}); !keys)
     {
         return Failure(keys.error());
     }
@@ -499,12 +380,10 @@ static auto RunOverview(const Json &arguments, bool privacy_default) -> McpToolO
         arguments, "max_bytes",
         {.fallback = DEFAULT_OVERVIEW_MAX_BYTES, .minimum = MIN_OVERVIEW_MAX_BYTES, .maximum = MAX_OVERVIEW_MAX_BYTES});
     auto json_field = OptionalString(arguments, "json_field", "message");
-    auto filter = ParseFilter(arguments);
-    auto values = ParseValues(arguments, privacy_default);
-    for (const std::string *problem :
-         {files ? nullptr : &files.error(), top_k ? nullptr : &top_k.error(), order ? nullptr : &order.error(),
-          max_bytes ? nullptr : &max_bytes.error(), json_field ? nullptr : &json_field.error(),
-          filter ? nullptr : &filter.error(), values ? nullptr : &values.error()})
+    auto values = ParsePrivacy(arguments, privacy_default);
+    for (const std::string *problem : {files ? nullptr : &files.error(), top_k ? nullptr : &top_k.error(),
+                                       order ? nullptr : &order.error(), max_bytes ? nullptr : &max_bytes.error(),
+                                       json_field ? nullptr : &json_field.error(), values ? nullptr : &values.error()})
     {
         if (problem != nullptr)
         {
@@ -517,8 +396,7 @@ static auto RunOverview(const Json &arguments, bool privacy_default) -> McpToolO
                                                   .json_field = std::move(*json_field),
                                                   .order = event_order,
                                                   .archive_limits = {},
-                                                  .max_types = DEFAULT_MAX_EVENT_TYPES,
-                                                  .filter = std::move(*filter)});
+                                                  .max_types = DEFAULT_MAX_EVENT_TYPES});
     if (!results)
     {
         return detail::OutcomeFromError(results.error());
@@ -528,8 +406,7 @@ static auto RunOverview(const Json &arguments, bool privacy_default) -> McpToolO
 
 static auto RunGrep(const Nesso &nesso, const Json &arguments, bool privacy_default) -> McpToolOutcome
 {
-    if (const auto keys = CheckKeys(arguments, {"query", "files", "top_k", "mode", "group", "json_field", "trace",
-                                                "host", "level", "service", "privacy", "reveal_values"});
+    if (const auto keys = CheckKeys(arguments, {"query", "files", "top_k", "mode", "group", "json_field", "privacy"});
         !keys)
     {
         return Failure(keys.error());
@@ -537,7 +414,7 @@ static auto RunGrep(const Nesso &nesso, const Json &arguments, bool privacy_defa
     auto rank = ParseRank(arguments);
     auto files = ParseFiles(arguments);
     auto json_field = OptionalString(arguments, "json_field", "message");
-    auto values = ParseValues(arguments, privacy_default);
+    auto values = ParsePrivacy(arguments, privacy_default);
     for (const std::string *problem : {rank ? nullptr : &rank.error(), files ? nullptr : &files.error(),
                                        json_field ? nullptr : &json_field.error(), values ? nullptr : &values.error()})
     {
@@ -555,24 +432,22 @@ static auto RunGrep(const Nesso &nesso, const Json &arguments, bool privacy_defa
                                                 .json = true,
                                                 .mode = rank->mode,
                                                 .group = rank->group,
-                                                .trace = rank->trace,
+                                                .trace = 0,
                                                 .archive_limits = {},
                                                 .observer = nullptr,
-                                                .filter = std::move(rank->filter)});
+                                                .filter = {}});
     return results ? detail::OutcomeFromResults(*results, *values) : detail::OutcomeFromError(results.error());
 }
 
 static auto RunSearch(const Nesso &nesso, const Json &arguments, bool privacy_default) -> McpToolOutcome
 {
-    if (const auto keys = CheckKeys(arguments, {"query", "index", "top_k", "mode", "group", "trace", "host", "level",
-                                                "service", "privacy", "reveal_values"});
-        !keys)
+    if (const auto keys = CheckKeys(arguments, {"query", "index", "top_k", "mode", "group", "privacy"}); !keys)
     {
         return Failure(keys.error());
     }
     auto rank = ParseRank(arguments);
     auto index = RequireString(arguments, "index");
-    auto values = ParseValues(arguments, privacy_default);
+    auto values = ParsePrivacy(arguments, privacy_default);
     for (const std::string *problem :
          {rank ? nullptr : &rank.error(), index ? nullptr : &index.error(), values ? nullptr : &values.error()})
     {
@@ -592,8 +467,8 @@ static auto RunSearch(const Nesso &nesso, const Json &arguments, bool privacy_de
                                                     .json = true,
                                                     .mode = rank->mode,
                                                     .group = rank->group,
-                                                    .trace = rank->trace,
-                                                    .filter = std::move(rank->filter)});
+                                                    .trace = 0,
+                                                    .filter = {}});
     return results ? detail::OutcomeFromResults(*results, *values) : detail::OutcomeFromError(results.error());
 }
 

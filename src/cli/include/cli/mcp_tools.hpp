@@ -33,18 +33,17 @@ inline constexpr std::size_t MAX_OVERVIEW_MAX_BYTES = 65536;
 /// command of the same name. `grep` and `search` return the command's `--json`
 /// rows, one text block per row. `overview` returns one text block, the
 /// compact object of `RenderOverviewJson` (record `overview`), capped at
-/// `max_bytes`; it takes the `host`, `level`, and `service` filters of `grep`.
-/// They read local files and write nothing: there is no `index` tool, so a
-/// corpus for `search` comes from `nesso index`.
+/// `max_bytes`. They read local files and write nothing: there is no `index`
+/// tool, so a corpus for `search` comes from `nesso index`.
 ///
 /// Argument names are the flag names with `_` for `-`. A bad argument is an
-/// error outcome, not a throw. The `-` input of the commands is refused,
-/// because stdin carries the protocol.
+/// error outcome, not a throw, and so is any key a tool does not list, such as
+/// `trace`, `host`, `level`, `service`, or `reveal_values`, which only the
+/// commands take. The `-` input of the commands is refused, because stdin
+/// carries the protocol.
 ///
-/// Each tool also takes `privacy` (default: the host's `privacy_default`) and
-/// `reveal_values` (default false). With privacy on and values not revealed,
-/// rows print as `ValueDisplay::Masked`. `reveal_values: true` with privacy off
-/// is an error outcome.
+/// Each tool also takes `privacy` (default: the host's `privacy_default`).
+/// With privacy on, rows print as `ValueDisplay::Masked`.
 class NessoToolHost final : public McpToolHost
 {
   public:

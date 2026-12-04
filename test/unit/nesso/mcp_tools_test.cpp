@@ -105,13 +105,6 @@ struct Fixture
 
 auto Quoted(const std::string &text) -> std::string { return Json(text).dump(); }
 
-constexpr std::string_view OTEL_A =
-    R"({"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"checkout"}}]},"scopeLogs":[{"logRecords":[{"timeUnixNano":"100","traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7","body":{"stringValue":"checkout started"}},{"timeUnixNano":"300","traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7","body":{"stringValue":"payment timeout waiting for the bank"}},{"timeUnixNano":"400","body":{"stringValue":"heartbeat ok"}}]}]}]}
-)";
-constexpr std::string_view OTEL_B =
-    R"({"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"gateway"}}]},"scopeLogs":[{"logRecords":[{"timeUnixNano":"200","traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7","body":{"stringValue":"gateway received charge"}},{"timeUnixNano":"500","traceId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","spanId":"00f067aa0ba902b7","body":{"stringValue":"inventory reserved"}}]}]}]}
-)";
-
 } // namespace
 
 TEST_CASE("the host offers overview, grep, and search with object schemas", "[mcp_tools]")
@@ -141,8 +134,7 @@ TEST_CASE("the host offers overview, grep, and search with object schemas", "[mc
         const Json properties = Json::parse(tool.input_schema)["properties"];
         CHECK(properties["privacy"]["type"] == "boolean");
         CHECK(properties["privacy"]["default"] == true);
-        CHECK(properties["reveal_values"]["type"] == "boolean");
-        CHECK(properties["reveal_values"]["default"] == false);
+        CHECK_FALSE(properties.contains("reveal_values"));
     }
     const Fixture shown{false};
     for (const nesso::cli::McpToolSpec &tool : shown.host.Tools())
@@ -295,37 +287,6 @@ TEST_CASE("overview keeps its one object within max_bytes", "[mcp_tools]")
     }
 }
 
-TEST_CASE("overview filters by host, level, and service before it counts", "[mcp_tools]")
-{
-    Fixture fixture;
-    const std::string log = fixture.dir.Write("app.log", "2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda\n"
-                                                         "2026-11-23T10:00:01Z node2 4412 WARN disk slow on sdb\n"
-                                                         "2026-11-23T10:00:02Z node1 4413 INFO disk ok on sdc\n");
-    const std::string base = R"("privacy":false,"files":[)" + Quoted(log) + "]";
-
-    const auto warn = fixture.Call("overview", "{" + base + R"(,"level":"warn"})");
-    CHECK_FALSE(warn.is_error);
-    REQUIRE(warn.rows.size() == 1);
-    const Json object = Json::parse(warn.rows[0]);
-    CHECK(object["lines"] == 1);
-    CHECK(object["types"] == 1);
-    REQUIRE(object["rows"].size() == 1);
-    CHECK(object["rows"][0]["line"] == 2);
-    CHECK(object["rows"][0]["first_seen"] == 1);
-
-    const auto node1 = fixture.Call("overview", "{" + base + R"(,"host":["node1"],"level":["error","info"]})");
-    REQUIRE(node1.rows.size() == 1);
-    CHECK(Json::parse(node1.rows[0])["lines"] == 2);
-
-    const auto none = fixture.Call("overview", "{" + base + R"(,"host":"node1","level":"warn"})");
-    CHECK_FALSE(none.is_error);
-    CHECK(none.rows == std::vector<std::string>{"No matches. Filters kept 0 of 3 lines."});
-
-    const auto no_service = fixture.Call("overview", "{" + base + R"(,"service":"checkout"})");
-    CHECK_FALSE(no_service.is_error);
-    CHECK(no_service.rows == std::vector<std::string>{"No matches. Filters kept 0 of 3 lines."});
-}
-
 TEST_CASE("overview of input with no kept line is a tool failure with a reason", "[mcp_tools]")
 {
     Fixture fixture;
@@ -399,53 +360,6 @@ TEST_CASE("grep returns the match rows and honors mode, top_k, and group", "[mcp
     CHECK(Json::parse(grouped.rows[0])["occurrences"] == 2);
 }
 
-TEST_CASE("grep with trace returns trace_line rows", "[mcp_tools]")
-{
-    Fixture fixture;
-    const std::string first = fixture.dir.Write("svc-a.jsonl", OTEL_A);
-    const std::string second = fixture.dir.Write("svc-b.jsonl", OTEL_B);
-
-    const auto outcome = fixture.Call("grep", R"({"query":"payment timeout","files":[)" + Quoted(first) + "," +
-                                                  Quoted(second) + R"(],"mode":"lexical","trace":1})");
-    CHECK_FALSE(outcome.is_error);
-    REQUIRE(outcome.rows.size() == 3);
-    const std::vector<std::string> texts{"checkout started", "gateway received charge",
-                                         "payment timeout waiting for the bank"};
-    for (std::size_t index = 0; index < outcome.rows.size(); ++index)
-    {
-        const Json row = Json::parse(outcome.rows[index]);
-        CHECK(row["schema_version"] == 2);
-        CHECK(row["record"] == "trace_line");
-        CHECK(row["trace"] == 1);
-        CHECK(row["position"] == index + 1);
-        CHECK(row["text"] == texts[index]);
-        CHECK_FALSE(row.contains("trace_id"));
-        CHECK_FALSE(row.contains("span_id"));
-    }
-
-    const auto revealed =
-        fixture.Call("grep", R"({"query":"payment timeout","files":[)" + Quoted(first) + "," + Quoted(second) +
-                                 R"(],"mode":"lexical","trace":1,"reveal_values":true})");
-    CHECK_FALSE(revealed.is_error);
-    REQUIRE(revealed.rows.size() == 3);
-    for (const std::string &text : revealed.rows)
-    {
-        const Json row = Json::parse(text);
-        CHECK(row["trace_id"] == "4bf92f3577b34da6a3ce929d0e0e4736");
-        CHECK(row["span_id"] == "00f067aa0ba902b7");
-    }
-}
-
-TEST_CASE("grep with trace and no trace id says so without failing", "[mcp_tools]")
-{
-    Fixture fixture;
-    const std::string log = fixture.dir.Write("app.log", "payment timeout on node 1\n");
-    const auto outcome = fixture.Call("grep", R"({"query":"payment timeout","files":[)" + Quoted(log) +
-                                                  R"(],"mode":"lexical","trace":2})");
-    CHECK_FALSE(outcome.is_error);
-    CHECK(outcome.rows == std::vector<std::string>{"No hit has a trace_id to follow."});
-}
-
 TEST_CASE("bad grep arguments are error outcomes that name the problem", "[mcp_tools]")
 {
     Fixture fixture;
@@ -463,17 +377,9 @@ TEST_CASE("bad grep arguments are error outcomes that name the problem", "[mcp_t
     CHECK(first_row(R"({"query":7,"files":[)" + Quoted(log) + "]}") == "query is required and must be a string");
     CHECK(first_row("{" + base + R"(,"mode":"fuzzy"})") == "mode must be one of: auto, hybrid, dense, lexical");
     CHECK(first_row("{" + base + R"(,"group":"yes"})") == "group must be true or false");
-    CHECK(first_row("{" + base + R"(,"trace":0})") == "trace must be an integer from 1 to 1000");
-    CHECK(first_row("{" + base + R"(,"trace":1001})") == "trace must be an integer from 1 to 1000");
-    CHECK(first_row("{" + base + R"(,"trace":1,"top_k":3})") == "trace cannot be combined with top_k or group");
-    CHECK(first_row("{" + base + R"(,"trace":1,"group":true})") == "trace cannot be combined with top_k or group");
     CHECK(first_row("{" + base + R"(,"index":"x"})") == "unknown argument: index");
     CHECK(first_row("{" + base + R"(,"json_field":false})") == "json_field must be a non-empty string");
     CHECK(first_row(R"({"query":"q","files":["-"]})") == "files cannot be - : stdin carries the MCP messages");
-
-    // group:false next to trace is not a conflict.
-    const auto allowed = fixture.Call("grep", "{" + base + R"(,"trace":1,"group":false,"mode":"lexical"})");
-    CHECK_FALSE(allowed.is_error);
 }
 
 TEST_CASE("grep of input with no kept line is a tool failure with a reason", "[mcp_tools]")
@@ -522,8 +428,6 @@ TEST_CASE("search needs an existing corpus and valid arguments", "[mcp_tools]")
     CHECK(first_row(R"({"query":"q","index":"/no/such/corpus.nesso"})") ==
           "index does not exist: /no/such/corpus.nesso");
     CHECK(first_row(R"({"query":"q","index":"c.nesso","files":["a"]})") == "unknown argument: files");
-    CHECK(first_row(R"({"query":"q","index":"c.nesso","trace":2,"top_k":2})") ==
-          "trace cannot be combined with top_k or group");
 
     // A file that is not a corpus fails inside nesso, as a tool failure.
     const auto corrupt = fixture.Call("search", R"({"query":"q","index":)" + Quoted(log) + "}");
@@ -531,109 +435,31 @@ TEST_CASE("search needs an existing corpus and valid arguments", "[mcp_tools]")
     CHECK_FALSE(corrupt.rows.empty());
 }
 
-TEST_CASE("every tool lists host, level, and service", "[mcp_tools]")
+TEST_CASE("dropped arguments are unknown on every tool", "[mcp_tools]")
 {
     Fixture fixture;
-    const auto &tools = fixture.host.Tools();
-    REQUIRE(tools.size() == 3);
-    for (const char *name : {"host", "level", "service"})
-    {
-        for (const std::size_t tool : {std::size_t{0}, std::size_t{1}, std::size_t{2}})
-        {
-            const Json properties = Json::parse(tools[tool].input_schema)["properties"];
-            REQUIRE(properties.contains(name));
-            const Json &schema = properties[name];
-            CHECK(schema["oneOf"][0]["type"] == "string");
-            CHECK(schema["oneOf"][0]["minLength"] == 1);
-            CHECK(schema["oneOf"][1]["type"] == "array");
-            CHECK(schema["oneOf"][1]["minItems"] == 1);
-            CHECK(schema["oneOf"][1]["items"]["minLength"] == 1);
-            CHECK(schema["description"].get<std::string>().starts_with("Experimental."));
-        }
-    }
-}
-
-TEST_CASE("grep filters by host, level, and service", "[mcp_tools]")
-{
-    Fixture fixture;
-    const std::string log = fixture.dir.Write("app.log", "2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda\n"
-                                                         "2026-11-23T10:00:01Z node2 4412 WARN disk slow on sdb\n"
-                                                         "2026-11-23T10:00:02Z node1 4413 INFO disk ok on sdc\n");
-    const std::string base = R"("query":"disk","mode":"lexical","privacy":false,"files":[)" + Quoted(log) + "]";
-
-    const auto one = fixture.Call("grep", "{" + base + R"(,"level":"error"})");
-    CHECK_FALSE(one.is_error);
-    REQUIRE(one.rows.size() == 1);
-    CHECK(Json::parse(one.rows[0])["line"] == 1);
-
-    const auto many = fixture.Call("grep", "{" + base + R"(,"level":["Error","warn"],"host":["node1","node2"]})");
-    CHECK_FALSE(many.is_error);
-    CHECK(many.rows.size() == 2);
-
-    const auto both = fixture.Call("grep", "{" + base + R"(,"host":"node1","level":"warn"})");
-    CHECK_FALSE(both.is_error);
-    CHECK(both.rows == std::vector<std::string>{"No matches. Filters kept 0 of 3 lines."});
-
-    const auto no_service = fixture.Call("grep", "{" + base + R"(,"service":["checkout"]})");
-    CHECK_FALSE(no_service.is_error);
-    CHECK(no_service.rows == std::vector<std::string>{"No matches. Filters kept 0 of 3 lines."});
-}
-
-TEST_CASE("search filters a corpus by level", "[mcp_tools]")
-{
-    Fixture fixture;
-    const std::string log = fixture.dir.Write("app.log", "2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda\n"
-                                                         "2026-11-23T10:00:01Z node2 4412 WARN disk slow on sdb\n");
+    const std::string log = fixture.dir.Write("app.log", "2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda\n");
     const std::string corpus = fixture.dir.Path("corpus.nesso");
     REQUIRE(fixture.app.Index(nesso::IndexRequest{.files = {log}, .output = corpus}));
-
-    const auto outcome = fixture.Call("search", R"({"query":"disk","index":)" + Quoted(corpus) +
-                                                    R"(,"mode":"lexical","privacy":false,"level":"warn"})");
-    CHECK_FALSE(outcome.is_error);
-    REQUIRE(outcome.rows.size() == 1);
-    CHECK(Json::parse(outcome.rows[0])["line"] == 2);
-}
-
-TEST_CASE("a filter argument must be a non-empty string or a non-empty array of them", "[mcp_tools]")
-{
-    Fixture fixture;
-    const std::string log = fixture.dir.Write("app.log", "payment timeout on node 1\n");
-    const std::string base = R"("query":"q","files":[)" + Quoted(log) + "]";
-    const auto first_row = [&](const std::string &tool, const std::string &arguments) -> std::string
+    const std::vector<std::pair<std::string, std::string>> calls{
+        {"overview", R"("files":[)" + Quoted(log) + "]"},
+        {"grep", R"("query":"disk","mode":"lexical","files":[)" + Quoted(log) + "]"},
+        {"search", R"("query":"disk","mode":"lexical","index":)" + Quoted(corpus)}};
+    const std::vector<std::pair<std::string, std::string>> dropped{{"trace", "1"},
+                                                                   {"reveal_values", "true"},
+                                                                   {"host", R"("node1")"},
+                                                                   {"level", R"(["error"])"},
+                                                                   {"service", R"("checkout")"}};
+    for (const std::pair<std::string, std::string> &call : calls)
     {
-        const auto outcome = fixture.Call(tool, arguments);
-        CHECK(outcome.is_error);
-        REQUIRE(outcome.rows.size() == 1);
-        return outcome.rows[0];
-    };
-    const std::vector<std::string> bad_values{R"("")",   "7",          "true",       "null",      "[]",
-                                              R"([""])", R"(["a",3])", R"([["a"]])", R"({"a":1})"};
-    for (const char *name : {"host", "level", "service"})
-    {
-        std::string expected{name};
-        expected += " must be a non-empty string or a non-empty array of them";
-        for (const std::string &bad : bad_values)
+        for (const std::pair<std::string, std::string> &argument : dropped)
         {
-            std::string arguments = "{";
-            arguments += base;
-            arguments += ",\"";
-            arguments += name;
-            arguments += "\":";
-            arguments += bad;
-            arguments += '}';
-            CHECK(first_row("grep", arguments) == expected);
+            const auto outcome =
+                fixture.Call(call.first, "{" + call.second + ",\"" + argument.first + "\":" + argument.second + "}");
+            CHECK(outcome.is_error);
+            CHECK(outcome.rows == std::vector<std::string>{"unknown argument: " + argument.first});
         }
     }
-    CHECK(first_row("search", R"({"query":"q","index":"c.nesso","level":""})") ==
-          "level must be a non-empty string or a non-empty array of them");
-    std::string overview_arguments = R"({"files":[)";
-    overview_arguments += Quoted(log);
-    overview_arguments += R"(],"level":[]})";
-    CHECK(first_row("overview", overview_arguments) == "level must be a non-empty string or a non-empty array of them");
-    std::string query_arguments = R"({"files":[)";
-    query_arguments += Quoted(log);
-    query_arguments += R"(],"query":"disk"})";
-    CHECK(first_row("overview", query_arguments) == "unknown argument: query");
 }
 
 static auto ErrorOf(nesso::ErrorKind kind, nesso::ErrorCause cause = nesso::ErrorCause::None) -> nesso::Error
@@ -679,18 +505,21 @@ TEST_CASE("no match is a result with its reason, and no kept line is a failure",
     CHECK(bare.rows.size() == 1);
 }
 
-TEST_CASE("results with no match or no trace give one reason block and no error", "[mcp_tools]")
+TEST_CASE("a no-match result is No matches. with no filter summary", "[mcp_tools]")
+{
+    nesso::Error filtered = ErrorOf(nesso::ErrorKind::NoMatches);
+    filtered.filter = nesso::FilterCounts{.active = true, .total = 3, .kept = 0, .unverified = 0};
+    const auto outcome = nesso::cli::detail::OutcomeFromError(filtered);
+    CHECK_FALSE(outcome.is_error);
+    CHECK(outcome.rows == std::vector<std::string>{"No matches."});
+}
+
+TEST_CASE("results with no match give one reason block and no error", "[mcp_tools]")
 {
     nesso::TextResults none;
     const auto empty = nesso::cli::detail::OutcomeFromResults(none);
     CHECK_FALSE(empty.is_error);
     CHECK(empty.rows == std::vector<std::string>{"No matches."});
-
-    nesso::TextResults untraced;
-    untraced.trace = nesso::TraceResults{};
-    const auto no_trace = nesso::cli::detail::OutcomeFromResults(untraced);
-    CHECK_FALSE(no_trace.is_error);
-    CHECK(no_trace.rows == std::vector<std::string>{"No hit has a trace_id to follow."});
 
     nesso::TextResults ranked;
     nesso::TextMatch match;
@@ -702,34 +531,6 @@ TEST_CASE("results with no match or no trace give one reason block and no error"
     const auto rows = nesso::cli::detail::OutcomeFromResults(ranked);
     CHECK_FALSE(rows.is_error);
     CHECK(rows.rows == std::vector<std::string>{nesso::cli::RenderMatchJson(ranked.matches[0], 1)});
-}
-
-TEST_CASE("search with trace follows the trace of a corpus that has trace ids", "[mcp_tools]")
-{
-    Fixture fixture;
-    const std::string first = fixture.dir.Write("svc-a.jsonl", OTEL_A);
-    const std::string second = fixture.dir.Write("svc-b.jsonl", OTEL_B);
-    const std::string corpus = fixture.dir.Path("traces.nesso");
-    REQUIRE(fixture.app.Index(nesso::IndexRequest{.files = {first, second}, .output = corpus}));
-
-    const auto outcome = fixture.Call("search", R"({"query":"payment timeout","index":)" + Quoted(corpus) +
-                                                    R"(,"mode":"lexical","trace":1})");
-    CHECK_FALSE(outcome.is_error);
-    REQUIRE(outcome.rows.size() == 3);
-    CHECK(Json::parse(outcome.rows[0])["record"] == "trace_line");
-}
-
-TEST_CASE("search with trace and no trace id says so without failing", "[mcp_tools]")
-{
-    Fixture fixture;
-    const std::string log = fixture.dir.Write("app.log", "payment timeout on node 1\ndisk sda is healthy\n");
-    const std::string corpus = fixture.dir.Path("plain.nesso");
-    REQUIRE(fixture.app.Index(nesso::IndexRequest{.files = {log}, .output = corpus}));
-
-    const auto outcome = fixture.Call("search", R"({"query":"payment timeout","index":)" + Quoted(corpus) +
-                                                    R"(,"mode":"lexical","trace":2})");
-    CHECK_FALSE(outcome.is_error);
-    CHECK(outcome.rows == std::vector<std::string>{"No hit has a trace_id to follow."});
 }
 
 TEST_CASE("a deeply nested argument is an argument error, not a crash", "[mcp_tools]")
@@ -780,7 +581,7 @@ TEST_CASE("top_k is capped, and the schemas say so", "[mcp_tools]")
     CHECK(huge.is_error);
 }
 
-TEST_CASE("privacy is on by default and each call can turn it off or reveal values", "[mcp_tools][privacy]")
+TEST_CASE("privacy is on by default and each call can turn it off", "[mcp_tools][privacy]")
 {
     Fixture fixture;
     const std::string log = fixture.dir.Write("app.log", "login alice@example.org from 10.0.0.7 on dn228\n"
@@ -807,17 +608,12 @@ TEST_CASE("privacy is on by default and each call can turn it off or reveal valu
     REQUIRE(expected->rows.size() == 2);
     CHECK(masked.rows[0] == nesso::cli::RenderOverviewJson(*expected, nesso::EventOrder::Rare, ValueDisplay::Masked,
                                                            nesso::cli::DEFAULT_OVERVIEW_MAX_BYTES));
-    for (const std::string &arguments :
-         {"{" + files + R"(,"privacy":false})", "{" + files + R"(,"privacy":true,"reveal_values":true})",
-          "{" + files + R"(,"reveal_values":true})"})
-    {
-        const auto shown = fixture.Call("overview", arguments);
-        CHECK_FALSE(shown.is_error);
-        REQUIRE(shown.rows.size() == 1);
-        CHECK(shown.rows[0] == nesso::cli::RenderOverviewJson(*expected, nesso::EventOrder::Rare, ValueDisplay::Shown,
-                                                              nesso::cli::DEFAULT_OVERVIEW_MAX_BYTES));
-        CHECK(shown.rows[0].contains("login alice@example.org from 10.0.0.7 on dn228"));
-    }
+    const auto shown = fixture.Call("overview", "{" + files + R"(,"privacy":false})");
+    CHECK_FALSE(shown.is_error);
+    REQUIRE(shown.rows.size() == 1);
+    CHECK(shown.rows[0] == nesso::cli::RenderOverviewJson(*expected, nesso::EventOrder::Rare, ValueDisplay::Shown,
+                                                          nesso::cli::DEFAULT_OVERVIEW_MAX_BYTES));
+    CHECK(shown.rows[0].contains("login alice@example.org from 10.0.0.7 on dn228"));
 
     const auto grep = fixture.Call("grep", R"({"query":"login",)" + files + R"(,"mode":"lexical"})");
     CHECK_FALSE(grep.is_error);
@@ -842,7 +638,7 @@ TEST_CASE("a host started with --no-privacy shows values unless a call asks for 
     CHECK(Json::parse(masked.rows[0])["rows"][0]["text"] == "disk <*> is full");
     const auto refused = fixture.Call("overview", "{" + files + R"(,"reveal_values":true})");
     CHECK(refused.is_error);
-    CHECK(refused.rows == std::vector<std::string>{"reveal_values requires privacy"});
+    CHECK(refused.rows == std::vector<std::string>{"unknown argument: reveal_values"});
 }
 
 TEST_CASE("bad privacy arguments are error outcomes on every tool", "[mcp_tools][privacy]")
@@ -865,9 +661,9 @@ TEST_CASE("bad privacy arguments are error outcomes on every tool", "[mcp_tools]
             REQUIRE(outcome.rows.size() == 1);
             return outcome.rows[0];
         };
-        CHECK(first_row("{" + base + R"(,"privacy":false,"reveal_values":true})") == "reveal_values requires privacy");
+        CHECK(first_row("{" + base + R"(,"privacy":false,"reveal_values":true})") == "unknown argument: reveal_values");
         CHECK(first_row("{" + base + R"(,"privacy":"no"})") == "privacy must be true or false");
-        CHECK(first_row("{" + base + R"(,"reveal_values":1})") == "reveal_values must be true or false");
+        CHECK(first_row("{" + base + R"(,"reveal_values":1})") == "unknown argument: reveal_values");
         CHECK(first_row("{" + base + R"(,"reveal":true})") == "unknown argument: reveal");
     }
 }
