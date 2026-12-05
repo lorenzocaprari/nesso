@@ -14,7 +14,7 @@ The `.deb`, the `.rpm`, and the container image ship the MiniLM files in `/usr/s
 
 An omitted `--model-dir` uses `NESSO_MODEL_DIR`, then `./models` when both files are present, then `$XDG_DATA_HOME/nesso` (or `~/.local/share/nesso`), then `/usr/share/nesso`.
 
-The first `index` or embedding `search` hashes `model.onnx`. A later process reuses that digest when the file's device, inode, size, mtime, and ctime still match. The cache file is under `$XDG_CACHE_HOME/nesso/model-sha256`, or `$HOME/.cache/nesso/model-sha256` when `XDG_CACHE_HOME` is unset. It holds the digest and that stamp, not log text. A replaced model is hashed again and still fails a corpus built with the previous file. If the cache cannot be written, the file is hashed on every load. `vocab.txt` is hashed on every load. A lexical `search` that has a BM25 hit does not hash either file.
+The first `index` or embedding `search` hashes `model.onnx`. A later process reuses that digest when the file's device, inode, size, mtime, and ctime still match. The cache file is under `$XDG_STATE_HOME/nesso/model-sha256`, or `$HOME/.local/state/nesso/model-sha256` when `XDG_STATE_HOME` is unset. It holds the digest and that stamp, not log text, and it is not the embedding cache. A replaced model is hashed again and still fails a corpus built with the previous file. If the cache cannot be written, the file is hashed on every load. `vocab.txt` is hashed on every load. A lexical `search` that has a BM25 hit does not hash either file.
 
 ## Commands
 

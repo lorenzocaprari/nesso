@@ -73,13 +73,15 @@ auto ResolveDefaultModelDir(const ModelDirLookup &lookup) -> std::filesystem::pa
 auto ModelDigestCachePath(const std::filesystem::path &model_path) -> std::optional<std::filesystem::path>
 {
     std::filesystem::path root;
-    if (const char *xdg = EnvOrEmpty("XDG_CACHE_HOME"); !std::string_view{xdg}.empty())
+    // Not $XDG_CACHE_HOME: that tree is the opt-in embedding cache, and a run
+    // without --cache must leave it empty. The digest is not log text.
+    if (const char *state = EnvOrEmpty("XDG_STATE_HOME"); !std::string_view{state}.empty())
     {
-        root = std::filesystem::path{xdg} / "nesso" / "model-sha256";
+        root = std::filesystem::path{state} / "nesso" / "model-sha256";
     }
     else if (const char *home = EnvOrEmpty("HOME"); !std::string_view{home}.empty())
     {
-        root = std::filesystem::path{home} / ".cache" / "nesso" / "model-sha256";
+        root = std::filesystem::path{home} / ".local" / "state" / "nesso" / "model-sha256";
     }
     else
     {

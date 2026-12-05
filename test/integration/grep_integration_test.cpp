@@ -481,7 +481,7 @@ TEST_CASE("a changed model stamp during pool reload keeps the search session", "
 
     std::atomic<bool> spin{true};
     std::thread churn(
-        [&]() -> void
+        [&] -> void
         {
             const auto model = model_dir / "model.onnx";
             while (spin.load(std::memory_order_relaxed))

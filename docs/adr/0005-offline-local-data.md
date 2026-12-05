@@ -69,8 +69,8 @@ commit
 `test/functional/features/errors.feature`.
 
 Amended 2026-12-05: `index` and an embedding `search` write a stamp-validated
-SHA-256 of `model.onnx` under `$XDG_CACHE_HOME/nesso/model-sha256`, or
-`$HOME/.cache/nesso/model-sha256` when `XDG_CACHE_HOME` is unset. A lexical
-`search` with a BM25 hit does not. The file is not log text. If it cannot
-be written, the model is hashed on every load. See
-[docs/usage.md](../usage.md).
+SHA-256 of `model.onnx` under `$XDG_STATE_HOME/nesso/model-sha256`, or
+`$HOME/.local/state/nesso/model-sha256` when `XDG_STATE_HOME` is unset. That
+directory is not the embedding cache. A lexical `search` with a BM25 hit does
+not write it. The file is not log text. If it cannot be written, the model is
+hashed on every load. See [docs/usage.md](../usage.md).
