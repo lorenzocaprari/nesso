@@ -114,15 +114,15 @@ auto Quoted(const std::string &text) -> std::string { return Json(text).dump(); 
 constexpr std::string_view LISTED_TOOLS =
     R"([)"
     R"({"name":"overview","description":"List the event types of log files, rarest or newest first, with count, first and last position, and an example line. One JSON object of at most max_bytes. No model.","inputSchema":{"type":"object","properties":{"files":{"type":"array","items":{"type":"string"},"description":"Log files, directories, or archives."},"top_k":{"type":"integer","default":10,"description":"Maximum event types."},"by":{"type":"string","enum":["rare","new"]},"max_bytes":{"type":"integer","default":8192,"description":"Size cap, 512 to 65536."},"json_field":{"type":"string","description":"JSON Lines field (default message)."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."}},"required":["files"]}},)"
-    R"({"name":"grep","description":"Rank log lines against a query, by meaning and words. Embeds the files on every call; use search to repeat queries. Rows: line:text, best first.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Natural-language query or identifier."},"files":{"type":"array","items":{"type":"string"},"description":"Log files, directories, or archives."},"top_k":{"type":"integer","default":5,"description":"Maximum matches."},"mode":{"type":"string","enum":["auto","hybrid","dense","lexical"]},"group":{"type":"boolean","description":"One row per dedup group, with its count."},"json_field":{"type":"string","description":"JSON Lines field (default message)."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."},"format":{"type":"string","enum":["text","json"],"description":"text (default): line:text rows. json: JSON rows."}},"required":["query","files"]}},)"
-    R"({"name":"search","description":"Rank the lines of a corpus written by nesso index, by meaning and words. Rows: line:text, best first.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Natural-language query or identifier."},"index":{"type":"string","description":"Corpus written by nesso index."},"top_k":{"type":"integer","default":5,"description":"Maximum matches."},"mode":{"type":"string","enum":["auto","hybrid","dense","lexical"]},"group":{"type":"boolean","description":"One row per dedup group, with its count."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."},"format":{"type":"string","enum":["text","json"],"description":"text (default): line:text rows. json: JSON rows."}},"required":["query","index"]}}])";
+    R"({"name":"grep","description":"Rank log lines against a query, by meaning and words. Embeds the files on every call; use search to repeat queries. Rows: line:score:text, best first.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Natural-language query or identifier."},"files":{"type":"array","items":{"type":"string"},"description":"Log files, directories, or archives."},"top_k":{"type":"integer","default":5,"description":"Maximum matches."},"mode":{"type":"string","enum":["auto","hybrid","dense","lexical"]},"group":{"type":"boolean","description":"One row per dedup group, with its count."},"json_field":{"type":"string","description":"JSON Lines field (default message)."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."},"format":{"type":"string","enum":["text","json"],"description":"text (default): line:score:text rows. json: JSON rows."}},"required":["query","files"]}},)"
+    R"({"name":"search","description":"Rank the lines of a corpus written by nesso index, by meaning and words. Rows: line:score:text, best first. Results are ranked candidates; check they explain the report before concluding.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Natural-language query or identifier."},"index":{"type":"string","description":"Corpus written by nesso index."},"top_k":{"type":"integer","default":5,"description":"Maximum matches."},"mode":{"type":"string","enum":["auto","hybrid","dense","lexical"]},"group":{"type":"boolean","description":"One row per dedup group, with its count."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."},"format":{"type":"string","enum":["text","json"],"description":"text (default): line:score:text rows. json: JSON rows."}},"required":["query","index"]}}])";
 
 // The whole tools/list response line, annotations included.
 constexpr std::string_view TOOLS_LIST_LINE =
     R"({"jsonrpc":"2.0","id":2,"result":{"tools":[)"
     R"({"name":"overview","description":"List the event types of log files, rarest or newest first, with count, first and last position, and an example line. One JSON object of at most max_bytes. No model.","inputSchema":{"type":"object","properties":{"files":{"type":"array","items":{"type":"string"},"description":"Log files, directories, or archives."},"top_k":{"type":"integer","default":10,"description":"Maximum event types."},"by":{"type":"string","enum":["rare","new"]},"max_bytes":{"type":"integer","default":8192,"description":"Size cap, 512 to 65536."},"json_field":{"type":"string","description":"JSON Lines field (default message)."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."}},"required":["files"]},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},)"
-    R"({"name":"grep","description":"Rank log lines against a query, by meaning and words. Embeds the files on every call; use search to repeat queries. Rows: line:text, best first.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Natural-language query or identifier."},"files":{"type":"array","items":{"type":"string"},"description":"Log files, directories, or archives."},"top_k":{"type":"integer","default":5,"description":"Maximum matches."},"mode":{"type":"string","enum":["auto","hybrid","dense","lexical"]},"group":{"type":"boolean","description":"One row per dedup group, with its count."},"json_field":{"type":"string","description":"JSON Lines field (default message)."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."},"format":{"type":"string","enum":["text","json"],"description":"text (default): line:text rows. json: JSON rows."}},"required":["query","files"]},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},)"
-    R"({"name":"search","description":"Rank the lines of a corpus written by nesso index, by meaning and words. Rows: line:text, best first.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Natural-language query or identifier."},"index":{"type":"string","description":"Corpus written by nesso index."},"top_k":{"type":"integer","default":5,"description":"Maximum matches."},"mode":{"type":"string","enum":["auto","hybrid","dense","lexical"]},"group":{"type":"boolean","description":"One row per dedup group, with its count."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."},"format":{"type":"string","enum":["text","json"],"description":"text (default): line:text rows. json: JSON rows."}},"required":["query","index"]},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}]}})";
+    R"({"name":"grep","description":"Rank log lines against a query, by meaning and words. Embeds the files on every call; use search to repeat queries. Rows: line:score:text, best first.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Natural-language query or identifier."},"files":{"type":"array","items":{"type":"string"},"description":"Log files, directories, or archives."},"top_k":{"type":"integer","default":5,"description":"Maximum matches."},"mode":{"type":"string","enum":["auto","hybrid","dense","lexical"]},"group":{"type":"boolean","description":"One row per dedup group, with its count."},"json_field":{"type":"string","description":"JSON Lines field (default message)."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."},"format":{"type":"string","enum":["text","json"],"description":"text (default): line:score:text rows. json: JSON rows."}},"required":["query","files"]},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},)"
+    R"({"name":"search","description":"Rank the lines of a corpus written by nesso index, by meaning and words. Rows: line:score:text, best first. Results are ranked candidates; check they explain the report before concluding.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Natural-language query or identifier."},"index":{"type":"string","description":"Corpus written by nesso index."},"top_k":{"type":"integer","default":5,"description":"Maximum matches."},"mode":{"type":"string","enum":["auto","hybrid","dense","lexical"]},"group":{"type":"boolean","description":"One row per dedup group, with its count."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."},"format":{"type":"string","enum":["text","json"],"description":"text (default): line:score:text rows. json: JSON rows."}},"required":["query","index"]},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}]}})";
 
 // The same text for a server started with --no-privacy.
 auto WithPrivacyOff(std::string_view text) -> std::string
@@ -277,9 +277,9 @@ TEST_CASE("the overview schema states its defaults and its byte budget", "[mcp_t
     CHECK(overview.description.contains("max_bytes"));
 }
 
-TEST_CASE("the tool list is at most 2,500 bytes", "[mcp_tools][budget]")
+TEST_CASE("the tool list is at most 2,700 bytes", "[mcp_tools][budget]")
 {
-    constexpr std::size_t budget = 2500;
+    constexpr std::size_t budget = 2700;
     for (const bool privacy_default : {true, false})
     {
         Fixture fixture{privacy_default};
@@ -294,13 +294,31 @@ TEST_CASE("the tool list is pinned", "[mcp_tools][budget]")
     const std::string line = ToolsListLine(fixture.host);
     CHECK(ListedTools(line) == LISTED_TOOLS);
     CHECK(line == TOOLS_LIST_LINE);
-    CHECK(LISTED_TOOLS.size() == 2474);
+    CHECK(LISTED_TOOLS.size() == 2578);
 
     Fixture shown{false};
     const std::string shown_line = ToolsListLine(shown.host);
     CHECK(ListedTools(shown_line) == WithPrivacyOff(LISTED_TOOLS));
     CHECK(shown_line == WithPrivacyOff(TOOLS_LIST_LINE));
-    CHECK(WithPrivacyOff(LISTED_TOOLS).size() == 2477);
+    CHECK(WithPrivacyOff(LISTED_TOOLS).size() == 2581);
+}
+
+TEST_CASE("grep and search say rows carry a score, and search asks to check its candidates", "[mcp_tools]")
+{
+    const Fixture fixture;
+    const std::vector<nesso::cli::McpToolSpec> &tools = fixture.host.Tools();
+    REQUIRE(tools.size() == 3);
+    CHECK(tools[1].description.contains("Rows: line:score:text, best first."));
+    CHECK(tools[2].description.contains("Rows: line:score:text, best first."));
+    CHECK(tools[2].description.ends_with(
+        " Results are ranked candidates; check they explain the report before concluding."));
+    CHECK_FALSE(tools[0].description.contains("candidates"));
+    CHECK_FALSE(tools[1].description.contains("candidates"));
+    for (std::size_t index = 1; index < tools.size(); ++index)
+    {
+        CHECK(Json::parse(tools[index].input_schema)["properties"]["format"]["description"] ==
+              "text (default): line:score:text rows. json: JSON rows.");
+    }
 }
 
 TEST_CASE("the schemas have no title, additionalProperties, minimum, maximum, or minItems", "[mcp_tools][budget]")
