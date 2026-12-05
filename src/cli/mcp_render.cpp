@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <format>
 #include <memory>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -88,7 +89,7 @@ static auto SplitScientific(std::string_view scientific) -> DecimalParts
     }
     int exponent = 0;
     const std::from_chars_result parsed =
-        std::from_chars(exponent_text.data(), std::to_address(exponent_text.end()), exponent);
+        std::from_chars(exponent_text.data(), exponent_text.data() + exponent_text.size(), exponent);
     if (parsed.ec != std::errc{})
     {
         return {.whole = "0", .fraction = {}};
@@ -112,14 +113,14 @@ static auto SplitScientific(std::string_view scientific) -> DecimalParts
 // Adds one unit in the last place of the decimal digits in `digits`.
 static void IncrementDigits(std::string &digits)
 {
-    for (auto digit = digits.rbegin(); digit != digits.rend(); ++digit)
+    for (char &digit : std::views::reverse(digits))
     {
-        if (*digit != '9')
+        if (digit != '9')
         {
-            ++*digit;
+            ++digit;
             return;
         }
-        *digit = '0';
+        digit = '0';
     }
     digits.insert(digits.begin(), '1');
 }
