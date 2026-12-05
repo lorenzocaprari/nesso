@@ -489,6 +489,53 @@ TEST_CASE("search then grep reloads the full session pool", "[nesso][text]")
     CHECK(grepped->matches[0].line == alone->matches[0].line);
 }
 
+TEST_CASE("a failed pool reload keeps the search session", "[nesso][text]")
+{
+    const std::filesystem::path installed{NESSO_MODELS_DIR};
+    if (!std::filesystem::is_regular_file(installed / "model.onnx") ||
+        !std::filesystem::is_regular_file(installed / "vocab.txt"))
+    {
+#ifdef NESSO_REQUIRE_MODEL
+        FAIL("models/ not present; run scripts/fetch-model");
+#else
+        SKIP("models/ not present; run scripts/fetch-model");
+#endif
+    }
+
+    const TempDir dir{"nesso_facade_reload_keeps_session"};
+    const auto model_dir = dir.Path() / "model";
+    std::filesystem::create_directories(model_dir);
+    std::filesystem::copy_file(installed / "model.onnx", model_dir / "model.onnx");
+    std::filesystem::copy_file(installed / "vocab.txt", model_dir / "vocab.txt");
+    const auto log = dir.Path() / "app.log";
+    {
+        std::ofstream output(log);
+        REQUIRE(output);
+        output << "database connection error\n";
+        REQUIRE(output);
+    }
+    const auto corpus = dir.Path() / "corpus.nesso";
+    const nesso::Config config{.model_dir = model_dir, .threads = 4};
+    REQUIRE(nesso::Nesso{config}.Index({.files = {log}, .output = corpus}).has_value());
+
+    const nesso::Nesso app{config};
+    const auto first = app.Search({.query = "database connection error", .index = corpus, .top_k = 1});
+    REQUIRE(first.has_value());
+    REQUIRE_FALSE(first->matches.empty());
+
+    std::filesystem::rename(model_dir / "model.onnx", model_dir / "model.onnx.aside");
+    const auto grepped = app.Grep({.query = "database connection error", .files = {log}, .top_k = 1});
+    REQUIRE_FALSE(grepped.has_value());
+    CHECK(grepped.error().kind == nesso::ErrorKind::EmbedderLoad);
+
+    const auto again = app.Search({.query = "database connection error", .index = corpus, .top_k = 1});
+    REQUIRE(again.has_value());
+    REQUIRE_FALSE(again->matches.empty());
+    CHECK(again->matches[0].text == first->matches[0].text);
+    CHECK(again->matches[0].score == first->matches[0].score);
+    CHECK(again->matches[0].line == first->matches[0].line);
+}
+
 TEST_CASE("a missing default model lists every directory it tried", "[nesso][text]")
 {
     if (nesso::ContainsModelFiles("/usr/share/nesso"))

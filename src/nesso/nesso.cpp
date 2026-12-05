@@ -193,13 +193,10 @@ auto Nesso::Embedder() const -> std::expected<const nesso::embed::Embedder *, Er
 auto Nesso::LoadEmbedder(bool one_session) const -> std::expected<const nesso::embed::Embedder *, Error>
 {
     // One nesso process serves both tools. A search that ran first must not
-    // leave grep or index on a single session.
-    if (embedder_ && embedder_single_ && !one_session && !embedder_injected_)
-    {
-        embedder_.reset();
-        embedder_single_ = false;
-    }
-    if (!embedder_)
+    // leave grep or index on a single session. The working session stays until
+    // the replacement has loaded, so a failed reload does not drop it.
+    const bool replace_single = embedder_ && embedder_single_ && !one_session && !embedder_injected_;
+    if (!embedder_ || replace_single)
     {
         std::vector<std::filesystem::path> tried;
         std::filesystem::path model_dir;
