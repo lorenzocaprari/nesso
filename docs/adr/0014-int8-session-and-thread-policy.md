@@ -75,12 +75,3 @@ Byte equality of intra-op widths is `test/unit/embed/session_pool_test.cpp`.
 The tile-permission deny is `test/unit/embed/amx_guard_test.cpp`.
 `scripts/check-determinism` compares corpus bytes across processes.
 [ADR 0003](0003-byte-identical-determinism.md) still requires byte equality.
-
-Amended 2026-12-05: `search` opens one session at the intra-op width this
-policy already selects (`ForOneQuery` in
-[`session_policy.hpp`](../../src/embed/include/embed/session_policy.hpp)).
-Search embeds one query, so another session adds load time and RSS and does
-not change the vector. `index` and `grep` keep `S`. The bytes of a query
-stay those of the indexing width, which is what
-[`session_pool_test.cpp`](../../test/unit/embed/session_pool_test.cpp)
-compares.
