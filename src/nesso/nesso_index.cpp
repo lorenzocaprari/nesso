@@ -12,11 +12,13 @@
 #include <core/core_types.hpp>
 #include <core/corpus_index.hpp>
 #include <core/dedup.hpp>
+#include <core/embedding_cache.hpp>
 #include <core/lexical_terms.hpp>
 #include <embed/embedder.hpp>
 #include <parser/archive_source.hpp>
 #include <parser/log_chunker.hpp>
 
+#include <cstdio>
 #include <expected>
 #include <filesystem>
 #include <optional>
@@ -81,6 +83,8 @@ namespace
 struct IndexSourceCursor
 {
     bool archive = false;
+    // Lines from `-`, which the embedding cache never sees (ADR 0020).
+    bool piped = false;
     std::uint32_t active_source = 0;
     bool store_lines = false;
 };
@@ -102,6 +106,10 @@ struct IndexEmbedState
     size_t lines_reported = 0;
     size_t batch = 0;
     std::optional<Error> failed;
+    nesso::core::EmbeddingCache *cache = nullptr;
+    // With a cache: one flag per pending distinct text, nonzero when a line of
+    // stdin has it.
+    std::vector<char> pending_stdin;
 };
 } // namespace
 
@@ -129,10 +137,11 @@ static auto FlushIndexEmbeddings(IndexEmbedState &state) -> std::expected<void, 
     }
     const LineCounts &counts = state.scanned->counts;
     const size_t lines_in_flush = state.lines_seen - state.lines_reported;
+    state.pending_stdin.resize(state.cache != nullptr ? state.distinct.Pending().size() : 0, 0);
     auto embeddings = EmbedDistinct(
         state.distinct.Pending(), *state.model, *state.progress,
         {.lines_before = state.lines_reported, .lines_in_flush = lines_in_flush, .total = state.scanned->chunks},
-        counts);
+        counts, {.store = state.cache, .from_stdin = state.pending_stdin});
     if (!embeddings)
     {
         return std::unexpected(embeddings.error());
@@ -148,6 +157,7 @@ static auto FlushIndexEmbeddings(IndexEmbedState &state) -> std::expected<void, 
         ++state.vectors_written;
     }
     state.distinct.ClearPending();
+    state.pending_stdin.clear();
     state.lines_reported = state.lines_seen;
     state.progress->Update(state.lines_reported, state.scanned->chunks);
     return {};
@@ -186,6 +196,15 @@ static auto IngestIndexChunk(IndexEmbedState &state, IndexSourceCursor &cursor, 
                                  state.request->output, counts);
             }
             ++state.reserved;
+        }
+        if (state.cache != nullptr && cursor.piped && entry_id >= state.vectors_written)
+        {
+            const size_t pending = entry_id - state.vectors_written;
+            if (state.pending_stdin.size() <= pending)
+            {
+                state.pending_stdin.resize(pending + 1, 0);
+            }
+            state.pending_stdin[pending] = 1;
         }
         ++state.lines_seen;
     }
@@ -228,8 +247,10 @@ static auto EmbedIndexFiles(IndexEmbedState &state) -> std::expected<void, Error
         {
             return std::unexpected(stable.error());
         }
-        IndexSourceCursor cursor{
-            .archive = nesso::parser::IsArchivePath(path), .active_source = 0, .store_lines = source.stored_only};
+        IndexSourceCursor cursor{.archive = nesso::parser::IsArchivePath(path),
+                                 .piped = path == "-",
+                                 .active_source = 0,
+                                 .store_lines = source.stored_only};
         if (!cursor.archive)
         {
             const auto source_id = state.writer->AddSource(source);
@@ -321,8 +342,11 @@ auto Nesso::Index(const IndexRequest &input) const -> std::expected<IndexSummary
         return NothingToIndex(request, *scanned);
     }
 
+    // Opened only now, so an index with nothing to embed creates no cache.
+    std::optional<nesso::core::EmbeddingCache> cache = detail::OpenCacheFor(config_, **model, scanned->counts, stderr);
     ProgressReporter progress(request.progress);
     IndexEmbedState state;
+    state.cache = cache ? &*cache : nullptr;
     state.request = &request;
     state.scanned = &*scanned;
     state.model = *model;
@@ -345,6 +369,10 @@ auto Nesso::Index(const IndexRequest &input) const -> std::expected<IndexSummary
     if (!written)
     {
         return std::unexpected(MakeError(ErrorKind::CorpusWrite, CauseOf(written.error()), request.output, counts));
+    }
+    if (cache)
+    {
+        cache->Finish();
     }
     return IndexSummary{.chunks = scanned->chunks,
                         .skipped_lines = counts.skipped,

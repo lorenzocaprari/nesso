@@ -10,6 +10,7 @@ add_library(
   nesso_lib
   build_identity.cpp
   nesso.cpp
+  nesso_cache.cpp
   nesso_errors.cpp
   nesso_scan.cpp
   nesso_grep.cpp
