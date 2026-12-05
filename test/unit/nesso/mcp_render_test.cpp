@@ -29,6 +29,14 @@ auto Match(std::string source, std::uint64_t line, std::string text, std::uint32
     return match;
 }
 
+// A match ranked in `mode` (`hybrid`, `dense`, or `lexical`).
+auto Ranked(std::string mode, std::uint64_t line, float score, std::uint32_t occurrences = 1) -> nesso::TextMatch
+{
+    nesso::TextMatch match = Match("app.log", line, "payment timeout", occurrences, score);
+    match.mode = std::move(mode);
+    return match;
+}
+
 auto Results(std::vector<nesso::TextMatch> matches) -> nesso::TextResults
 {
     nesso::TextResults results;
@@ -188,4 +196,96 @@ TEST_CASE("the same results render the same bytes", "[mcp_render]")
     const std::string first = nesso::cli::RenderCompactRows(results, true, ValueDisplay::Masked);
     CHECK(first == nesso::cli::RenderCompactRows(results, true, ValueDisplay::Masked));
     CHECK(first == "== b.log\n9:2.00:nine x2\n== a.log\n1:0.00:one");
+}
+
+TEST_CASE("the weak-match threshold is 5.00", "[mcp_render][footer]")
+{
+    STATIC_CHECK(nesso::cli::WEAK_MATCH_SCORE == 5.0F);
+    CHECK(nesso::cli::FormatRowScore(nesso::cli::WEAK_MATCH_SCORE) == "5.00");
+}
+
+TEST_CASE("a hybrid block whose best score is under 5.00 ends with the weak-match line", "[mcp_render][footer]")
+{
+    const auto results = Results({Ranked("hybrid", 12, 4.2F), Ranked("hybrid", 3, 3.875F)});
+    CHECK(nesso::cli::WeakMatchFooter(results) ==
+          "Weak matches: best score 4.20 is under 5.00; try other words or overview.");
+    CHECK(Shown(results) == "== app.log\n"
+                            "12:4.20:payment timeout\n"
+                            "3:3.88:payment timeout\n"
+                            "Weak matches: best score 4.20 is under 5.00; try other words or overview.");
+    // Masked or shown, the footer is the same last line.
+    CHECK(nesso::cli::RenderCompactRows(results, false, ValueDisplay::Masked)
+              .ends_with("\nWeak matches: best score 4.20 is under 5.00; try other words or overview."));
+}
+
+TEST_CASE("the first row decides the footer, not a later one", "[mcp_render][footer]")
+{
+    // Rows are in rank order, so the first is the best.
+    CHECK(nesso::cli::WeakMatchFooter(Results({Ranked("hybrid", 1, 6.0F), Ranked("hybrid", 2, 1.0F)})).empty());
+    CHECK(nesso::cli::WeakMatchFooter(Results({Ranked("hybrid", 1, -0.5F), Ranked("hybrid", 2, -1.0F)})) ==
+          "Weak matches: best score -0.50 is under 5.00; try other words or overview.");
+    CHECK(nesso::cli::WeakMatchFooter(Results({Ranked("hybrid", 1, 0.0F)})) ==
+          "Weak matches: best score 0.00 is under 5.00; try other words or overview.");
+}
+
+TEST_CASE("no weak-match line at 5.00 and above", "[mcp_render][footer]")
+{
+    for (const float score : {5.0F, 5.004F, 5.25F, 12.0F})
+    {
+        const auto results = Results({Ranked("hybrid", 1, score)});
+        CHECK(nesso::cli::WeakMatchFooter(results).empty());
+        CHECK_FALSE(Shown(results).contains("Weak matches"));
+    }
+}
+
+TEST_CASE("the footer compares the raw score, not the printed one", "[mcp_render][footer]")
+{
+    // 4.995 prints as 5.00 but is under the threshold, so the line still comes.
+    CHECK(nesso::cli::WeakMatchFooter(Results({Ranked("hybrid", 1, 4.995F)})) ==
+          "Weak matches: best score 5.00 is under 5.00; try other words or overview.");
+    CHECK(nesso::cli::WeakMatchFooter(Results({Ranked("hybrid", 1, 4.99F)})) ==
+          "Weak matches: best score 4.99 is under 5.00; try other words or overview.");
+}
+
+TEST_CASE("dense and lexical blocks have no weak-match line", "[mcp_render][footer]")
+{
+    for (const char *mode : {"dense", "lexical"})
+    {
+        const auto results = Results({Ranked(mode, 1, 0.42F), Ranked(mode, 2, 0.1F)});
+        CHECK(nesso::cli::WeakMatchFooter(results).empty());
+        CHECK(Shown(results) == "== app.log\n1:0.42:payment timeout\n2:0.10:payment timeout");
+    }
+}
+
+TEST_CASE("no match has no weak-match line", "[mcp_render][footer]")
+{
+    CHECK(nesso::cli::WeakMatchFooter(Results({})).empty());
+    CHECK(Shown(Results({})).empty());
+}
+
+TEST_CASE("with group, the best group's score decides the footer", "[mcp_render][footer]")
+{
+    const auto weak = Results({Ranked("hybrid", 4, 2.5F, 3), Ranked("hybrid", 9, 1.25F)});
+    CHECK(Shown(weak, true) == "== app.log\n"
+                               "4:2.50:payment timeout x3\n"
+                               "9:1.25:payment timeout\n"
+                               "Weak matches: best score 2.50 is under 5.00; try other words or overview.");
+    const auto strong = Results({Ranked("hybrid", 4, 7.5F, 3), Ranked("hybrid", 9, 1.25F)});
+    CHECK(Shown(strong, true) == "== app.log\n4:7.50:payment timeout x3\n9:1.25:payment timeout");
+}
+
+TEST_CASE("a two-source weak block names each source and ends with one footer", "[mcp_render][footer]")
+{
+    nesso::TextMatch other = Ranked("hybrid", 7, 1.5F);
+    other.source = "db.log";
+    const auto results = Results({Ranked("hybrid", 12, 3.0F), other, Ranked("hybrid", 40, 1.0F)});
+    const std::string first = Shown(results);
+    CHECK(first == "== app.log\n"
+                   "12:3.00:payment timeout\n"
+                   "== db.log\n"
+                   "7:1.50:payment timeout\n"
+                   "== app.log\n"
+                   "40:1.00:payment timeout\n"
+                   "Weak matches: best score 3.00 is under 5.00; try other words or overview.");
+    CHECK(first == Shown(results));
 }

@@ -35,6 +35,17 @@ enum class ResultFormat : std::uint8_t
 /// writes it (`inf`, `-inf`, `nan`).
 [[nodiscard]] auto FormatRowScore(float score) -> std::string;
 
+/// Best hybrid score under which a compact text block ends with the
+/// weak-match line. The raw score is compared, not the printed one.
+inline constexpr float WEAK_MATCH_SCORE = 5.0F;
+
+/// `Weak matches: best score <s> is under 5.00; try other words or overview.`
+/// when the first (best) match of `results` was ranked in hybrid mode and its
+/// raw score is below `WEAK_MATCH_SCORE`, with `<s>` its `FormatRowScore`.
+/// Otherwise, including for dense and lexical matches and for no match, an
+/// empty string.
+[[nodiscard]] auto WeakMatchFooter(const TextResults &results) -> std::string;
+
 /// The compact text block of `results.matches`, in rank order. A header line
 /// `== <source>` comes before the first row and whenever a row's source
 /// differs from the row above (compared as stored). Each row is
@@ -44,7 +55,8 @@ enum class ResultFormat : std::uint8_t
 /// match is an empty string. The text is `OneLine(PrintedText(text, values))`,
 /// so it is the `text` of the JSON row on one line; the source is `OneLine` of
 /// the source with invalid UTF-8 replaced by U+FFFD. No rank, mode, kind,
-/// `trace_id`, or `span_id` is printed.
+/// `trace_id`, or `span_id` is printed. A non-empty `WeakMatchFooter` is the
+/// last line.
 [[nodiscard]] auto RenderCompactRows(const TextResults &results, bool group, ValueDisplay values) -> std::string;
 
 } // namespace nesso::cli

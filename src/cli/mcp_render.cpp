@@ -157,6 +157,22 @@ auto FormatRowScore(float score) -> std::string
     return digits;
 }
 
+auto WeakMatchFooter(const TextResults &results) -> std::string
+{
+    if (results.matches.empty())
+    {
+        return {};
+    }
+    const TextMatch &best = results.matches.front();
+    // isless is false for NaN, so a score that is not a number gets no footer.
+    if (best.mode != "hybrid" || !std::isless(best.score, WEAK_MATCH_SCORE))
+    {
+        return {};
+    }
+    return std::format("Weak matches: best score {} is under {}; try other words or overview.",
+                       FormatRowScore(best.score), FormatRowScore(WEAK_MATCH_SCORE));
+}
+
 auto RenderCompactRows(const TextResults &results, bool group, ValueDisplay values) -> std::string
 {
     std::string out;
@@ -177,6 +193,11 @@ auto RenderCompactRows(const TextResults &results, bool group, ValueDisplay valu
         {
             out.append(std::format(" x{}", match.occurrences));
         }
+    }
+    if (const std::string footer = WeakMatchFooter(results); !footer.empty())
+    {
+        out.push_back('\n');
+        out.append(footer);
     }
     return out;
 }

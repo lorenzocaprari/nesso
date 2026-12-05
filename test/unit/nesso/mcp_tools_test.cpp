@@ -607,6 +607,68 @@ TEST_CASE("format chooses text or json rows and nothing else", "[mcp_tools]")
     CHECK(overview.rows == std::vector<std::string>{"unknown argument: format"});
 }
 
+TEST_CASE("a weak hybrid text block ends with the footer, and only then", "[mcp_tools][footer]")
+{
+    Fixture fixture;
+    const std::string log =
+        fixture.dir.Write("app.log", "disk sda is healthy\npayment timeout on node 1\npayment timeout on node 2\n");
+    const std::string corpus = fixture.dir.Path("corpus.nesso");
+    REQUIRE(fixture.app.Index(nesso::IndexRequest{.files = {log}, .output = corpus}));
+    const std::string footer = "\nWeak matches: best score 0.14 is under 5.00; try other words or overview.";
+    const std::vector<std::pair<std::string, std::string>> calls{
+        {"grep", R"("query":"payment timeout","top_k":2,"files":[)" + Quoted(log) + "]"},
+        {"search", R"("query":"payment timeout","top_k":2,"index":)" + Quoted(corpus)}};
+    for (const std::pair<std::string, std::string> &call : calls)
+    {
+        // Every line embeds the same, so hybrid scores stay far under 5.00.
+        const auto json = fixture.Call(call.first, "{" + call.second + R"(,"format":"json"})");
+        REQUIRE(json.rows.size() == 2);
+        CHECK(Json::parse(json.rows[0])["mode"] == "hybrid");
+        CHECK(nesso::cli::FormatRowScore(Json::parse(json.rows[0])["score"].get<float>()) == "0.14");
+        for (const std::string &rows : json.rows)
+        {
+            CHECK_FALSE(rows.contains("Weak matches"));
+        }
+
+        const auto automatic = fixture.Call(call.first, "{" + call.second + "}");
+        REQUIRE(automatic.rows.size() == 1);
+        CHECK(automatic.rows[0] ==
+              "== " + log + "\n2:0.14:payment timeout on node <*>\n3:0.14:payment timeout on node <*>" + footer);
+        CHECK(fixture.Call(call.first, "{" + call.second + R"(,"mode":"hybrid"})").rows == automatic.rows);
+        const auto grouped = fixture.Call(call.first, "{" + call.second + R"(,"group":true})");
+        REQUIRE(grouped.rows.size() == 1);
+        CHECK(grouped.rows[0].contains("\n2:0.14:payment timeout on node <*> x2\n"));
+        CHECK(grouped.rows[0].ends_with(footer));
+
+        for (const char *mode : {"dense", "lexical"})
+        {
+            const auto other = fixture.Call(call.first, "{" + call.second + R"(,"mode":")" + mode + R"("})");
+            REQUIRE(other.rows.size() == 1);
+            CHECK_FALSE(other.rows[0].contains("Weak matches"));
+        }
+    }
+}
+
+TEST_CASE("No matches. and json rows never carry the footer", "[mcp_tools][footer]")
+{
+    nesso::TextResults weak;
+    weak.matches.push_back(
+        nesso::TextMatch{.source = "a.log", .line = 1, .score = 1.0F, .text = "x", .mode = "hybrid"});
+    const auto json =
+        nesso::cli::detail::OutcomeFromResults(weak, nesso::cli::ResultFormat::Json, false, ValueDisplay::Shown);
+    CHECK(json.rows == std::vector<std::string>{nesso::cli::RenderMatchJson(weak.matches[0], 1, ValueDisplay::Shown)});
+    const auto text =
+        nesso::cli::detail::OutcomeFromResults(weak, nesso::cli::ResultFormat::Text, false, ValueDisplay::Shown);
+    CHECK(text.rows ==
+          std::vector<std::string>{
+              "== a.log\n1:1.00:x\nWeak matches: best score 1.00 is under 5.00; try other words or overview."});
+    for (const auto format : {nesso::cli::ResultFormat::Text, nesso::cli::ResultFormat::Json})
+    {
+        CHECK(nesso::cli::detail::OutcomeFromResults(nesso::TextResults{}, format, false, ValueDisplay::Shown).rows ==
+              std::vector<std::string>{"No matches."});
+    }
+}
+
 TEST_CASE("results with no match are No matches. in both formats", "[mcp_tools]")
 {
     for (const auto format : {nesso::cli::ResultFormat::Text, nesso::cli::ResultFormat::Json})
