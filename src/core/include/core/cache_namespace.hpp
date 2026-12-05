@@ -48,7 +48,7 @@ struct OptionClass
 
 /// Every option of `grep` and `index`, by its long name (positionals by their
 /// name). A new option must be added here; a unit test lists the parser's.
-inline constexpr std::array<OptionClass, 22> CACHE_OPTION_ROLES{{
+inline constexpr std::array<OptionClass, 24> CACHE_OPTION_ROLES{{
     {.name = "--model-dir", .role = OptionRole::Namespace},
     {.name = "files", .role = OptionRole::Keyed},
     {.name = "--json-field", .role = OptionRole::Keyed},
@@ -71,6 +71,8 @@ inline constexpr std::array<OptionClass, 22> CACHE_OPTION_ROLES{{
     {.name = "--provisional", .role = OptionRole::Display},
     {.name = "--mode", .role = OptionRole::Display},
     {.name = "--threads", .role = OptionRole::Display},
+    {.name = "--cache", .role = OptionRole::Display},
+    {.name = "--cache-max-bytes", .role = OptionRole::Display},
 }};
 
 /// Build and host facts that enter the namespace next to the policy.

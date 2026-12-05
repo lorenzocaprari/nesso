@@ -9,6 +9,7 @@
 #include <cli/cli_parser.hpp>
 #include <cli/value_display.hpp>
 #include <cli/version.hpp>
+#include <core/embedding_cache.hpp>
 
 #include <expected>
 #include <filesystem>
@@ -146,26 +147,102 @@ static constexpr const char *MODEL_DIR_HELP = "Directory containing model.onnx a
 
 static constexpr const char *TEXT_FILES_HELP = "Text files, directories, or tar/zip bundles. - reads stdin as lines";
 
+// Decimal digits only, at least 1, and within uint64_t.
+static auto ParsePositiveUint64(std::string_view value) -> std::optional<std::uint64_t>
+{
+    if (value.empty() || value.find_first_not_of("0123456789") != std::string_view::npos ||
+        value.find_first_not_of('0') == std::string_view::npos)
+    {
+        return std::nullopt;
+    }
+    std::uint64_t parsed = 0;
+    const char *const first = std::to_address(value.begin());
+    const char *const last = std::to_address(value.end());
+    const std::from_chars_result result = std::from_chars(first, last, parsed);
+    if (result.ec != std::errc{} || result.ptr != last)
+    {
+        return std::nullopt;
+    }
+    return parsed;
+}
+
 static auto PositiveUint64() -> CLI::Validator
 {
     return CLI::Validator{[](std::string &value) -> std::string
                           {
-                              if (value.empty() || value.find_first_not_of("0123456789") != std::string::npos ||
-                                  value.find_first_not_of('0') == std::string::npos)
-                              {
-                                  return std::string{"must be a positive integer"};
-                              }
-                              std::uint64_t parsed = 0;
-                              const char *const first = std::to_address(value.begin());
-                              const char *const last = std::to_address(value.end());
-                              const std::from_chars_result result = std::from_chars(first, last, parsed);
-                              if (result.ec != std::errc{} || result.ptr != last)
+                              if (!ParsePositiveUint64(value))
                               {
                                   return std::string{"must be a positive integer"};
                               }
                               return std::string{};
                           },
                           "POSITIVE", "positive integer"};
+}
+
+static constexpr const char *CACHE_HELP =
+    "Reuse and store embeddings under the user cache directory (also NESSO_CACHE=1). See docs/usage.md";
+static constexpr const char *CACHE_MAX_BYTES_HELP =
+    "Cap on the cache's allocated bytes (also NESSO_CACHE_MAX_BYTES). Default 1610612736";
+
+namespace
+{
+struct CacheOptions
+{
+    const CLI::Option *cache = nullptr;
+    const CLI::Option *max_bytes = nullptr;
+};
+
+struct CacheChoice
+{
+    bool enabled = false;
+    std::uint64_t max_bytes = nesso::core::DEFAULT_CACHE_MAX_BYTES;
+};
+} // namespace
+
+static auto AddCacheOptions(CLI::App *command, bool &cache, std::uint64_t &max_bytes) -> CacheOptions
+{
+    return CacheOptions{
+        .cache = command->add_flag("--cache", cache, CACHE_HELP),
+        .max_bytes =
+            command->add_option("--cache-max-bytes", max_bytes, CACHE_MAX_BYTES_HELP)->check(PositiveUint64())};
+}
+
+// A present flag wins, as for --threads. Otherwise NESSO_CACHE is 1 (on), or
+// empty or unset (off), and NESSO_CACHE_MAX_BYTES is a positive integer. Any
+// other value is a usage error.
+static auto ResolveCache(const CacheOptions &options, bool flagged, std::uint64_t flagged_max)
+    -> std::expected<CacheChoice, int>
+{
+    CacheChoice choice{.enabled = flagged, .max_bytes = flagged_max};
+    if (options.cache->count() == 0)
+    {
+        // getenv is not thread-safe. The CLI reads the environment once on the
+        // main thread. NOLINTNEXTLINE(concurrency-mt-unsafe)
+        const char *const value = std::getenv("NESSO_CACHE");
+        const std::string_view setting = value == nullptr ? std::string_view{} : std::string_view{value};
+        if (!setting.empty() && setting != "1")
+        {
+            std::cerr << "NESSO_CACHE must be 1 or empty\n";
+            return std::unexpected(2);
+        }
+        choice.enabled = setting == "1";
+    }
+    if (options.max_bytes->count() == 0)
+    {
+        // NOLINTNEXTLINE(concurrency-mt-unsafe)
+        const char *const value = std::getenv("NESSO_CACHE_MAX_BYTES");
+        if (value != nullptr && *value != '\0')
+        {
+            const auto parsed = ParsePositiveUint64(value);
+            if (!parsed)
+            {
+                std::cerr << "NESSO_CACHE_MAX_BYTES must be a positive integer\n";
+                return std::unexpected(2);
+            }
+            choice.max_bytes = *parsed;
+        }
+    }
+    return choice;
 }
 
 static void AddArchiveLimits(CLI::App *command, nesso::parser::ArchiveLimits &limits)
@@ -255,6 +332,8 @@ struct TextOptions
     size_t overview_top_k = DEFAULT_OVERVIEW_TOP_K;
     std::string order = "rare";
     nesso::parser::ArchiveLimits overview_archive_limits{};
+    bool cache = false;
+    std::uint64_t cache_max_bytes = nesso::core::DEFAULT_CACHE_MAX_BYTES;
 };
 } // namespace
 
@@ -280,7 +359,8 @@ static auto ToPaths(const std::vector<std::string> &args) -> std::vector<std::fi
     return {args.begin(), args.end()};
 }
 
-static auto ConfigFrom(const CLI::Option &model_dir_opt, const TextOptions &text, size_t threads) -> Config
+static auto ConfigFrom(const CLI::Option &model_dir_opt, const TextOptions &text, size_t threads,
+                       const CacheChoice &cache = {}) -> Config
 {
     Config config;
     if (!model_dir_opt.empty())
@@ -288,6 +368,8 @@ static auto ConfigFrom(const CLI::Option &model_dir_opt, const TextOptions &text
         config.model_dir = text.model_dir;
     }
     config.threads = threads;
+    config.cache = cache.enabled;
+    config.cache_max_bytes = cache.max_bytes;
     return config;
 }
 
@@ -338,6 +420,9 @@ struct TextSubcommand
     CLI::App *cmd = nullptr;
     const CLI::Option *threads_opt = nullptr;
     const CLI::Option *model_dir_opt = nullptr;
+    // Set on grep and index only. The braces let search and mcp omit it.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    CacheOptions cache{};
 };
 } // namespace
 
@@ -366,7 +451,8 @@ static auto AddGrepSubcommand(CLI::App &app, TextOptions &text) -> TextSubcomman
     return TextSubcommand{
         .cmd = cmd,
         .threads_opt = cmd->add_option("--threads", text.threads, THREADS_HELP)->check(MakeThreadCountValidator()),
-        .model_dir_opt = cmd->add_option("--model-dir", text.model_dir, MODEL_DIR_HELP)};
+        .model_dir_opt = cmd->add_option("--model-dir", text.model_dir, MODEL_DIR_HELP),
+        .cache = AddCacheOptions(cmd, text.cache, text.cache_max_bytes)};
 }
 
 static auto AddIndexSubcommand(CLI::App &app, TextOptions &text) -> TextSubcommand
@@ -380,7 +466,8 @@ static auto AddIndexSubcommand(CLI::App &app, TextOptions &text) -> TextSubcomma
     return TextSubcommand{
         .cmd = cmd,
         .threads_opt = cmd->add_option("--threads", text.threads, THREADS_HELP)->check(MakeThreadCountValidator()),
-        .model_dir_opt = cmd->add_option("--model-dir", text.model_dir, MODEL_DIR_HELP)};
+        .model_dir_opt = cmd->add_option("--model-dir", text.model_dir, MODEL_DIR_HELP),
+        .cache = AddCacheOptions(cmd, text.cache, text.cache_max_bytes)};
 }
 
 static auto AddSearchSubcommand(CLI::App &app, TextOptions &text) -> TextSubcommand
@@ -468,7 +555,7 @@ static auto ResolveThreads(const CLI::Option &threads_opt, size_t flagged) -> st
 }
 
 static auto MakeParsedCommand(const CLI::App &grep_cmd, const CLI::App &index_cmd, const CLI::Option &model_dir_opt,
-                              const TextOptions &text, size_t threads) -> ParsedCommand
+                              const TextOptions &text, size_t threads, const CacheChoice &cache) -> ParsedCommand
 {
     if (grep_cmd.parsed())
     {
@@ -477,7 +564,7 @@ static auto MakeParsedCommand(const CLI::App &grep_cmd, const CLI::App &index_cm
         {
             provisional = text.provisional;
         }
-        return ParsedCommand{.config = ConfigFrom(model_dir_opt, text, threads),
+        return ParsedCommand{.config = ConfigFrom(model_dir_opt, text, threads, cache),
                              .request = GrepCommand{.request = GrepRequest{.query = text.query,
                                                                            .files = ToPaths(text.files),
                                                                            .top_k = text.top_k,
@@ -495,7 +582,7 @@ static auto MakeParsedCommand(const CLI::App &grep_cmd, const CLI::App &index_cm
     }
     if (index_cmd.parsed())
     {
-        return ParsedCommand{.config = ConfigFrom(model_dir_opt, text, threads),
+        return ParsedCommand{.config = ConfigFrom(model_dir_opt, text, threads, cache),
                              .request = IndexRequest{.files = ToPaths(text.files),
                                                      .output = text.output,
                                                      .json_field = text.json_field,
@@ -586,7 +673,20 @@ auto ParseCommandLine(int argc, char **argv) -> std::expected<ParsedCommand, int
         return ParsedCommand{.config = ConfigFrom(*model_dir_opt, text, *threads),
                              .request = McpCommand{.privacy = !text.no_privacy}};
     }
-    return MakeParsedCommand(*grep.cmd, *index.cmd, *model_dir_opt, text, *threads);
+    // Only grep and index read the cache settings. search, overview, and mcp
+    // never use the cache and ignore NESSO_CACHE and NESSO_CACHE_MAX_BYTES.
+    CacheChoice cache;
+    if (grep.cmd->parsed() || index.cmd->parsed())
+    {
+        const bool on_grep = grep.cmd->parsed();
+        const auto resolved = ResolveCache(on_grep ? grep.cache : index.cache, text.cache, text.cache_max_bytes);
+        if (!resolved)
+        {
+            return std::unexpected(resolved.error());
+        }
+        cache = *resolved;
+    }
+    return MakeParsedCommand(*grep.cmd, *index.cmd, *model_dir_opt, text, *threads, cache);
 }
 
 auto SubcommandOptionNames(std::string_view subcommand) -> std::vector<std::string>

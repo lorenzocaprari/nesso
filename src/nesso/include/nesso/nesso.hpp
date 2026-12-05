@@ -6,6 +6,7 @@
 
 #include <nesso/field_filter.hpp>
 
+#include <core/embedding_cache.hpp>
 #include <parser/archive_source.hpp>
 
 #include <cstddef>
@@ -347,6 +348,16 @@ struct Config
     // --threads or NESSO_THREADS. For int8, a budget of 4 or less is that many
     // single-thread sessions on x86. aarch64 uses at least two intra-op threads.
     size_t threads = 0;
+    /// `--cache` or `NESSO_CACHE=1` on `grep` and `index` (ADR 0020). Off
+    /// unless asked; `nesso mcp` never turns it on.
+    bool cache = false;
+    /// `--cache-max-bytes` or `NESSO_CACHE_MAX_BYTES`: the cap on allocated
+    /// bytes under the cache's `embeddings/v1/`.
+    std::uint64_t cache_max_bytes = nesso::core::DEFAULT_CACHE_MAX_BYTES;
+    /// The `nesso` cache directory. Empty means `$XDG_CACHE_HOME/nesso`, else
+    /// `$HOME/.cache/nesso`. Tests set it.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    std::filesystem::path cache_dir{};
 };
 
 namespace embed
