@@ -6,7 +6,7 @@
 
 #include <core/corpus_index.hpp>
 #include <cstddef>
-#include <parser/gzip_reader.hpp>
+#include <parser/gzip_path.hpp>
 #include <platform/assert.hpp>
 #include <platform/file.hpp>
 
