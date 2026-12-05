@@ -183,7 +183,7 @@ TEST_CASE("grep and index list the cache flags", "[cli][cache]")
     for (const std::string_view subcommand : {std::string_view{"grep"}, std::string_view{"index"}})
     {
         const std::vector<std::string> names = nesso::cli::SubcommandOptionNames(subcommand);
-        CHECK(std::ranges::find(names, "--cache") != names.end());
-        CHECK(std::ranges::find(names, "--cache-max-bytes") != names.end());
+        CHECK(std::ranges::find(names, std::string{"--cache"}) != names.end());
+        CHECK(std::ranges::find(names, std::string{"--cache-max-bytes"}) != names.end());
     }
 }
