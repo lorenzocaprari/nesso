@@ -47,7 +47,7 @@ constexpr std::string_view MODE_SCHEMA = R"("mode":{"type":"string","enum":["aut
 constexpr std::string_view GROUP_SCHEMA =
     R"("group":{"type":"boolean","description":"One row per dedup group, with its count."})";
 constexpr std::string_view FORMAT_SCHEMA =
-    R"("format":{"type":"string","enum":["text","json"],"description":"text (default): line:text rows. json: JSON rows."})";
+    R"("format":{"type":"string","enum":["text","json"],"description":"text (default): line:score:text rows. json: JSON rows."})";
 
 // The server's default goes into the schema, so a client reads the one it gets.
 static auto PrivacySchema(bool privacy_default) -> std::string
@@ -92,14 +92,15 @@ static auto MakeTools(bool privacy_default) -> std::vector<McpToolSpec>
     tools.push_back({.name = "grep",
                      .description =
                          "Rank log lines against a query, by meaning and words. Embeds the files on every call; use "
-                         "search to repeat queries. Rows: line:text, best first.",
+                         "search to repeat queries. Rows: line:score:text, best first.",
                      .input_schema = Object({QUERY_SCHEMA, FILES_SCHEMA, TOP_K_SCHEMA, MODE_SCHEMA, GROUP_SCHEMA,
                                              JSON_FIELD_SCHEMA, privacy, FORMAT_SCHEMA},
                                             R"(["query","files"])")});
     tools.push_back(
         {.name = "search",
-         .description = "Rank the lines of a corpus written by nesso index, by meaning and words. Rows: line:text, "
-                        "best first.",
+         .description = "Rank the lines of a corpus written by nesso index, by meaning and words. Rows: "
+                        "line:score:text, best first. Results are ranked candidates; check they explain the report "
+                        "before concluding.",
          .input_schema =
              Object({QUERY_SCHEMA, R"("index":{"type":"string","description":"Corpus written by nesso index."})",
                      TOP_K_SCHEMA, MODE_SCHEMA, GROUP_SCHEMA, privacy, FORMAT_SCHEMA},
