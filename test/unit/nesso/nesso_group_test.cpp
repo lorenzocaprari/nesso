@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -59,6 +60,25 @@ class CinGuard
 
   private:
     std::streambuf *previous_;
+};
+
+// Runs the scope with `directory` as the current directory.
+class CwdGuard
+{
+  public:
+    explicit CwdGuard(const std::filesystem::path &directory) : previous_(std::filesystem::current_path())
+    {
+        std::filesystem::current_path(directory);
+    }
+
+    CwdGuard(const CwdGuard &) = delete;
+    auto operator=(const CwdGuard &) -> CwdGuard & = delete;
+    CwdGuard(CwdGuard &&) = delete;
+    auto operator=(CwdGuard &&) -> CwdGuard & = delete;
+    ~CwdGuard() { std::filesystem::current_path(previous_); }
+
+  private:
+    std::filesystem::path previous_;
 };
 
 void WriteFile(const std::filesystem::path &path, std::string_view text)
@@ -502,6 +522,103 @@ TEST_CASE("search --group matches grep and keeps the first line when a source "
     CHECK(stdin_search->matches[0].text == "user 10 note");
     CHECK(stdin_search->matches[0].occurrences == 2);
     CHECK(stdin_search->matches[0].mode == "lexical");
+}
+
+TEST_CASE("search reads a relative source next to the corpus from another directory", "[nesso][text]")
+{
+    const TempDir dir{"nesso_relative_source"};
+    const auto logs = dir.Path() / "a";
+    std::filesystem::create_directories(logs);
+    WriteFile(logs / "app.log",
+              "login from 10.0.0.1 port 22\nlogin from 10.0.0.2 port 23\nlogin from 10.0.0.3 port 24\n");
+    const nesso::Nesso app = ScriptedApp();
+    {
+        const CwdGuard inside{logs};
+        REQUIRE(app.Index({.files = {"app.log"}, .output = "app.nesso"}).has_value());
+    }
+
+    const CwdGuard parent{dir.Path()};
+    for (const auto mode : {nesso::SearchMode::Lexical, nesso::SearchMode::Dense, nesso::SearchMode::Hybrid})
+    {
+        const auto found = app.Search({.query = "login", .index = "a/app.nesso", .top_k = 3, .mode = mode});
+        REQUIRE(found.has_value());
+        CHECK(found->stale_sources.empty());
+        REQUIRE(found->matches.size() == 3);
+        for (const std::uint64_t line : {1U, 2U, 3U})
+        {
+            const nesso::TextMatch *match = MatchAtLine(*found, line);
+            REQUIRE(match != nullptr);
+            CHECK(match->source == "app.log");
+            CHECK(match->text == std::format("login from 10.0.0.{} port {}", line, 21 + line));
+        }
+    }
+
+    // A path that is not next to the corpus is still read from the current directory.
+    WriteFile(dir.Path() / "here.log", "user 10 note\nuser 20 note\n");
+    REQUIRE(app.Index({.files = {"here.log"}, .output = "a/here.nesso"}).has_value());
+    const auto here =
+        app.Search({.query = "note", .index = "a/here.nesso", .top_k = 2, .mode = nesso::SearchMode::Dense});
+    REQUIRE(here.has_value());
+    CHECK(here->stale_sources.empty());
+    REQUIRE(here->matches.size() == 2);
+    CHECK(here->matches[1].text == "user 20 note");
+
+    // A file next to the corpus that is not the one indexed loses to the current
+    // directory's file that still is.
+    WriteFile(logs / "here.log", "other 1\nother 2\nother 3\n");
+    const auto kept =
+        app.Search({.query = "note", .index = "a/here.nesso", .top_k = 2, .mode = nesso::SearchMode::Dense});
+    REQUIRE(kept.has_value());
+    CHECK(kept->stale_sources.empty());
+    REQUIRE(kept->matches.size() == 2);
+    CHECK(kept->matches[1].text == "user 20 note");
+
+    // With neither file the indexed one, the file next to the corpus is the one checked.
+    WriteFile(dir.Path() / "here.log", "user 10 note changed\n");
+    const auto changed =
+        app.Search({.query = "note", .index = "a/here.nesso", .top_k = 2, .mode = nesso::SearchMode::Dense});
+    REQUIRE(changed.has_value());
+    REQUIRE(changed->stale_sources.size() == 1);
+    CHECK(changed->stale_sources[0].path == "here.log");
+    CHECK_FALSE(changed->stale_sources[0].missing);
+}
+
+TEST_CASE("search of a missing source never prints another line's values", "[nesso][text]")
+{
+    const TempDir dir{"nesso_missing_source"};
+    const auto log = dir.Path() / "app.log";
+    WriteFile(log, "login from 10.0.0.1 port 22\nlogin from 10.0.0.2 port 23\nlogin from 10.0.0.3 port 24\n");
+    const nesso::Nesso app = ScriptedApp();
+    const auto corpus = dir.Path() / "app.nesso";
+    REQUIRE(app.Index({.files = {log}, .output = corpus}).has_value());
+    std::filesystem::remove(log);
+
+    for (const auto mode : {nesso::SearchMode::Lexical, nesso::SearchMode::Dense, nesso::SearchMode::Hybrid})
+    {
+        const auto found = app.Search({.query = "login", .index = corpus, .top_k = 3, .mode = mode});
+        REQUIRE(found.has_value());
+        REQUIRE(found->stale_sources.size() == 1);
+        CHECK(found->stale_sources[0].path == log.string());
+        CHECK(found->stale_sources[0].missing);
+        REQUIRE(found->matches.size() == 3);
+        const nesso::TextMatch *first = MatchAtLine(*found, 1);
+        REQUIRE(first != nullptr);
+        CHECK(first->text == "login from 10.0.0.1 port 22");
+        for (const std::uint64_t line : {2U, 3U})
+        {
+            const nesso::TextMatch *match = MatchAtLine(*found, line);
+            REQUIRE(match != nullptr);
+            CHECK(match->text == "login from <*> port <*>");
+        }
+    }
+
+    const auto grouped =
+        app.Search({.query = "login", .index = corpus, .top_k = 3, .mode = nesso::SearchMode::Dense, .group = true});
+    REQUIRE(grouped.has_value());
+    REQUIRE(grouped->matches.size() == 1);
+    CHECK(grouped->matches[0].line == 1);
+    CHECK(grouped->matches[0].text == "login from 10.0.0.1 port 22");
+    CHECK(grouped->matches[0].occurrences == 3);
 }
 
 TEST_CASE("grouped grep and search stay byte-identical across thread counts", "[nesso][text]")
