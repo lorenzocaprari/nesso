@@ -134,7 +134,7 @@ Argument names are the flag names with `_` for `-`. `top_k` is at most 1000 rows
 
 `tools/list` describes each tool in one or two sentences. The schemas name the arguments and their defaults and leave out `title`, `additionalProperties`, and the `minimum`, `maximum`, and `minItems` that the server checks itself and names in its error result. The `name`, `description`, and `inputSchema` of the three tools come to at most 2,500 bytes of compact JSON together (2,474 bytes, or 2,477 under `--no-privacy`), and a unit test keeps that budget, because a client resends the list with every request. Each entry also carries its `annotations` (read-only, not destructive, idempotent, closed world), about 100 bytes each, which the budget does not count.
 
-Every tool is read-only: it reads the files it is given and writes nothing. There is no `index` tool. `search` needs a corpus that you wrote before, with `nesso index -o corpus.nesso FILES`. The server is not sandboxed: a tool call can read any file the user running it can read, so rely on your client's tool approval.
+Every tool is read-only: it reads the files it is given and writes nothing. The tools do not use the [embedding cache](#embedding-cache): `nesso mcp` takes no `--cache` and ignores `NESSO_CACHE` and `NESSO_CACHE_MAX_BYTES`. There is no `index` tool. `search` needs a corpus that you wrote before, with `nesso index -o corpus.nesso FILES`. The server is not sandboxed: a tool call can read any file the user running it can read, so rely on your client's tool approval.
 
 ### Try it by hand
 
@@ -196,6 +196,22 @@ For the fp32 model, `N` is the intra-op thread count of the one session. The def
 On x86-64 Linux, nesso refuses Intel AMX tile data for this process before the first ONNX session, so the int8 model uses the AVX-512 VNNI or AVX2 kernel. When that refusal is not in effect, because the filter could not be installed or tile permission was already granted, stderr gets one line, `Warning: the AMX guard is not in effect; the int8 model may use the AMX kernel`, and the command continues. Stdout and `--json` do not include it. Other builds do not print it.
 
 `nesso --version --verbose` prints the policy for both models.
+
+## Embedding cache
+
+`grep` and `index` can keep the vector of each message they embed on disk and reuse it on a later run. The cache is off unless you ask for it: pass `--cache`, or set `NESSO_CACHE=1`. An empty or unset `NESSO_CACHE` leaves it off, and any other value exits 2. A `--cache` flag wins over the variable. `search` and `overview` do not take `--cache`, and `nesso mcp` never uses the cache, whatever its environment says. See [ADR 0020](adr/0020-local-corpus-and-embedding-cache.md).
+
+A run with the cache prints the same stdout and exits with the same status as a run without it, and `index --cache` writes the same corpus bytes. A text's vector depends only on that text ([ADR 0016](adr/0016-embed-each-text-alone.md)), so a stored vector is the one a cold run would compute. Only inference is skipped: every run still reads, parses, and ranks its input. `python3 scripts/bench --dataset cache` measures what a warm `grep` saves on a given machine ([Benchmarks](benchmarks.md)).
+
+- **Location.** `$XDG_CACHE_HOME/nesso` when that variable is an absolute path, else `~/.cache/nesso`. With neither set, the cache is off for that run. Vectors live in segment files `embeddings/v1/<namespace>/seg-<16 hex digits>.nec`, written to a temporary file and renamed into place. Directories are created with mode 0700 and files with 0600. A cache directory that belongs to another user, or that group or others can write, is not used.
+- **What makes a hit.** A vector is reused only under the same namespace: a SHA-256 over the cache format, the nesso version, a SHA-256 of the nesso sources taken when the build was configured, the ONNX Runtime version, the CPU architecture and kernel class (AVX-512 VNNI, AVX2, plain x86-64, or aarch64, and whether the AMX guard is in effect), and the model, vocabulary, and embedding settings a corpus header records. A new release, a changed source tree, another model, or another CPU class starts empty. Within a namespace, the key is the SHA-256 of the message that is embedded. `grep --cache` hashes the model and vocabulary files to name the namespace, which `grep` does not do otherwise. `--threads` and display options are not part of it.
+- **Size.** `--cache-max-bytes N` or `NESSO_CACHE_MAX_BYTES` caps the allocated disk space (`st_blocks` times 512) of every file under `embeddings/v1/`, all namespaces included. The flag wins over the variable. The default is 1,610,612,736 bytes (1.5 GiB), enough for the vectors of 1,000,000 distinct texts. A value that is not a positive integer exits 2. A run that ends above the cap deletes whole segment files, least recently used first; a hit marks its file as used. That cleanup, and the merging of many small segment files, run only when the lock file `embeddings/v1/lock` can be taken at once. A run never waits for it.
+- **Trouble.** A cache that cannot be created, read, or written (a read-only or full disk, the wrong owner or mode, a build without a source digest, a model that cannot be fingerprinted) prints one `Warning:` line on stderr, and the command runs as it would without the cache. A damaged segment file is a miss and is deleted. The wording of these lines is not part of the stable contract.
+- **Clearing it.** The cache is plain files. `rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/nesso"` removes it. There is no `clean` command.
+
+### The cache and privacy
+
+The cache holds no log lines. For each embedded message it holds the SHA-256 of the message and its vector, and both are derived from your logs: a short or predictable line can be confirmed by hashing a guess and finding its key, and a vector carries information about the text it came from. Treat the cache directory like the logs it came from, in particular on a shared, synced, or backed-up home directory. Modes 0700 and 0600 protect it only on a file system that honours them. Lines read from stdin (`-`) are never looked up in the cache or written to it. `nesso mcp` neither reads nor writes it. Without `--cache` or `NESSO_CACHE=1`, nesso writes nothing there.
 
 ## Files
 
@@ -301,6 +317,7 @@ Match records of `grep --json` and `search --json` add `trace_id` and `span_id` 
 - `search` memory grows with the line count. It maps the corpus file and builds about 64 bytes of line metadata per line, about 640 MB at the 10,000,000-line cap, plus per-line lexical postings. The 64-byte and 640 MB figures are approximate, from the line-metadata layout on x86-64.
 - `index` bounds its Finish working set (unique-term runs, the merge, and posting encode) to an internal 1.5 GiB budget. It still keeps every distinct text in memory.
 - `grep` builds no corpus, so these caps do not apply. In hybrid and lexical mode its memory grows with the input ([Files](#files)).
+- The [embedding cache](#embedding-cache), when used, holds at most 1.5 GiB of allocated disk space by default (`--cache-max-bytes`).
 - The nightly real-log benchmark fails when a command's peak RSS exceeds 1.5 GiB plus tolerance (that workflow sets `NESSO_BENCH_RSS_TOLERANCE` to 0.15). It runs on the first 1,000,000 HDFS lines and the first 1,000,000 Thunderbird lines. That is a CI gate on those inputs, not a guarantee for every input ([Benchmarks](benchmarks.md)).
 - Split a very large input into several corpora, for example per host or per day, or run `grep` with `--mode dense` on a subset.
 
