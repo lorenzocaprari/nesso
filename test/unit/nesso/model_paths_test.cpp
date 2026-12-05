@@ -33,7 +33,6 @@ class EnvGuard
     {
         Snapshot("NESSO_MODEL_DIR");
         Snapshot("XDG_DATA_HOME");
-        Snapshot("XDG_CACHE_HOME");
         Snapshot("HOME");
     }
 
@@ -46,7 +45,6 @@ class EnvGuard
     {
         Restore("NESSO_MODEL_DIR");
         Restore("XDG_DATA_HOME");
-        Restore("XDG_CACHE_HOME");
         Restore("HOME");
     }
 
@@ -64,7 +62,6 @@ class EnvGuard
 
     Slot nesso_model_dir_;
     Slot xdg_data_home_;
-    Slot xdg_cache_home_;
     Slot home_;
 
     auto GetSlot(const char *key) -> Slot &
@@ -76,10 +73,6 @@ class EnvGuard
         if (std::string_view(key) == "XDG_DATA_HOME")
         {
             return xdg_data_home_;
-        }
-        if (std::string_view(key) == "XDG_CACHE_HOME")
-        {
-            return xdg_cache_home_;
         }
         return home_;
     }
@@ -176,33 +169,5 @@ TEST_CASE("ResolveDefaultModelDir search order")
                 home / ".local" / "share" / "nesso");
     }
 
-    std::filesystem::remove_all(root);
-}
-
-TEST_CASE("ModelDigestCachePath follows the cache home")
-{
-    EnvGuard env;
-    EnvGuard::clear("XDG_CACHE_HOME");
-    EnvGuard::clear("HOME");
-    CHECK_FALSE(nesso::ModelDigestCachePath("models/model.onnx"));
-
-    const auto root = std::filesystem::temp_directory_path() / "nesso-model-digest-cache";
-    std::filesystem::remove_all(root);
-    const auto xdg = root / "xdg";
-    EnvGuard::Set("XDG_CACHE_HOME", xdg.string());
-    const auto cached = nesso::ModelDigestCachePath("models/model.onnx");
-    REQUIRE(cached);
-    CHECK(cached->parent_path() == xdg / "nesso" / "model-sha256");
-    CHECK(cached->filename().string().size() == 64);
-    CHECK(nesso::ModelDigestCachePath(std::filesystem::absolute("models/model.onnx")) == cached);
-    CHECK(nesso::ModelDigestCachePath("models/other.onnx") != cached);
-
-    EnvGuard::clear("XDG_CACHE_HOME");
-    const auto home = root / "home";
-    EnvGuard::Set("HOME", home.string());
-    const auto from_home = nesso::ModelDigestCachePath("/usr/share/nesso/model.onnx");
-    REQUIRE(from_home);
-    CHECK(from_home->parent_path() == home / ".cache" / "nesso" / "model-sha256");
-    CHECK(from_home->filename().string().size() == 64);
     std::filesystem::remove_all(root);
 }

@@ -192,10 +192,6 @@ struct CacheUse
                                  ProgressReporter &progress, const EmbedProgressSpan &span, const LineCounts &counts,
                                  const CacheUse &cache = {}) -> std::expected<std::vector<std::vector<float>>, Error>;
 
-/// Indexing keys that do not depend on the loaded model. `search` uses these
-/// to warn on a policy drift before it decides whether to load the model.
-[[nodiscard]] auto IndexingPolicy() -> nesso::core::CorpusPolicy;
-
 [[nodiscard]] auto MakeCorpusPolicy(const nesso::embed::Embedder &embedder, const LineCounts &counts)
     -> std::expected<nesso::core::CorpusPolicy, Error>;
 

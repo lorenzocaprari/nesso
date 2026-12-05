@@ -137,9 +137,7 @@ class OnnxBoundEmbedder final : public nesso::embed::Embedder
         {
             return std::unexpected(nesso::embed::EmbedError::ModelLoadFailure);
         }
-        // The digest is the corpus identity. A matching stamp skips the read of
-        // model.onnx; a write updates ctime, so a replaced model is hashed again.
-        const auto model_hash = nesso::core::Sha256FileCached(model_path_, ModelDigestCachePath(model_path_));
+        const auto model_hash = nesso::core::Sha256File(model_path_);
         const auto vocab_hash = nesso::core::Sha256File(vocab_path_);
         if (!model_hash || !vocab_hash || ReadFileStamp(model_path_) != model_stamp_ ||
             ReadFileStamp(vocab_path_) != vocab_stamp_)
@@ -180,7 +178,7 @@ class OnnxBoundEmbedder final : public nesso::embed::Embedder
 Nesso::Nesso(Config config) : Nesso(std::move(config), nullptr) {}
 
 Nesso::Nesso(Config config, std::unique_ptr<embed::Embedder> embedder)
-    : config_(std::move(config)), embedder_(std::move(embedder)), embedder_injected_(embedder_ != nullptr)
+    : config_(std::move(config)), embedder_(std::move(embedder))
 {
 }
 
@@ -190,15 +188,9 @@ Nesso::Nesso(Nesso &&) noexcept = default;
 
 auto Nesso::operator=(Nesso &&) noexcept -> Nesso & = default;
 
-auto Nesso::Embedder() const -> std::expected<const nesso::embed::Embedder *, Error> { return LoadEmbedder(false); }
-
-auto Nesso::LoadEmbedder(bool one_session) const -> std::expected<const nesso::embed::Embedder *, Error>
+auto Nesso::Embedder() const -> std::expected<const nesso::embed::Embedder *, Error>
 {
-    // One nesso process serves both tools. A search that ran first must not
-    // leave grep or index on a single session. The working session stays until
-    // the replacement has loaded, so a failed reload does not drop it.
-    const bool replace_single = embedder_ && embedder_single_ && !one_session && !embedder_injected_;
-    if (!embedder_ || replace_single)
+    if (!embedder_)
     {
         std::vector<std::filesystem::path> tried;
         std::filesystem::path model_dir;
@@ -214,8 +206,7 @@ auto Nesso::LoadEmbedder(bool one_session) const -> std::expected<const nesso::e
         }
         auto model_stamp = ReadFileStamp(model_dir / "model.onnx");
         auto vocab_stamp = ReadFileStamp(model_dir / "vocab.txt");
-        const auto pool = one_session ? nesso::embed::SessionPool::Single : nesso::embed::SessionPool::Full;
-        auto created = nesso::embed::OnnxEmbedder::Create(model_dir, config_.threads, pool);
+        auto created = nesso::embed::OnnxEmbedder::Create(model_dir, config_.threads);
         if (!created)
         {
             Error error{.kind = ErrorKind::EmbedderLoad,
@@ -241,31 +232,9 @@ auto Nesso::LoadEmbedder(bool one_session) const -> std::expected<const nesso::e
             model_stamp.reset();
             vocab_stamp.reset();
         }
-        auto candidate = std::make_unique<OnnxBoundEmbedder>(
+        embedder_ = std::make_unique<OnnxBoundEmbedder>(
             std::move(*created), model_dir,
             OnnxBoundEmbedder::ModelFileStamps{.model = model_stamp, .vocab = vocab_stamp});
-        // A cleared stamp means the files moved during the load. Do not drop a
-        // working search session for an embedder that cannot name itself.
-        if (replace_single)
-        {
-            if (const auto identity = candidate->identity(); !identity)
-            {
-                Error error{.kind = ErrorKind::EmbedderLoad,
-                            .cause = CauseOf(identity.error()),
-                            .path = model_dir,
-                            .note = {},
-                            .stale_sources = {},
-                            .bundle_skips = {},
-                            .policy_mismatch = false,
-                            .corpus_version = {},
-                            .model_mismatch = {}};
-                error.note = "Could not fingerprint the loaded model and vocabulary, or "
-                             "they changed; reload them and retry.";
-                return std::unexpected(std::move(error));
-            }
-        }
-        embedder_ = std::move(candidate);
-        embedder_single_ = one_session;
     }
     return embedder_.get();
 }
@@ -374,16 +343,6 @@ static auto BatchPolicy() -> std::string
                        embed::BATCH_MAX_TEXTS, embed::BATCH_TOKEN_BUDGET, embed::BATCH_RUN);
 }
 
-auto IndexingPolicy() -> nesso::core::CorpusPolicy
-{
-    return {{"batch", BatchPolicy()},
-            {"dedup", "masked-v1"},
-            {std::string{nesso::core::EMBED_TEXT_KEY}, std::string{nesso::parser::HEADER_RULE_VERSION}},
-            {"mask", std::string{nesso::parser::MASK_RULE_VERSION}},
-            {"tokens.max", std::to_string(nesso::embed::DEFAULT_MAX_SEQUENCE_LENGTH)},
-            {"truncate", std::format("{}-codepoints", MAX_LINE_LENGTH)}};
-}
-
 auto MakeCorpusPolicy(const nesso::embed::Embedder &embedder, const LineCounts &counts)
     -> std::expected<nesso::core::CorpusPolicy, Error>
 {
@@ -395,15 +354,21 @@ auto MakeCorpusPolicy(const nesso::embed::Embedder &embedder, const LineCounts &
                      "they changed; reload them and retry.";
         return std::unexpected(std::move(error));
     }
-    nesso::core::CorpusPolicy policy = IndexingPolicy();
-    policy.insert_or_assign("bm25", std::string{nesso::core::BM25_POLICY});
-    policy.insert_or_assign("dimensions", std::to_string(identity->dimensions));
-    policy.insert_or_assign(std::string{nesso::core::EMBED_PREFIX_KEY}, std::string{nesso::embed::MINILM_EMBED_PREFIX});
-    policy.insert_or_assign("lexical.terms", std::string{nesso::core::LEXICAL_TERMS_VERSION});
-    policy.insert_or_assign("model.id", identity->model_id);
-    policy.insert_or_assign("model.quantization", identity->quantized ? "int8" : "fp32");
-    policy.insert_or_assign("model.sha256", identity->model_sha256);
-    policy.insert_or_assign("vocab.sha256", identity->vocab_sha256);
+    nesso::core::CorpusPolicy policy{
+        {"bm25", std::string{nesso::core::BM25_POLICY}},
+        {"dedup", "masked-v1"},
+        {"dimensions", std::to_string(identity->dimensions)},
+        {std::string{nesso::core::EMBED_PREFIX_KEY}, std::string{nesso::embed::MINILM_EMBED_PREFIX}},
+        {std::string{nesso::core::EMBED_TEXT_KEY}, std::string{nesso::parser::HEADER_RULE_VERSION}},
+        {"lexical.terms", std::string{nesso::core::LEXICAL_TERMS_VERSION}},
+        {"mask", std::string{nesso::parser::MASK_RULE_VERSION}},
+        {"model.id", identity->model_id},
+        {"model.quantization", identity->quantized ? "int8" : "fp32"},
+        {"model.sha256", identity->model_sha256},
+        {"tokens.max", std::to_string(nesso::embed::DEFAULT_MAX_SEQUENCE_LENGTH)},
+        {"truncate", std::format("{}-codepoints", MAX_LINE_LENGTH)},
+        {"vocab.sha256", identity->vocab_sha256}};
+    policy.emplace("batch", BatchPolicy());
     return policy;
 }
 
