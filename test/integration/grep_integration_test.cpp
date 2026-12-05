@@ -289,7 +289,7 @@ TEST_CASE("a stamp-validated digest rejects a malformed cache record", "[sha256]
     CHECK(*unwritable_cache == *direct);
 
     const std::string digest(64, 'c');
-    const auto expect_rehash = [&](std::string_view name, std::string_view body)
+    const auto expect_rehash = [&](std::string_view name, std::string_view body) -> void
     {
         const auto record = dir.Path() / name;
         {
@@ -481,7 +481,7 @@ TEST_CASE("a changed model stamp during pool reload keeps the search session", "
 
     std::atomic<bool> spin{true};
     std::thread churn(
-        [&]
+        [&]() -> void
         {
             const auto model = model_dir / "model.onnx";
             while (spin.load(std::memory_order_relaxed))
@@ -495,7 +495,7 @@ TEST_CASE("a changed model stamp during pool reload keeps the search session", "
     churn.join();
     REQUIRE_FALSE(grepped.has_value());
     CHECK(grepped.error().kind == nesso::ErrorKind::EmbedderLoad);
-    CHECK(grepped.error().note.find("fingerprint") != std::string::npos);
+    CHECK(grepped.error().note.contains("fingerprint"));
 
     const auto again = app.Search({.query = "database connection error", .index = corpus, .top_k = 1});
     REQUIRE(again.has_value());
