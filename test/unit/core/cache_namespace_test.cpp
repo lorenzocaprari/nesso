@@ -205,7 +205,8 @@ TEST_CASE("every option is classified once", "[cache]")
     }
     const auto role_of = [](std::string_view name) -> nesso::core::OptionRole
     {
-        const auto found = std::ranges::find(nesso::core::CACHE_OPTION_ROLES, name, &nesso::core::OptionClass::name);
+        const auto *const found =
+            std::ranges::find(nesso::core::CACHE_OPTION_ROLES, name, &nesso::core::OptionClass::name);
         REQUIRE(found != nesso::core::CACHE_OPTION_ROLES.end());
         return found->role;
     };

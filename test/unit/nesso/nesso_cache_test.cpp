@@ -134,7 +134,8 @@ class CountingEmbedder final : public nesso::embed::Embedder
 class StdinFrom
 {
   public:
-    explicit StdinFrom(const std::filesystem::path &path) : saved_(::dup(STDIN_FILENO))
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg, hicpp-vararg)
+    explicit StdinFrom(const std::filesystem::path &path) : saved_(::fcntl(STDIN_FILENO, F_DUPFD_CLOEXEC, 0))
     {
         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg, hicpp-vararg)
         const int file_descriptor = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
@@ -282,18 +283,33 @@ auto KeyOfLine(std::string_view line) -> std::string
 
 auto CountLines(const std::string &text) -> size_t { return static_cast<size_t>(std::ranges::count(text, '\n')); }
 
+struct CloseFile
+{
+    void operator()(std::FILE *file) const noexcept
+    {
+        if (file != nullptr)
+        {
+            static_cast<void>(std::fclose(file));
+        }
+    }
+};
+
 auto WarningsOf(const auto &call) -> std::string
 {
-    std::FILE *const err = std::tmpfile();
+    const std::unique_ptr<std::FILE, CloseFile> err{std::tmpfile()};
     REQUIRE(err != nullptr);
-    call(err);
-    std::rewind(err);
+    if (err == nullptr)
+    {
+        return {};
+    }
+    call(err.get());
+    REQUIRE(std::fflush(err.get()) == 0);
+    REQUIRE(std::fseek(err.get(), 0, SEEK_SET) == 0);
     std::string text;
-    for (int byte = std::fgetc(err); byte != EOF; byte = std::fgetc(err))
+    for (int byte = std::fgetc(err.get()); byte != EOF; byte = std::fgetc(err.get()))
     {
         text.push_back(static_cast<char>(byte));
     }
-    static_cast<void>(std::fclose(err));
     return text;
 }
 

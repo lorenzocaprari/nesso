@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -79,8 +80,8 @@ class Warnings
 
     [[nodiscard]] auto Lines() const -> size_t
     {
-        static_cast<void>(std::fflush(file_));
-        std::rewind(file_);
+        REQUIRE(std::fflush(file_) == 0);
+        REQUIRE(std::fseek(file_, 0, SEEK_SET) == 0);
         size_t lines = 0;
         for (int byte = std::fgetc(file_); byte != EOF; byte = std::fgetc(file_))
         {
@@ -122,9 +123,11 @@ auto Open(const nesso::core::EmbeddingCacheOptions &options) -> EmbeddingCache
     return std::move(*cache);
 }
 
+// Bit for bit, one value at a time: -0.0 and 0.0, or two NaN payloads, differ.
 auto SameVector(const Vector &left, const Vector &right) -> bool
 {
-    return std::memcmp(left.data(), right.data(), sizeof(float) * left.size()) == 0;
+    return std::ranges::equal(left, right, [](float one, float two) -> bool
+                              { return std::bit_cast<std::uint32_t>(one) == std::bit_cast<std::uint32_t>(two); });
 }
 
 auto SegmentFiles(const std::filesystem::path &directory) -> std::vector<std::filesystem::path>

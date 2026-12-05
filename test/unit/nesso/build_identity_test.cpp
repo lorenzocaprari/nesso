@@ -7,26 +7,42 @@
 
 #include <cstdio>
 #include <initializer_list>
+#include <memory>
 #include <string>
 #include <string_view>
 
 namespace
 {
 
+struct CloseFile
+{
+    void operator()(std::FILE *file) const noexcept
+    {
+        if (file != nullptr)
+        {
+            static_cast<void>(std::fclose(file));
+        }
+    }
+};
+
 // Runs CheckSourceDigest with a temporary file as stderr and returns what it
 // wrote.
 auto CheckedOutput(std::string_view digest, bool &usable) -> std::string
 {
-    std::FILE *const err = std::tmpfile();
+    const std::unique_ptr<std::FILE, CloseFile> err{std::tmpfile()};
     REQUIRE(err != nullptr);
-    usable = nesso::CheckSourceDigest(digest, err);
+    if (err == nullptr)
+    {
+        return {};
+    }
+    usable = nesso::CheckSourceDigest(digest, err.get());
+    REQUIRE(std::fflush(err.get()) == 0);
+    REQUIRE(std::fseek(err.get(), 0, SEEK_SET) == 0);
     std::string text;
-    std::rewind(err);
-    for (int byte = std::fgetc(err); byte != EOF; byte = std::fgetc(err))
+    for (int byte = std::fgetc(err.get()); byte != EOF; byte = std::fgetc(err.get()))
     {
         text.push_back(static_cast<char>(byte));
     }
-    static_cast<void>(std::fclose(err));
     return text;
 }
 
