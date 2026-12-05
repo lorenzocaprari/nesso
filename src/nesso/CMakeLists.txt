@@ -1,7 +1,14 @@
 find_package(nlohmann_json CONFIG REQUIRED)
 
+# Generated in the build tree, not under src/, so the digest does not cover
+# itself.
+configure_file(
+  "${PROJECT_SOURCE_DIR}/cmake/nesso_build_identity.hpp.in"
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/nesso_build_identity.hpp" @ONLY)
+
 add_library(
   nesso_lib
+  build_identity.cpp
   nesso.cpp
   nesso_errors.cpp
   nesso_scan.cpp
@@ -21,7 +28,7 @@ set_target_properties(nesso_lib PROPERTIES OUTPUT_NAME nesso)
 target_include_directories(
   nesso_lib
   PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
-  PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+  PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(
   nesso_lib
   PUBLIC nesso_parser nesso_core nesso_embed

@@ -104,6 +104,12 @@ if(NESSO_PYTHON_EXECUTABLE)
     PROPERTIES
       LABELS unit ENVIRONMENT
       "NESSO_COMPILE_COMMANDS=${CMAKE_BINARY_DIR}/compile_commands.json")
+  add_test(NAME source_digest_test
+           COMMAND "${NESSO_PYTHON_EXECUTABLE}"
+                   "${CMAKE_CURRENT_SOURCE_DIR}/source_digest_test.py")
+  set_tests_properties(
+    source_digest_test PROPERTIES LABELS unit ENVIRONMENT
+                                  "NESSO_CMAKE_COMMAND=${CMAKE_COMMAND}")
   add_test(NAME code_coverage_test
            COMMAND "${NESSO_PYTHON_EXECUTABLE}"
                    "${CMAKE_CURRENT_SOURCE_DIR}/code_coverage_test.py")
