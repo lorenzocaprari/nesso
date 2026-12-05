@@ -56,3 +56,4 @@ record.
 | 0020 | Keep a local cache of embeddings and per-source corpora | accepted | 2026-12-04 |
 | 0021 | Serve a compact overview through MCP and keep the CLI table | proposed | 2026-12-04 |
 | 0022 | Slim the MCP tool list and return compact text rows | proposed | 2026-12-04 |
+| 0023 | Retrieve by template and gate ranking changes on the weak query classes | proposed | 2026-12-05 |
