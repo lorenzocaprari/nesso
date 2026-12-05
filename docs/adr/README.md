@@ -57,3 +57,4 @@ record.
 | 0021 | Serve a compact overview through MCP and keep the CLI table | proposed | 2026-12-04 |
 | 0022 | Slim the MCP tool list and return compact text rows | proposed | 2026-12-04 |
 | 0023 | Retrieve by template and gate ranking changes on the weak query classes | proposed | 2026-12-05 |
+| 0024 | Add an opt-in watch mode with a resident index as an accelerator | proposed | 2026-12-05 |
