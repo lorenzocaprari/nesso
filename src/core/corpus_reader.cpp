@@ -361,12 +361,14 @@ static void LocateSources(std::vector<SourceInfo> &sources, const std::filesyste
             continue;
         }
         std::filesystem::path beside = directory / source.location;
-        if (source.tracked && MatchesRecord(source.location, source) && !MatchesRecord(beside, source))
+        // Readable gzip sources are stored_only and not tracked, but they still
+        // have a recorded size and time, so the same preference applies to them.
+        if (MatchesRecord(source.location, source) && !MatchesRecord(beside, source))
         {
             continue;
         }
         std::error_code error;
-        if (std::filesystem::exists(beside, error))
+        if (std::filesystem::is_regular_file(beside, error))
         {
             source.location = std::move(beside);
         }

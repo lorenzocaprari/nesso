@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <catch2/catch_all.hpp>
+#include <core/corpus_index.hpp>
 #include <embed/embedder.hpp>
 #include <nesso/nesso.hpp>
 
@@ -15,9 +16,11 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
 #include <vector>
+#include <zlib.h>
 
 namespace
 {
@@ -87,6 +90,14 @@ void WriteFile(const std::filesystem::path &path, std::string_view text)
     REQUIRE(output);
     output << text;
     REQUIRE(output);
+}
+
+void WriteGzip(const std::filesystem::path &path, std::string_view text)
+{
+    gzFile file = gzopen(path.c_str(), "wbe");
+    REQUIRE(file != nullptr);
+    REQUIRE(gzwrite(file, text.data(), static_cast<unsigned>(text.size())) == static_cast<int>(text.size()));
+    REQUIRE(gzclose(file) == Z_OK);
 }
 
 class ScriptedEmbedder final : public nesso::embed::Embedder
@@ -619,6 +630,83 @@ TEST_CASE("search of a missing source never prints another line's values", "[nes
     CHECK(grouped->matches[0].line == 1);
     CHECK(grouped->matches[0].text == "login from 10.0.0.1 port 22");
     CHECK(grouped->matches[0].occurrences == 3);
+}
+
+TEST_CASE("search does not follow a FIFO next to the corpus", "[nesso][text]")
+{
+    const TempDir dir{"nesso_fifo_source"};
+    const auto logs = dir.Path() / "a";
+    std::filesystem::create_directories(logs);
+    WriteFile(logs / "app.log", "login from 10.0.0.1 port 22\nlogin from 10.0.0.2 port 23\n");
+    const nesso::Nesso app = ScriptedApp();
+    {
+        const CwdGuard inside{logs};
+        REQUIRE(app.Index({.files = {"app.log"}, .output = "app.nesso"}).has_value());
+    }
+    REQUIRE(std::filesystem::remove(logs / "app.log"));
+    REQUIRE(mkfifo((logs / "app.log").c_str(), 0600) == 0);
+
+    // Mapping must not adopt the FIFO as the reread path. Searching from the
+    // parent directory then reads the recorded relative path, which is missing,
+    // instead of opening the FIFO and blocking.
+    const auto mapped = nesso::core::MapCorpusFile(logs / "app.nesso");
+    REQUIRE(mapped.has_value());
+    REQUIRE(mapped->corpus.Sources().size() == 1);
+    CHECK(mapped->corpus.Sources()[0].location == "app.log");
+    CHECK(mapped->corpus.Sources()[0].location != logs / "app.log");
+
+    const CwdGuard parent{dir.Path()};
+    const auto found =
+        app.Search({.query = "login", .index = "a/app.nesso", .top_k = 2, .mode = nesso::SearchMode::Dense});
+    REQUIRE(found.has_value());
+    REQUIRE_FALSE(found->stale_sources.empty());
+    REQUIRE(found->matches.size() == 2);
+    CHECK(found->matches[0].text == "login from 10.0.0.1 port 22");
+    CHECK(found->matches[1].text == "login from <*> port <*>");
+}
+
+TEST_CASE("search prefers an unchanged gzip in the current directory", "[nesso][text]")
+{
+    const TempDir dir{"nesso_gzip_source"};
+    const auto logs = dir.Path() / "a";
+    std::filesystem::create_directories(logs);
+    const std::string original = "login from 10.0.0.1 port 22\nlogin from 10.0.0.2 port 23\n";
+    WriteGzip(logs / "app.log.gz", original);
+    const nesso::Nesso app = ScriptedApp();
+    {
+        const CwdGuard inside{logs};
+        REQUIRE(app.Index({.files = {"app.log.gz"}, .output = "app.nesso"}).has_value());
+    }
+
+    const auto cwd_copy = dir.Path() / "app.log.gz";
+    std::filesystem::copy_file(logs / "app.log.gz", cwd_copy);
+    std::filesystem::last_write_time(cwd_copy, std::filesystem::last_write_time(logs / "app.log.gz"));
+    WriteGzip(logs / "app.log.gz", "other 1\nother 2\n");
+
+    const CwdGuard parent{dir.Path()};
+    {
+        const auto preferred = nesso::core::MapCorpusFile("a/app.nesso");
+        REQUIRE(preferred.has_value());
+        REQUIRE(preferred->corpus.Sources().size() == 1);
+        CHECK(preferred->corpus.Sources()[0].location == "app.log.gz");
+        CHECK(preferred->corpus.Sources()[0].location != logs / "app.log.gz");
+    }
+    const auto kept =
+        app.Search({.query = "login", .index = "a/app.nesso", .top_k = 2, .mode = nesso::SearchMode::Dense});
+    REQUIRE(kept.has_value());
+    CHECK(kept->stale_sources.empty());
+    REQUIRE(kept->matches.size() == 2);
+    CHECK(kept->matches[0].text == "login from 10.0.0.1 port 22");
+    CHECK(kept->matches[1].text == "login from 10.0.0.2 port 23");
+
+    // When the current-directory file no longer matches, the file next to the
+    // corpus is the one used. Gzip sources are stored_only, so this shows up
+    // in the mapped location rather than stale_sources.
+    WriteGzip(cwd_copy, "changed 1\nchanged 2\n");
+    const auto mapped = nesso::core::MapCorpusFile("a/app.nesso");
+    REQUIRE(mapped.has_value());
+    REQUIRE(mapped->corpus.Sources().size() == 1);
+    CHECK(mapped->corpus.Sources()[0].location == std::filesystem::path("a") / "app.log.gz");
 }
 
 TEST_CASE("grouped grep and search stay byte-identical across thread counts", "[nesso][text]")

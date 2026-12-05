@@ -76,8 +76,9 @@ struct SourceInfo
     bool tracked = false;
     std::string json_field = "message";
     bool stored_only = false;
-    /// Where the source is read again. `path` unless `MapCorpusFile` found a
-    /// relative `path` next to the corpus file. Not written to the corpus.
+    /// Where the source is read again. Empty until `MapCorpusFile` or
+    /// `SourceInfoFor` sets it. Mapping uses `path` unless it finds a relative
+    /// `path` next to the corpus file. Not written to the corpus.
     std::filesystem::path location = {};
 };
 
