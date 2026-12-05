@@ -650,8 +650,11 @@ TEST_CASE("a weak hybrid text block ends with the footer, and only then", "[mcp_
 
         const auto automatic = fixture.Call(call.first, "{" + call.second + "}");
         REQUIRE(automatic.rows.size() == 1);
-        CHECK(automatic.rows[0] ==
-              "== " + log + "\n2:0.14:payment timeout on node <*>\n3:0.14:payment timeout on node <*>" + footer);
+        std::string expected = "== ";
+        expected += log;
+        expected += "\n2:0.14:payment timeout on node <*>\n3:0.14:payment timeout on node <*>";
+        expected += footer;
+        CHECK(automatic.rows[0] == expected);
         CHECK(fixture.Call(call.first, "{" + call.second + R"(,"mode":"hybrid"})").rows == automatic.rows);
         const auto grouped = fixture.Call(call.first, "{" + call.second + R"(,"group":true})");
         REQUIRE(grouped.rows.size() == 1);
@@ -670,8 +673,13 @@ TEST_CASE("a weak hybrid text block ends with the footer, and only then", "[mcp_
 TEST_CASE("No matches. and json rows never carry the footer", "[mcp_tools][footer]")
 {
     nesso::TextResults weak;
-    weak.matches.push_back(
-        nesso::TextMatch{.source = "a.log", .line = 1, .score = 1.0F, .text = "x", .mode = "hybrid"});
+    weak.matches.push_back(nesso::TextMatch{.source = "a.log",
+                                            .line = 1,
+                                            .score = 1.0F,
+                                            .text = "x",
+                                            .mode = "hybrid",
+                                            .dense = std::nullopt,
+                                            .lexical = std::nullopt});
     const auto json =
         nesso::cli::detail::OutcomeFromResults(weak, nesso::cli::ResultFormat::Json, false, ValueDisplay::Shown);
     CHECK(json.rows == std::vector<std::string>{nesso::cli::RenderMatchJson(weak.matches[0], 1, ValueDisplay::Shown)});
