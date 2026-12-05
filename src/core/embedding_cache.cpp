@@ -10,6 +10,7 @@
 #include <array>
 #include <bit>
 #include <cerrno>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -25,6 +26,7 @@
 #include <sys/random.h>
 #include <sys/stat.h>
 #include <system_error>
+#include <tuple>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -424,6 +426,7 @@ auto EmbeddingCache::Open(EmbeddingCacheOptions options) -> std::expected<Embedd
             return std::unexpected(*problem);
         }
     }
+    cache.versioned_ = versioned;
     cache.directory_ = directory;
     cache.LoadSegments();
     return cache;
@@ -476,6 +479,7 @@ auto EmbeddingCache::Lookup(const CacheKey &key, CacheVector out) -> bool
         const SegmentFind found = segments_[index].view.Find(key, out);
         if (found == SegmentFind::Hit)
         {
+            segments_[index].used = true;
             return true;
         }
         if (found == SegmentFind::Corrupt)
@@ -546,6 +550,234 @@ void EmbeddingCache::Flush()
     buffer_.clear();
 }
 
-void EmbeddingCache::Finish() { Flush(); }
+namespace
+{
+struct CacheFile
+{
+    std::filesystem::path path;
+    std::uint64_t allocated = 0;
+    std::uint64_t size = 0;
+    // st_mtim as (seconds, nanoseconds).
+    std::pair<std::int64_t, std::int64_t> modified;
+    bool segment = false;
+    bool temporary = false;
+    bool current = false;
+};
+} // namespace
+
+static auto IsTemporaryName(std::string_view name) -> bool
+{
+    return name.starts_with(".seg-") && name.ends_with(".tmp");
+}
+
+static auto ReadCacheFile(const std::filesystem::path &path, const std::filesystem::path &current)
+    -> std::optional<CacheFile>
+{
+    struct stat status{};
+    if (::lstat(path.c_str(), &status) != 0 || !S_ISREG(status.st_mode))
+    {
+        return std::nullopt;
+    }
+    constexpr std::uint64_t block_bytes = 512;
+    const std::string name = path.filename().string();
+    return CacheFile{.path = path,
+                     .allocated = static_cast<std::uint64_t>(status.st_blocks) * block_bytes,
+                     .size = static_cast<std::uint64_t>(status.st_size),
+                     .modified = {status.st_mtim.tv_sec, status.st_mtim.tv_nsec},
+                     .segment = IsSegmentName(name),
+                     .temporary = IsTemporaryName(name),
+                     .current = path.parent_path() == current};
+}
+
+// Regular files in `versioned` and one level of namespace directories below it.
+static auto ListCacheFiles(const std::filesystem::path &versioned, const std::filesystem::path &current)
+    -> std::vector<CacheFile>
+{
+    std::vector<CacheFile> files;
+    std::error_code error;
+    for (const auto &item : std::filesystem::directory_iterator(versioned, error))
+    {
+        std::error_code type_error;
+        if (item.is_directory(type_error) && !item.is_symlink(type_error))
+        {
+            std::error_code inner_error;
+            for (const auto &inner : std::filesystem::directory_iterator(item.path(), inner_error))
+            {
+                if (auto file = ReadCacheFile(inner.path(), current))
+                {
+                    files.push_back(std::move(*file));
+                }
+            }
+        }
+        else if (auto file = ReadCacheFile(item.path(), current))
+        {
+            files.push_back(std::move(*file));
+        }
+    }
+    return files;
+}
+
+auto AllocatedCacheBytes(const std::filesystem::path &versioned) -> std::uint64_t
+{
+    std::uint64_t total = 0;
+    for (const CacheFile &file : ListCacheFiles(versioned, {}))
+    {
+        total += file.allocated;
+    }
+    return total;
+}
+
+void EmbeddingCache::RefreshUsed()
+{
+    for (const Segment &segment : segments_)
+    {
+        if (segment.used)
+        {
+            // Best effort: a failure only makes the segment look older.
+            static_cast<void>(::utimensat(AT_FDCWD, segment.path.c_str(), nullptr, 0));
+        }
+    }
+}
+
+void EmbeddingCache::RemoveStaleTemporaries()
+{
+    const auto now =
+        std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    const std::int64_t limit = static_cast<std::int64_t>(now) - options_.stale_after.count();
+    for (const CacheFile &file : ListCacheFiles(versioned_, directory_))
+    {
+        if (file.temporary && file.modified.first < limit)
+        {
+            static_cast<void>(::unlink(file.path.c_str()));
+        }
+    }
+}
+
+void EmbeddingCache::Compact()
+{
+    std::vector<CacheFile> own = ListCacheFiles(versioned_, directory_);
+    std::erase_if(own, [](const CacheFile &file) -> bool { return !file.segment || !file.current; });
+    if (own.size() <= options_.max_segments)
+    {
+        return;
+    }
+    std::ranges::sort(own, [](const CacheFile &left, const CacheFile &right) -> bool
+                      { return std::tie(left.size, left.path) < std::tie(right.size, right.path); });
+    own.resize(own.size() - options_.max_segments + 1);
+
+    struct Input
+    {
+        std::filesystem::path path;
+        nesso::platform::MappedFile file;
+        SegmentView view;
+    };
+    std::vector<Input> inputs;
+    for (CacheFile &candidate : own)
+    {
+        auto file = nesso::platform::MappedFile::Open(candidate.path);
+        if (!file)
+        {
+            continue;
+        }
+        const auto view = SegmentView::Parse(file->Bytes(), options_.name_space, options_.max_segment_entries);
+        if (!view || !view->Verify())
+        {
+            static_cast<void>(::unlink(candidate.path.c_str()));
+            Report(CacheProblem::DamagedSegment);
+            continue;
+        }
+        inputs.push_back(Input{.path = std::move(candidate.path), .file = std::move(*file), .view = *view});
+    }
+    if (inputs.size() < 2)
+    {
+        return;
+    }
+    std::vector<SegmentEntryView> entries;
+    for (const Input &input : inputs)
+    {
+        for (std::uint64_t index = 0; index < input.view.Count(); ++index)
+        {
+            entries.push_back(input.view.Entry(index));
+        }
+    }
+    std::ranges::stable_sort(entries, EntryBefore);
+    const auto duplicates = std::ranges::unique(entries, SameKey);
+    entries.erase(duplicates.begin(), duplicates.end());
+
+    std::vector<std::filesystem::path> outputs;
+    const std::span<const SegmentEntryView> all{entries};
+    for (std::size_t offset = 0; offset < all.size(); offset += options_.max_segment_entries)
+    {
+        const std::size_t count = std::min<std::size_t>(options_.max_segment_entries, all.size() - offset);
+        auto published = PublishSegment(directory_, options_.name_space, all.subspan(offset, count));
+        if (!published)
+        {
+            // The inputs stay, so nothing is lost.
+            for (const std::filesystem::path &output : outputs)
+            {
+                static_cast<void>(::unlink(output.c_str()));
+            }
+            Report(CacheProblem::WriteFailed);
+            return;
+        }
+        outputs.push_back(std::move(*published));
+    }
+    for (const Input &input : inputs)
+    {
+        static_cast<void>(::unlink(input.path.c_str()));
+    }
+}
+
+void EmbeddingCache::Evict()
+{
+    std::vector<CacheFile> files = ListCacheFiles(versioned_, directory_);
+    std::uint64_t total = 0;
+    for (const CacheFile &file : files)
+    {
+        total += file.allocated;
+    }
+    if (total <= options_.max_bytes)
+    {
+        return;
+    }
+    std::erase_if(files, [](const CacheFile &file) -> bool { return !file.segment; });
+    const auto mine = [this](const CacheFile &file) -> bool
+    { return std::ranges::find(published_, file.path) != published_.end(); };
+    // Least recently used first. On a tie, other namespaces go first, then by
+    // name. What this run wrote goes last.
+    std::ranges::sort(files,
+                      [&mine](const CacheFile &left, const CacheFile &right) -> bool
+                      {
+                          return std::make_tuple(mine(left), left.modified, left.current, left.path) <
+                                 std::make_tuple(mine(right), right.modified, right.current, right.path);
+                      });
+    for (const CacheFile &file : files)
+    {
+        if (total <= options_.max_bytes)
+        {
+            break;
+        }
+        if (::unlink(file.path.c_str()) == 0)
+        {
+            total -= std::min(total, file.allocated);
+        }
+    }
+}
+
+void EmbeddingCache::Finish()
+{
+    Flush();
+    // Readers and writers never wait. A run that cannot take the lock at once
+    // leaves the bookkeeping to the next one.
+    const auto lock = nesso::platform::TryLockFile(versioned_ / "lock");
+    if (!lock)
+    {
+        return;
+    }
+    RefreshUsed();
+    RemoveStaleTemporaries();
+    Compact();
+    Evict();
+}
 
 } // namespace nesso::core

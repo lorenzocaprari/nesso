@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -19,6 +20,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <sys/stat.h>
 #include <system_error>
 #include <unistd.h>
 #include <vector>
@@ -511,4 +513,240 @@ TEST_CASE("a cache that cannot be opened reports one line", "[cache]")
         CHECK(cache.error() == CacheProblem::CannotCreate);
         CHECK(warnings.Lines() == 1);
     }
+}
+
+namespace
+{
+
+auto VersionedDir(const std::filesystem::path &root) -> std::filesystem::path { return root / "embeddings" / "v1"; }
+
+auto NamespaceDir(const std::filesystem::path &root, std::uint8_t fill = 7) -> std::filesystem::path
+{
+    return VersionedDir(root) / nesso::core::HexSha256(Namespace(fill));
+}
+
+// Publishes a one-entry segment for `text` and sets its modification time to
+// `age` before now (a negative age is in the future).
+auto OldSegment(const std::filesystem::path &directory, std::string_view text, std::chrono::hours age,
+                std::uint8_t fill = 7) -> std::filesystem::path
+{
+    std::filesystem::create_directories(directory);
+    const SegmentEntry entry = nesso::core::EncodeSegmentEntry(nesso::core::CacheKeyOf(text), VectorFor(3));
+    const std::vector<SegmentEntryView> views{SegmentEntryView{entry}};
+    const auto published = nesso::core::PublishSegment(directory, Namespace(fill), views);
+    REQUIRE(published);
+    std::filesystem::last_write_time(*published, std::filesystem::file_time_type::clock::now() - age);
+    return *published;
+}
+
+auto Allocated(const std::filesystem::path &path) -> std::uint64_t
+{
+    struct stat status{};
+    REQUIRE(::stat(path.c_str(), &status) == 0);
+    return static_cast<std::uint64_t>(status.st_blocks) * 512U;
+}
+
+void OneEntrySegment(const std::filesystem::path &path, std::string_view text)
+{
+    const std::vector<SegmentEntry> entries{
+        nesso::core::EncodeSegmentEntry(nesso::core::CacheKeyOf(text), VectorFor(3))};
+    WriteBytes(path, Encode(entries));
+}
+
+} // namespace
+
+TEST_CASE("the default cap is 1.5 GiB", "[cache]")
+{
+    CHECK(nesso::core::DEFAULT_CACHE_MAX_BYTES == 1'610'612'736ULL);
+    CHECK(nesso::core::EmbeddingCacheOptions{}.max_bytes == 1'610'612'736ULL);
+    CHECK(nesso::core::MAX_SEGMENTS == 64);
+}
+
+TEST_CASE("the cap counts the allocated blocks of every file under v1", "[cache]")
+{
+    const TempDir dir{"nesso_cache_allocated"};
+    const auto first = OldSegment(NamespaceDir(dir.Path()), "a", std::chrono::hours{1});
+    const auto other = OldSegment(NamespaceDir(dir.Path(), 9), "b", std::chrono::hours{1}, 9);
+    const auto lock = VersionedDir(dir.Path()) / "lock";
+    const auto temporary = NamespaceDir(dir.Path()) / ".seg-0000000000000001.tmp";
+    WriteBytes(lock, Encode(ThreeEntries()));
+    WriteBytes(temporary, Encode(ThreeEntries()));
+    const std::uint64_t expected = Allocated(first) + Allocated(other) + Allocated(lock) + Allocated(temporary);
+    CHECK(nesso::core::AllocatedCacheBytes(VersionedDir(dir.Path())) == expected);
+    CHECK(nesso::core::AllocatedCacheBytes(dir.Path() / "missing") == 0);
+}
+
+TEST_CASE("past the cap, the least recently used segments go first and this run's last", "[cache]")
+{
+    const TempDir dir{"nesso_cache_evict"};
+    const auto other = OldSegment(NamespaceDir(dir.Path(), 9), "o", std::chrono::hours{300}, 9);
+    const auto oldest = OldSegment(NamespaceDir(dir.Path()), "a", std::chrono::hours{300});
+    std::filesystem::last_write_time(oldest, std::filesystem::last_write_time(other));
+    const auto middle = OldSegment(NamespaceDir(dir.Path()), "b", std::chrono::hours{200});
+    const auto newest = OldSegment(NamespaceDir(dir.Path()), "c", std::chrono::hours{-1000});
+    const std::uint64_t unit = Allocated(oldest);
+    if (unit == 0)
+    {
+        SKIP("this file system stores small files without blocks");
+    }
+    auto options = Options(dir.Path(), nullptr);
+    // Five one-entry segments after this run publishes; room for three.
+    options.max_bytes = 3 * unit;
+    auto cache = Open(options);
+    cache.Store(nesso::core::CacheKeyOf("d"), VectorFor(4));
+    cache.Finish();
+    REQUIRE(cache.Published().size() == 1);
+    // The other namespace ties with the oldest and goes first.
+    CHECK_FALSE(std::filesystem::exists(other));
+    CHECK_FALSE(std::filesystem::exists(oldest));
+    CHECK(std::filesystem::exists(middle));
+    CHECK(std::filesystem::exists(newest));
+    CHECK(std::filesystem::exists(cache.Published().front()));
+    CHECK(nesso::core::AllocatedCacheBytes(VersionedDir(dir.Path())) <= options.max_bytes);
+
+    // A segment dated in the future still goes before the one this run wrote.
+    options.max_bytes = unit;
+    auto again = Open(options);
+    again.Store(nesso::core::CacheKeyOf("e"), VectorFor(5));
+    again.Finish();
+    REQUIRE(again.Published().size() == 1);
+    CHECK_FALSE(std::filesystem::exists(newest));
+    CHECK(std::filesystem::exists(again.Published().front()));
+}
+
+TEST_CASE("the tie between namespaces goes to the other namespace first", "[cache]")
+{
+    const TempDir dir{"nesso_cache_tie"};
+    const auto own = OldSegment(NamespaceDir(dir.Path()), "a", std::chrono::hours{300});
+    const auto other = OldSegment(NamespaceDir(dir.Path(), 9), "o", std::chrono::hours{300}, 9);
+    std::filesystem::last_write_time(other, std::filesystem::last_write_time(own));
+    const std::uint64_t unit = Allocated(own);
+    if (unit == 0)
+    {
+        SKIP("this file system stores small files without blocks");
+    }
+    auto options = Options(dir.Path(), nullptr);
+    options.max_bytes = unit;
+    auto cache = Open(options);
+    cache.Finish();
+    CHECK(std::filesystem::exists(own));
+    CHECK_FALSE(std::filesystem::exists(other));
+}
+
+TEST_CASE("a hit marks its segment as recently used", "[cache]")
+{
+    const TempDir dir{"nesso_cache_recency"};
+    const auto hit = OldSegment(NamespaceDir(dir.Path()), "a", std::chrono::hours{300});
+    const auto idle = OldSegment(NamespaceDir(dir.Path()), "b", std::chrono::hours{200});
+    const std::uint64_t unit = Allocated(hit);
+    if (unit == 0)
+    {
+        SKIP("this file system stores small files without blocks");
+    }
+    auto options = Options(dir.Path(), nullptr);
+    options.max_bytes = unit;
+    auto cache = Open(options);
+    Vector out{};
+    REQUIRE(cache.Lookup(nesso::core::CacheKeyOf("a"), out));
+    cache.Finish();
+    CHECK(std::filesystem::exists(hit));
+    CHECK_FALSE(std::filesystem::exists(idle));
+}
+
+TEST_CASE("a run that cannot take the lock reads and publishes but does no bookkeeping", "[cache]")
+{
+    const TempDir dir{"nesso_cache_lock_busy"};
+    const auto old = OldSegment(NamespaceDir(dir.Path()), "a", std::chrono::hours{300});
+    const auto stale = NamespaceDir(dir.Path()) / ".seg-0000000000000009.tmp";
+    WriteBytes(stale, Encode(ThreeEntries()));
+    std::filesystem::last_write_time(stale, std::filesystem::file_time_type::clock::now() - std::chrono::hours{5});
+
+    auto options = Options(dir.Path(), nullptr);
+    options.max_bytes = 1;
+    options.max_segments = 1;
+    auto cache = Open(options);
+    const auto held = nesso::platform::TryLockFile(VersionedDir(dir.Path()) / "lock");
+    REQUIRE(held);
+    Vector out{};
+    CHECK(cache.Lookup(nesso::core::CacheKeyOf("a"), out));
+    cache.Store(nesso::core::CacheKeyOf("b"), VectorFor(2));
+    cache.Finish();
+    REQUIRE(cache.Published().size() == 1);
+    CHECK(std::filesystem::exists(old));
+    CHECK(std::filesystem::exists(stale));
+    CHECK(std::filesystem::exists(cache.Published().front()));
+    CHECK(SegmentFiles(NamespaceDir(dir.Path())).size() == 2);
+}
+
+TEST_CASE("stale temporary files are removed under the lock and fresh ones stay", "[cache]")
+{
+    const TempDir dir{"nesso_cache_stale"};
+    std::filesystem::create_directories(NamespaceDir(dir.Path()));
+    const auto stale = NamespaceDir(dir.Path()) / ".seg-0000000000000009.tmp";
+    const auto fresh = NamespaceDir(dir.Path()) / ".seg-000000000000000a.tmp";
+    WriteBytes(stale, Encode(ThreeEntries()));
+    WriteBytes(fresh, Encode(ThreeEntries()));
+    std::filesystem::last_write_time(stale, std::filesystem::file_time_type::clock::now() - std::chrono::hours{2});
+    auto cache = Open(Options(dir.Path(), nullptr));
+    cache.Finish();
+    CHECK_FALSE(std::filesystem::exists(stale));
+    CHECK(std::filesystem::exists(fresh));
+}
+
+TEST_CASE("too many segments are merged, without duplicates, and every key still hits", "[cache]")
+{
+    const TempDir dir{"nesso_cache_compact"};
+    const Warnings warnings;
+    const std::filesystem::path directory = NamespaceDir(dir.Path());
+    std::filesystem::create_directories(directory);
+    // The first is damaged in its entry, so it is dropped, not merged.
+    auto damaged =
+        Encode(std::vector<SegmentEntry>{nesso::core::EncodeSegmentEntry(nesso::core::CacheKeyOf("z"), VectorFor(3))});
+    damaged[64 + 1570] ^= std::byte{1};
+    WriteBytes(directory / "seg-0000000000000001.nec", damaged);
+    OneEntrySegment(directory / "seg-0000000000000002.nec", "a");
+    OneEntrySegment(directory / "seg-0000000000000003.nec", "b");
+    OneEntrySegment(directory / "seg-0000000000000004.nec", "b");
+    OneEntrySegment(directory / "seg-0000000000000005.nec", "c");
+
+    auto options = Options(dir.Path(), warnings.File());
+    options.max_segments = 2;
+    auto cache = Open(options);
+    cache.Finish();
+    const auto files = SegmentFiles(directory);
+    CHECK(files.size() == 2);
+    CHECK(std::filesystem::exists(directory / "seg-0000000000000005.nec"));
+    CHECK_FALSE(std::filesystem::exists(directory / "seg-0000000000000001.nec"));
+    CHECK(cache.Problems() == std::vector<CacheProblem>{CacheProblem::DamagedSegment});
+
+    std::uint64_t entries = 0;
+    for (const auto &file : files)
+    {
+        const auto bytes = ReadBytes(file);
+        const auto view = SegmentView::Parse(bytes, Namespace());
+        REQUIRE(view);
+        CHECK(view->Verify());
+        entries += view->Count();
+    }
+    CHECK(entries == 3);
+    auto reopened = Open(options);
+    for (const char *const text : {"a", "b", "c"})
+    {
+        Vector out{};
+        CHECK(reopened.Lookup(nesso::core::CacheKeyOf(text), out));
+    }
+}
+
+TEST_CASE("a segment count at the limit is not merged", "[cache]")
+{
+    const TempDir dir{"nesso_cache_no_compact"};
+    const std::filesystem::path directory = NamespaceDir(dir.Path());
+    std::filesystem::create_directories(directory);
+    OneEntrySegment(directory / "seg-0000000000000001.nec", "a");
+    OneEntrySegment(directory / "seg-0000000000000002.nec", "b");
+    auto options = Options(dir.Path(), nullptr);
+    options.max_segments = 2;
+    auto cache = Open(options);
+    cache.Finish();
+    CHECK(SegmentFiles(directory).size() == 2);
 }
