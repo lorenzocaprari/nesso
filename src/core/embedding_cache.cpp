@@ -384,8 +384,32 @@ void EmbeddingCache::Report(CacheProblem problem)
     }
 }
 
-// Creates `path` with mode 0700 when it is missing.
-static auto EnsureDirectory(const std::filesystem::path &path) -> std::optional<CacheProblem>
+// Creates the missing parents of the cache root, such as $XDG_CACHE_HOME
+// itself, with mode 0700. Their owner and mode are the user's business.
+static void CreateParents(const std::filesystem::path &root)
+{
+    std::vector<std::filesystem::path> missing;
+    for (std::filesystem::path parent = root.parent_path(); !parent.empty() && parent != parent.parent_path();
+         parent = parent.parent_path())
+    {
+        struct stat status{};
+        if (::stat(parent.c_str(), &status) == 0)
+        {
+            break;
+        }
+        missing.push_back(parent);
+    }
+    std::ranges::reverse(missing);
+    for (const std::filesystem::path &parent : missing)
+    {
+        static_cast<void>(::mkdir(parent.c_str(), 0700));
+    }
+}
+
+// Creates `path` with mode 0700 when it is missing. A directory another user
+// owns, or that group or others can write, is not used (ADR 0020).
+static auto EnsurePrivateDirectory(const std::filesystem::path &path, std::uint32_t owner)
+    -> std::optional<CacheProblem>
 {
     struct stat status{};
     if (::stat(path.c_str(), &status) != 0)
@@ -403,6 +427,28 @@ static auto EnsureDirectory(const std::filesystem::path &path) -> std::optional<
     {
         return CacheProblem::NotDirectory;
     }
+    if (static_cast<std::uint32_t>(status.st_uid) != owner)
+    {
+        return CacheProblem::WrongOwner;
+    }
+    if ((status.st_mode & (S_IWGRP | S_IWOTH)) != 0)
+    {
+        return CacheProblem::OpenMode;
+    }
+    return std::nullopt;
+}
+
+auto ResolveCacheRoot(std::string_view xdg_cache_home, std::string_view home) -> std::optional<std::filesystem::path>
+{
+    // The XDG base directory rules ignore a relative path.
+    if (xdg_cache_home.starts_with('/'))
+    {
+        return std::filesystem::path{xdg_cache_home} / "nesso";
+    }
+    if (!home.empty())
+    {
+        return std::filesystem::path{home} / ".cache" / "nesso";
+    }
     return std::nullopt;
 }
 
@@ -415,12 +461,14 @@ auto EmbeddingCache::Open(EmbeddingCacheOptions options) -> std::expected<Embedd
         cache.Report(CacheProblem::NoLocation);
         return std::unexpected(CacheProblem::NoLocation);
     }
+    const std::uint32_t owner = cache.options_.owner.value_or(static_cast<std::uint32_t>(::geteuid()));
     const std::filesystem::path embeddings = root / "embeddings";
     const std::filesystem::path versioned = embeddings / ("v" + std::to_string(SEGMENT_FORMAT));
     const std::filesystem::path directory = versioned / HexSha256(cache.options_.name_space);
+    CreateParents(root);
     for (const std::filesystem::path &path : {root, embeddings, versioned, directory})
     {
-        if (const auto problem = EnsureDirectory(path))
+        if (const auto problem = EnsurePrivateDirectory(path, owner))
         {
             cache.Report(*problem);
             return std::unexpected(*problem);

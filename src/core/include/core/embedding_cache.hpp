@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <expected>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -137,6 +138,11 @@ struct EmbeddingCacheOptions
     std::size_t max_segments = MAX_SEGMENTS;
     /// A leftover temporary file older than this is removed under the lock.
     std::chrono::seconds stale_after{3600};
+    /// The user the directories must belong to. Unset means this process's
+    /// effective user; tests stand in another one. The braces let a partial
+    /// designated initializer compile under -Wmissing-field-initializers.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    std::optional<std::uint32_t> owner{};
     /// Not owned. Receives one line per kind of problem.
     std::FILE *warnings = stderr;
 };
@@ -146,9 +152,10 @@ struct EmbeddingCacheOptions
 class EmbeddingCache
 {
   public:
-    /// Creates the directories when missing and maps the valid segments. A
-    /// damaged segment is unlinked. Fails, after one warning line, when the
-    /// directories cannot be used.
+    /// Creates the directories with mode 0700 when missing, then maps the
+    /// valid segments. A damaged segment is unlinked. Fails, after one warning
+    /// line, when a directory cannot be created, is not a directory, belongs to
+    /// another user, or is writable by group or others.
     [[nodiscard]] static auto Open(EmbeddingCacheOptions options) -> std::expected<EmbeddingCache, CacheProblem>;
 
     /// Writes the cached vector of `key` to `out`. A damaged segment is dropped
@@ -206,6 +213,11 @@ class EmbeddingCache
 [[nodiscard]] auto PublishSegment(const std::filesystem::path &directory, const Sha256Digest &name_space,
                                   std::span<const SegmentEntryView> entries)
     -> std::expected<std::filesystem::path, nesso::platform::FileError>;
+
+/// `$XDG_CACHE_HOME/nesso` when that variable is an absolute path, else
+/// `$HOME/.cache/nesso`. Nothing when neither is usable.
+[[nodiscard]] auto ResolveCacheRoot(std::string_view xdg_cache_home, std::string_view home)
+    -> std::optional<std::filesystem::path>;
 
 /// Sum of `st_blocks * 512` over the regular files in `versioned` and in its
 /// subdirectories.

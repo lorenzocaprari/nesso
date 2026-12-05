@@ -750,3 +750,120 @@ TEST_CASE("a segment count at the limit is not merged", "[cache]")
     cache.Finish();
     CHECK(SegmentFiles(directory).size() == 2);
 }
+
+namespace
+{
+
+auto Mode(const std::filesystem::path &path) -> std::filesystem::perms
+{
+    return std::filesystem::status(path).permissions() & std::filesystem::perms::all;
+}
+
+constexpr auto PRIVATE_DIRECTORY = std::filesystem::perms::owner_all;
+constexpr auto PRIVATE_FILE = std::filesystem::perms::owner_read | std::filesystem::perms::owner_write;
+
+} // namespace
+
+TEST_CASE("the cache root is under XDG_CACHE_HOME, else under HOME", "[cache]")
+{
+    CHECK(nesso::core::ResolveCacheRoot("/xdg", "/home/u") == std::filesystem::path{"/xdg/nesso"});
+    CHECK(nesso::core::ResolveCacheRoot("", "/home/u") == std::filesystem::path{"/home/u/.cache/nesso"});
+    CHECK(nesso::core::ResolveCacheRoot("relative", "/home/u") == std::filesystem::path{"/home/u/.cache/nesso"});
+    CHECK_FALSE(nesso::core::ResolveCacheRoot("", ""));
+    CHECK_FALSE(nesso::core::ResolveCacheRoot("relative", ""));
+}
+
+TEST_CASE("directories are created 0700 and files 0600, parents included", "[cache]")
+{
+    const TempDir dir{"nesso_cache_modes"};
+    const auto root = *nesso::core::ResolveCacheRoot((dir.Path() / "missing" / "xdg").string(), "");
+    auto cache = Open(Options(root, nullptr));
+    cache.Store(nesso::core::CacheKeyOf("a"), VectorFor(1));
+    cache.Finish();
+    REQUIRE(cache.Published().size() == 1);
+    CHECK(cache.Directory().parent_path().parent_path().parent_path() == root);
+    for (const auto &path : {dir.Path() / "missing", dir.Path() / "missing" / "xdg", root, root / "embeddings",
+                             root / "embeddings" / "v1", cache.Directory()})
+    {
+        INFO(path.string());
+        CHECK(Mode(path) == PRIVATE_DIRECTORY);
+    }
+    CHECK(Mode(cache.Published().front()) == PRIVATE_FILE);
+    CHECK(Mode(root / "embeddings" / "v1" / "lock") == PRIVATE_FILE);
+}
+
+TEST_CASE("a directory that group or others can write turns the cache off", "[cache]")
+{
+    const TempDir dir{"nesso_cache_open_mode"};
+    const auto root = dir.Path() / "nesso";
+    for (const auto mode :
+         {std::filesystem::perms::owner_all | std::filesystem::perms::group_all | std::filesystem::perms::others_all,
+          std::filesystem::perms::owner_all | std::filesystem::perms::group_write})
+    {
+        std::filesystem::remove_all(root);
+        std::filesystem::create_directories(root);
+        std::filesystem::permissions(root, mode);
+        const Warnings warnings;
+        const auto cache = EmbeddingCache::Open(Options(root, warnings.File()));
+        REQUIRE_FALSE(cache);
+        CHECK(cache.error() == CacheProblem::OpenMode);
+        CHECK(warnings.Lines() == 1);
+        CHECK_FALSE(std::filesystem::exists(root / "embeddings"));
+    }
+
+    // A deeper directory is checked too.
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root / "embeddings");
+    std::filesystem::permissions(root, PRIVATE_DIRECTORY);
+    std::filesystem::permissions(root / "embeddings", PRIVATE_DIRECTORY | std::filesystem::perms::others_write);
+    const auto deeper = EmbeddingCache::Open(Options(root, nullptr));
+    REQUIRE_FALSE(deeper);
+    CHECK(deeper.error() == CacheProblem::OpenMode);
+
+    // Readable by others is allowed: the files themselves are 0600.
+    std::filesystem::permissions(root / "embeddings",
+                                 std::filesystem::perms::owner_all | std::filesystem::perms::group_read |
+                                     std::filesystem::perms::group_exec | std::filesystem::perms::others_read |
+                                     std::filesystem::perms::others_exec);
+    CHECK(EmbeddingCache::Open(Options(root, nullptr)));
+}
+
+TEST_CASE("a directory owned by another user turns the cache off", "[cache]")
+{
+    const TempDir dir{"nesso_cache_owner"};
+    const Warnings warnings;
+    auto options = Options(dir.Path() / "nesso", warnings.File());
+    options.owner = static_cast<std::uint32_t>(::geteuid()) + 1U;
+    const auto cache = EmbeddingCache::Open(options);
+    REQUIRE_FALSE(cache);
+    CHECK(cache.error() == CacheProblem::WrongOwner);
+    CHECK(warnings.Lines() == 1);
+    CHECK_FALSE(std::filesystem::exists(dir.Path() / "nesso" / "embeddings"));
+}
+
+TEST_CASE("a read-only cache still reads, and its writes fail with one line", "[cache]")
+{
+    if (::geteuid() == 0)
+    {
+        SKIP("root writes through permission bits");
+    }
+    const TempDir dir{"nesso_cache_read_only"};
+    const auto root = dir.Path() / "nesso";
+    {
+        auto cache = Open(Options(root, nullptr));
+        cache.Store(nesso::core::CacheKeyOf("a"), VectorFor(1));
+        cache.Finish();
+    }
+    const Warnings warnings;
+    auto cache = Open(Options(root, warnings.File()));
+    std::filesystem::permissions(cache.Directory(),
+                                 std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec);
+    Vector out{};
+    CHECK(cache.Lookup(nesso::core::CacheKeyOf("a"), out));
+    cache.Store(nesso::core::CacheKeyOf("b"), VectorFor(2));
+    cache.Finish();
+    CHECK(cache.Published().empty());
+    CHECK(cache.Problems() == std::vector<CacheProblem>{CacheProblem::WriteFailed});
+    CHECK(warnings.Lines() == 1);
+    std::filesystem::permissions(cache.Directory(), PRIVATE_DIRECTORY);
+}
