@@ -78,7 +78,7 @@ struct SourceInfo
     bool stored_only = false;
     /// Where the source is read again. `path` unless `MapCorpusFile` found a
     /// relative `path` next to the corpus file. Not written to the corpus.
-    std::filesystem::path location;
+    std::filesystem::path location = {};
 };
 
 struct CorpusLine
