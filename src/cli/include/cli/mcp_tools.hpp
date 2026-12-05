@@ -67,10 +67,13 @@ namespace detail
 {
 /// The outcome of a failed command. No match is a result with its reason, input with no kept line is a failure
 /// with its reason, and any other error is a failure.
+/// A `FormatStaleSource` line for each source in `error.stale_sources` follows the reason.
 [[nodiscard]] auto OutcomeFromError(const Error &error) -> McpToolOutcome;
 
 /// `Text`: one block, `RenderCompactRows(results, group, values)`. `Json`: one block per `--json` row of
-/// `results`. With no match, the one block is the reason. Not an error.
+/// `results`. With no match, the one block is the reason. Not an error. A `FormatStaleSource` line for each
+/// source in `results.stale_sources` ends the text block or the reason, or with `Json` is one more block after
+/// the rows, so a caller sees that those rows show indexed text.
 [[nodiscard]] auto OutcomeFromResults(const TextResults &results, ResultFormat format, bool group, ValueDisplay values)
     -> McpToolOutcome;
 } // namespace detail

@@ -24,6 +24,11 @@ namespace nesso::cli
 [[nodiscard]] auto FormatErrorMessage(const Error &error, std::string_view field_option = "--json-field")
     -> std::string;
 
+/// `Warning: source 'PATH' STATUS.`, where STATUS is `changed since indexing`,
+/// `is missing`, or `could not be read`: the line for a source `search` could
+/// not read again. PATH is the stored source path, not escaped.
+[[nodiscard]] auto FormatStaleSource(const StaleSource &source) -> std::string;
+
 /// One text row for `match`, without the newline: `[SOURCE:]line N[ (COUNT)]:
 /// SCORE: TEXT`. The source prefix is printed for several sources, stdin, and
 /// archive members. `--group` results add the count. Source and text are
