@@ -16,6 +16,7 @@
 #include <nesso_detail.hpp>
 
 #include <core/bm25.hpp>
+#include <core/embedding_cache.hpp>
 #include <core/lexical_terms.hpp>
 #include <core/query_class.hpp>
 #include <core/sha256.hpp>

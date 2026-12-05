@@ -214,10 +214,16 @@ class EmbeddingCache
                                   std::span<const SegmentEntryView> entries)
     -> std::expected<std::filesystem::path, nesso::platform::FileError>;
 
+/// The environment variables that locate the cache root.
+struct CacheRootEnvironment
+{
+    std::string_view xdg_cache_home;
+    std::string_view home;
+};
+
 /// `$XDG_CACHE_HOME/nesso` when that variable is an absolute path, else
 /// `$HOME/.cache/nesso`. Nothing when neither is usable.
-[[nodiscard]] auto ResolveCacheRoot(std::string_view xdg_cache_home, std::string_view home)
-    -> std::optional<std::filesystem::path>;
+[[nodiscard]] auto ResolveCacheRoot(const CacheRootEnvironment &environment) -> std::optional<std::filesystem::path>;
 
 /// Sum of `st_blocks * 512` over the regular files in `versioned` and in its
 /// subdirectories.

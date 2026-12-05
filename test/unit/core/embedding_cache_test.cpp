@@ -766,17 +766,21 @@ constexpr auto PRIVATE_FILE = std::filesystem::perms::owner_read | std::filesyst
 
 TEST_CASE("the cache root is under XDG_CACHE_HOME, else under HOME", "[cache]")
 {
-    CHECK(nesso::core::ResolveCacheRoot("/xdg", "/home/u") == std::filesystem::path{"/xdg/nesso"});
-    CHECK(nesso::core::ResolveCacheRoot("", "/home/u") == std::filesystem::path{"/home/u/.cache/nesso"});
-    CHECK(nesso::core::ResolveCacheRoot("relative", "/home/u") == std::filesystem::path{"/home/u/.cache/nesso"});
-    CHECK_FALSE(nesso::core::ResolveCacheRoot("", ""));
-    CHECK_FALSE(nesso::core::ResolveCacheRoot("relative", ""));
+    CHECK(nesso::core::ResolveCacheRoot({.xdg_cache_home = "/xdg", .home = "/home/u"}) ==
+          std::filesystem::path{"/xdg/nesso"});
+    CHECK(nesso::core::ResolveCacheRoot({.xdg_cache_home = "", .home = "/home/u"}) ==
+          std::filesystem::path{"/home/u/.cache/nesso"});
+    CHECK(nesso::core::ResolveCacheRoot({.xdg_cache_home = "relative", .home = "/home/u"}) ==
+          std::filesystem::path{"/home/u/.cache/nesso"});
+    CHECK_FALSE(nesso::core::ResolveCacheRoot({.xdg_cache_home = "", .home = ""}));
+    CHECK_FALSE(nesso::core::ResolveCacheRoot({.xdg_cache_home = "relative", .home = ""}));
 }
 
 TEST_CASE("directories are created 0700 and files 0600, parents included", "[cache]")
 {
     const TempDir dir{"nesso_cache_modes"};
-    const auto root = *nesso::core::ResolveCacheRoot((dir.Path() / "missing" / "xdg").string(), "");
+    const auto root =
+        *nesso::core::ResolveCacheRoot({.xdg_cache_home = (dir.Path() / "missing" / "xdg").string(), .home = ""});
     auto cache = Open(Options(root, nullptr));
     cache.Store(nesso::core::CacheKeyOf("a"), VectorFor(1));
     cache.Finish();

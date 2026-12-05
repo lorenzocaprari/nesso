@@ -26,7 +26,6 @@
 #include <sys/random.h>
 #include <sys/stat.h>
 #include <system_error>
-#include <tuple>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -273,7 +272,7 @@ static auto WriteAll(int file_descriptor, std::span<const std::byte> bytes) -> b
 {
     while (!bytes.empty())
     {
-        const ssize_t written = ::write(file_descriptor, bytes.data(), bytes.size());
+        const auto written = ::write(file_descriptor, bytes.data(), bytes.size());
         if (written < 0 && errno == EINTR)
         {
             continue;
@@ -316,7 +315,7 @@ auto PublishSegment(const std::filesystem::path &directory, const Sha256Digest &
     -> std::expected<std::filesystem::path, nesso::platform::FileError>
 {
     std::array<std::uint8_t, SEGMENT_NAME_HEX / 2> random{};
-    if (entries.empty() || ::getrandom(random.data(), random.size(), 0) != static_cast<ssize_t>(random.size()))
+    if (entries.empty() || std::cmp_not_equal(::getrandom(random.data(), random.size(), 0), random.size()))
     {
         return std::unexpected(nesso::platform::FileError::WriteFailure);
     }
@@ -329,8 +328,7 @@ auto PublishSegment(const std::filesystem::path &directory, const Sha256Digest &
         hex.push_back(digits[value & 0x0fU]);
     }
     const std::filesystem::path temporary = directory / (".seg-" + hex + ".tmp");
-    const std::filesystem::path destination =
-        directory / (std::string{SEGMENT_PREFIX} + hex + std::string{SEGMENT_SUFFIX});
+    std::filesystem::path destination = directory / (std::string{SEGMENT_PREFIX} + hex + std::string{SEGMENT_SUFFIX});
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg, hicpp-vararg)
     const int file_descriptor = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     if (file_descriptor < 0)
@@ -431,23 +429,24 @@ static auto EnsurePrivateDirectory(const std::filesystem::path &path, std::uint3
     {
         return CacheProblem::WrongOwner;
     }
-    if ((status.st_mode & (S_IWGRP | S_IWOTH)) != 0)
+    constexpr unsigned shared_write = static_cast<unsigned>(S_IWGRP) | static_cast<unsigned>(S_IWOTH);
+    if ((status.st_mode & shared_write) != 0U)
     {
         return CacheProblem::OpenMode;
     }
     return std::nullopt;
 }
 
-auto ResolveCacheRoot(std::string_view xdg_cache_home, std::string_view home) -> std::optional<std::filesystem::path>
+auto ResolveCacheRoot(const CacheRootEnvironment &environment) -> std::optional<std::filesystem::path>
 {
     // The XDG base directory rules ignore a relative path.
-    if (xdg_cache_home.starts_with('/'))
+    if (environment.xdg_cache_home.starts_with('/'))
     {
-        return std::filesystem::path{xdg_cache_home} / "nesso";
+        return std::filesystem::path{environment.xdg_cache_home} / "nesso";
     }
-    if (!home.empty())
+    if (!environment.home.empty())
     {
-        return std::filesystem::path{home} / ".cache" / "nesso";
+        return std::filesystem::path{environment.home} / ".cache" / "nesso";
     }
     return std::nullopt;
 }
@@ -609,7 +608,10 @@ struct CacheFile
     std::pair<std::int64_t, std::int64_t> modified;
     bool segment = false;
     bool temporary = false;
+    // In this run's namespace directory.
     bool current = false;
+    // Published by this run.
+    bool written_here = false;
 };
 } // namespace
 
@@ -618,8 +620,7 @@ static auto IsTemporaryName(std::string_view name) -> bool
     return name.starts_with(".seg-") && name.ends_with(".tmp");
 }
 
-static auto ReadCacheFile(const std::filesystem::path &path, const std::filesystem::path &current)
-    -> std::optional<CacheFile>
+static auto ReadCacheFile(const std::filesystem::path &path) -> std::optional<CacheFile>
 {
     struct stat status{};
     if (::lstat(path.c_str(), &status) != 0 || !S_ISREG(status.st_mode))
@@ -634,12 +635,29 @@ static auto ReadCacheFile(const std::filesystem::path &path, const std::filesyst
                      .modified = {status.st_mtim.tv_sec, status.st_mtim.tv_nsec},
                      .segment = IsSegmentName(name),
                      .temporary = IsTemporaryName(name),
-                     .current = path.parent_path() == current};
+                     .current = false,
+                     .written_here = false};
+}
+
+static void AppendCacheFile(std::vector<CacheFile> &files, const std::filesystem::path &path)
+{
+    if (auto file = ReadCacheFile(path))
+    {
+        files.push_back(std::move(*file));
+    }
+}
+
+static void AppendDirectoryFiles(std::vector<CacheFile> &files, const std::filesystem::path &directory)
+{
+    std::error_code error;
+    for (const auto &item : std::filesystem::directory_iterator(directory, error))
+    {
+        AppendCacheFile(files, item.path());
+    }
 }
 
 // Regular files in `versioned` and one level of namespace directories below it.
-static auto ListCacheFiles(const std::filesystem::path &versioned, const std::filesystem::path &current)
-    -> std::vector<CacheFile>
+static auto ListCacheFiles(const std::filesystem::path &versioned) -> std::vector<CacheFile>
 {
     std::vector<CacheFile> files;
     std::error_code error;
@@ -648,27 +666,58 @@ static auto ListCacheFiles(const std::filesystem::path &versioned, const std::fi
         std::error_code type_error;
         if (item.is_directory(type_error) && !item.is_symlink(type_error))
         {
-            std::error_code inner_error;
-            for (const auto &inner : std::filesystem::directory_iterator(item.path(), inner_error))
-            {
-                if (auto file = ReadCacheFile(inner.path(), current))
-                {
-                    files.push_back(std::move(*file));
-                }
-            }
+            AppendDirectoryFiles(files, item.path());
         }
-        else if (auto file = ReadCacheFile(item.path(), current))
+        else
         {
-            files.push_back(std::move(*file));
+            AppendCacheFile(files, item.path());
         }
     }
     return files;
 }
 
+// Marks the files that sit directly in `directory`, the run's namespace.
+static void MarkCurrent(std::vector<CacheFile> &files, const std::filesystem::path &directory)
+{
+    for (CacheFile &file : files)
+    {
+        file.current = file.path.parent_path() == directory;
+    }
+}
+
+// Smaller first, then by path.
+static auto MergesBefore(const CacheFile &left, const CacheFile &right) -> bool
+{
+    if (left.size != right.size)
+    {
+        return left.size < right.size;
+    }
+    return left.path < right.path;
+}
+
+// Least recently used first. On a tie, other namespaces go first, then by
+// name. What this run wrote goes last.
+static auto EvictsBefore(const CacheFile &left, const CacheFile &right) -> bool
+{
+    if (left.written_here != right.written_here)
+    {
+        return right.written_here;
+    }
+    if (left.modified != right.modified)
+    {
+        return left.modified < right.modified;
+    }
+    if (left.current != right.current)
+    {
+        return right.current;
+    }
+    return left.path < right.path;
+}
+
 auto AllocatedCacheBytes(const std::filesystem::path &versioned) -> std::uint64_t
 {
     std::uint64_t total = 0;
-    for (const CacheFile &file : ListCacheFiles(versioned, {}))
+    for (const CacheFile &file : ListCacheFiles(versioned))
     {
         total += file.allocated;
     }
@@ -692,7 +741,7 @@ void EmbeddingCache::RemoveStaleTemporaries()
     const auto now =
         std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     const std::int64_t limit = now - options_.stale_after.count();
-    for (const CacheFile &file : ListCacheFiles(versioned_, directory_))
+    for (const CacheFile &file : ListCacheFiles(versioned_))
     {
         if (file.temporary && file.modified.first < limit)
         {
@@ -703,14 +752,14 @@ void EmbeddingCache::RemoveStaleTemporaries()
 
 void EmbeddingCache::Compact()
 {
-    std::vector<CacheFile> own = ListCacheFiles(versioned_, directory_);
+    std::vector<CacheFile> own = ListCacheFiles(versioned_);
+    MarkCurrent(own, directory_);
     std::erase_if(own, [](const CacheFile &file) -> bool { return !file.segment || !file.current; });
     if (own.size() <= options_.max_segments)
     {
         return;
     }
-    std::ranges::sort(own, [](const CacheFile &left, const CacheFile &right) -> bool
-                      { return std::tie(left.size, left.path) < std::tie(right.size, right.path); });
+    std::ranges::sort(own, MergesBefore);
     own.resize(own.size() - options_.max_segments + 1);
 
     struct Input
@@ -778,7 +827,8 @@ void EmbeddingCache::Compact()
 
 void EmbeddingCache::Evict()
 {
-    std::vector<CacheFile> files = ListCacheFiles(versioned_, directory_);
+    std::vector<CacheFile> files = ListCacheFiles(versioned_);
+    MarkCurrent(files, directory_);
     std::uint64_t total = 0;
     for (const CacheFile &file : files)
     {
@@ -789,16 +839,11 @@ void EmbeddingCache::Evict()
         return;
     }
     std::erase_if(files, [](const CacheFile &file) -> bool { return !file.segment; });
-    const auto mine = [this](const CacheFile &file) -> bool
-    { return std::ranges::find(published_, file.path) != published_.end(); };
-    // Least recently used first. On a tie, other namespaces go first, then by
-    // name. What this run wrote goes last.
-    std::ranges::sort(files,
-                      [&mine](const CacheFile &left, const CacheFile &right) -> bool
-                      {
-                          return std::make_tuple(mine(left), left.modified, left.current, left.path) <
-                                 std::make_tuple(mine(right), right.modified, right.current, right.path);
-                      });
+    for (CacheFile &file : files)
+    {
+        file.written_here = std::ranges::find(published_, file.path) != published_.end();
+    }
+    std::ranges::sort(files, EvictsBefore);
     for (const CacheFile &file : files)
     {
         if (total <= options_.max_bytes)

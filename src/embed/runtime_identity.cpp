@@ -14,9 +14,9 @@ namespace nesso::embed
 
 auto TargetArchitecture() noexcept -> std::string_view
 {
-#if defined(__x86_64__)
+#ifdef __x86_64__
     return "x86_64";
-#elif defined(__aarch64__)
+#elifdef __aarch64__
     return "aarch64";
 #else
     return {};
@@ -25,9 +25,13 @@ auto TargetArchitecture() noexcept -> std::string_view
 
 auto HostCpuFeatures() -> CpuFeatures
 {
-#if defined(__x86_64__)
-    return CpuFeatures{.avx2 = __builtin_cpu_supports("avx2") != 0,
-                       .avx512_vnni = __builtin_cpu_supports("avx512vnni") != 0};
+#ifdef __x86_64__
+    // A bool under Clang and an int under GCC, so assign rather than
+    // brace-initialize: nonzero means supported either way.
+    CpuFeatures features;
+    features.avx2 = __builtin_cpu_supports("avx2");
+    features.avx512_vnni = __builtin_cpu_supports("avx512vnni");
+    return features;
 #else
     return {};
 #endif

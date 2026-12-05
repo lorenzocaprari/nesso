@@ -48,7 +48,8 @@ static auto CacheRoot(const Config &config) -> std::filesystem::path
         return config.cache_dir;
     }
     // An empty root makes the store report that it has no location.
-    return nesso::core::ResolveCacheRoot(EnvironmentValue("XDG_CACHE_HOME"), EnvironmentValue("HOME"))
+    return nesso::core::ResolveCacheRoot(
+               {.xdg_cache_home = EnvironmentValue("XDG_CACHE_HOME"), .home = EnvironmentValue("HOME")})
         .value_or(std::filesystem::path{});
 }
 
