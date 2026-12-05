@@ -20,12 +20,21 @@
 namespace nesso::embed
 {
 
+/// `Full` is the index and grep pool. `Single` is search: one session, same
+/// intra-op width as `Full` for that thread budget.
+enum class SessionPool : std::uint8_t
+{
+    Full,
+    Single
+};
+
 class OnnxEmbedder
 {
   public:
     using ProgressCallback = std::function<void(size_t completed, size_t total)>;
 
-    [[nodiscard]] static auto Create(const std::filesystem::path &model_dir, size_t threads = 0)
+    [[nodiscard]] static auto Create(const std::filesystem::path &model_dir, size_t threads = 0,
+                                     SessionPool pool = SessionPool::Full)
         -> std::expected<std::unique_ptr<OnnxEmbedder>, EmbedError>;
 
     /// One session at this intra-op width, raised to IntraOpThreadFloor().

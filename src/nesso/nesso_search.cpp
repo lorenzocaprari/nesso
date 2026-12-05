@@ -941,7 +941,58 @@ static void AttachTraceIds(const nesso::core::MappedCorpus &corpus, std::span<co
 auto Nesso::LoadSearchEmbedder() const -> std::expected<const nesso::embed::Embedder *, Error>
 {
     const ScopedStage model_load{"model-load"};
-    return Embedder();
+    // One session: search embeds one query. The vector follows the intra-op
+    // width, which stays the pool's width, so index bytes still match.
+    return LoadEmbedder(true);
+}
+
+static auto BindSearchModel(const nesso::embed::Embedder &model, const nesso::core::MappedCorpus &corpus,
+                            const std::filesystem::path &index) -> std::expected<void, Error>
+{
+    const auto current = MakeCorpusPolicy(model, {});
+    if (!current)
+    {
+        return std::unexpected(current.error());
+    }
+    return RefuseModelMismatch(corpus.Policy(), *current, index);
+}
+
+static auto EmbedSearchScores(const nesso::embed::Embedder &model, const nesso::core::MappedCorpus &corpus,
+                              std::string_view query, size_t threads) -> std::expected<std::vector<float>, Error>
+{
+    const auto query_embedding = EmbedSearchQuery(model, query);
+    if (!query_embedding)
+    {
+        return std::unexpected(MakeError(ErrorKind::QueryEmbed, CauseOf(query_embedding.error()), {}, {}));
+    }
+    if (query_embedding->size() != corpus.Dimensions())
+    {
+        return std::unexpected(MakeError(ErrorKind::Search, ErrorCause::MismatchedDimensions, {}, {}));
+    }
+    SearchDenseScores dense = ScoreSearchDense(corpus, *query_embedding, threads);
+    if (dense.dot_error)
+    {
+        return std::unexpected(MakeError(ErrorKind::Search, CauseOf(*dense.dot_error), {}, {}));
+    }
+    if (dense.non_finite)
+    {
+        return std::unexpected(MakeError(ErrorKind::Search, ErrorCause::InvalidInput, {}, {}));
+    }
+    return std::move(dense.scores);
+}
+
+static auto LexicalGate(const nesso::core::MappedCorpus &corpus, SearchMode mode, bool policy_mismatch,
+                        const std::vector<StaleSource> &warnings) -> std::expected<void, Error>
+{
+    if (const auto ready = RequireLexicalReady(corpus.GetLexicalStatus(), corpus.CorpusLexicalTermsVersion(), mode);
+        !ready)
+    {
+        Error error = ready.error();
+        error.policy_mismatch = policy_mismatch;
+        error.stale_sources = warnings;
+        return std::unexpected(std::move(error));
+    }
+    return {};
 }
 
 auto Nesso::Search(const SearchRequest &request) const -> std::expected<TextResults, Error>
@@ -952,77 +1003,75 @@ auto Nesso::Search(const SearchRequest &request) const -> std::expected<TextResu
     {
         return std::unexpected(std::move(corpus.error()));
     }
-
-    const auto model = LoadSearchEmbedder();
-    if (!model)
-    {
-        return std::unexpected(model.error());
-    }
-    const auto current = MakeCorpusPolicy(**model, {});
-    if (!current)
-    {
-        return std::unexpected(current.error());
-    }
-    if (const auto identity = RefuseModelMismatch(corpus->Policy(), *current, request.index); !identity)
-    {
-        return std::unexpected(identity.error());
-    }
-    const bool policy_mismatch = PolicyDiffers(corpus->Policy(), *current);
     auto source_warnings = StaleSources(corpus->Sources());
-    const auto fail = [&](ErrorKind kind, ErrorCause cause) -> std::unexpected<nesso::Error>
+    const bool policy_mismatch = PolicyDiffers(corpus->Policy(), detail::IndexingPolicy());
+    const auto with_context = [&](Error error) -> std::unexpected<Error>
     {
-        Error error = MakeError(kind, cause, {}, {});
         error.policy_mismatch = policy_mismatch;
         error.stale_sources = source_warnings;
         return std::unexpected(std::move(error));
     };
-
-    // Following a trace reads the postings, in every mode.
-    if (const auto lexical_ready = RequireLexicalReady(corpus->GetLexicalStatus(), corpus->CorpusLexicalTermsVersion(),
-                                                       request.trace != 0 ? SearchMode::Lexical : request.mode);
-        !lexical_ready)
-    {
-        Error error = lexical_ready.error();
-        error.policy_mismatch = policy_mismatch;
-        error.stale_sources = std::move(source_warnings);
-        return std::unexpected(std::move(error));
-    }
-
+    const SearchMode lexical_mode = request.trace != 0 ? SearchMode::Lexical : request.mode;
     const nesso::core::QueryTokens query_tokens = nesso::core::TokenizeQuery(request.query);
     const nesso::core::QueryClass query_class = nesso::core::ClassifyQuery(request.query);
     EffectiveMode effective = ResolveEffectiveMode(request.mode, query_class);
     bool lexical_fallback = false;
-
-    const ScopedStage stage{"rank"};
-    const auto query_embedding = EmbedSearchQuery(**model, request.query);
-    if (!query_embedding)
-    {
-        return fail(ErrorKind::QueryEmbed, CauseOf(query_embedding.error()));
-    }
-    if (query_embedding->size() != corpus->Dimensions())
-    {
-        return fail(ErrorKind::Search, ErrorCause::MismatchedDimensions);
-    }
     const size_t threads = ScoringThreads(config_);
-    const SearchDenseScores dense = ScoreSearchDense(*corpus, *query_embedding, threads);
-    if (dense.dot_error)
+    const bool model_first = effective != EffectiveMode::Lexical;
+    const nesso::embed::Embedder *model = nullptr;
+    if (model_first)
     {
-        return fail(ErrorKind::Search, CauseOf(*dense.dot_error));
+        const auto opened = LoadSearchEmbedder();
+        if (!opened)
+        {
+            return std::unexpected(opened.error());
+        }
+        if (const auto bound = BindSearchModel(**opened, *corpus, request.index); !bound)
+        {
+            return std::unexpected(bound.error());
+        }
+        model = *opened;
     }
-    if (dense.non_finite)
+    if (const auto ready = LexicalGate(*corpus, lexical_mode, policy_mismatch, source_warnings); !ready)
     {
-        return fail(ErrorKind::Search, ErrorCause::InvalidInput);
+        return std::unexpected(ready.error());
     }
 
-    // Before ranking, so the filter acts on the lines and not on the top-k.
     const detail::LineFilterOutcome line_filter = detail::FilterCorpusLines(*corpus, request.filter);
     const std::span<const char> allowed{line_filter.allowed};
-    const SearchLineMeta line_meta = TallySearchLineMeta(*corpus, allowed);
-    const nesso::core::Bm25Result bm25 = QueryBm25(*corpus, query_tokens, query_class, effective);
-    effective = MaybeLexicalFallback(effective, bm25.scores, allowed, lexical_fallback);
+    nesso::core::Bm25Result bm25 = QueryBm25(*corpus, query_tokens, query_class, effective);
+    if (!model_first)
+    {
+        effective = MaybeLexicalFallback(effective, bm25.scores, allowed, lexical_fallback);
+    }
+    std::vector<float> dense_scores;
+    if (effective != EffectiveMode::Lexical)
+    {
+        if (model == nullptr)
+        {
+            const auto opened = LoadSearchEmbedder();
+            if (!opened)
+            {
+                return std::unexpected(opened.error());
+            }
+            if (const auto bound = BindSearchModel(**opened, *corpus, request.index); !bound)
+            {
+                return std::unexpected(bound.error());
+            }
+            model = *opened;
+        }
+        auto scores = EmbedSearchScores(*model, *corpus, request.query, threads);
+        if (!scores)
+        {
+            return with_context(std::move(scores.error()));
+        }
+        dense_scores = std::move(*scores);
+    }
 
+    const SearchLineMeta line_meta = TallySearchLineMeta(*corpus, allowed);
+    const ScopedStage stage{"rank"};
     const std::vector<RankedLine> ranked =
-        SelectSearchRanked(*corpus, dense.scores, bm25, query_tokens,
+        SelectSearchRanked(*corpus, dense_scores, bm25, query_tokens,
                            {.effective = effective,
                             .top_k = request.trace != 0 ? request.trace : request.top_k,
                             .threads = threads,
@@ -1030,7 +1079,7 @@ auto Nesso::Search(const SearchRequest &request) const -> std::expected<TextResu
                             .allowed = allowed});
     if (ranked.empty())
     {
-        auto failure = fail(ErrorKind::NoMatches, ErrorCause::None);
+        auto failure = with_context(MakeError(ErrorKind::NoMatches, ErrorCause::None, {}, {}));
         failure.error().filter = line_filter.counts;
         return failure;
     }

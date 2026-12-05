@@ -15,6 +15,8 @@
 
 #include "test_embedder_identity.hpp"
 
+#include <core/sha256.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -450,6 +452,88 @@ TEST_CASE("grep, index, and search run the text stages", "[nesso][text]")
     const auto found = app.Search({.query = "database connection error", .index = corpus});
     REQUIRE(found.has_value());
     REQUIRE_FALSE(found->matches.empty());
+}
+
+TEST_CASE("search then grep reloads the full session pool", "[nesso][text]")
+{
+    const std::filesystem::path model_dir{NESSO_MODELS_DIR};
+    if (!std::filesystem::is_regular_file(model_dir / "model.onnx") ||
+        !std::filesystem::is_regular_file(model_dir / "vocab.txt"))
+    {
+#ifdef NESSO_REQUIRE_MODEL
+        FAIL("models/ not present; run scripts/fetch-model");
+#else
+        SKIP("models/ not present; run scripts/fetch-model");
+#endif
+    }
+
+    const TempDir dir{"nesso_facade_search_then_grep"};
+    const auto log = std::filesystem::path(NESSO_TEST_FIXTURES) / "grep_sample.log";
+    const nesso::Nesso app{nesso::Config{.model_dir = model_dir, .threads = 4}};
+    const auto corpus = dir.Path() / "corpus.nesso";
+    REQUIRE(app.Index({.files = {log}, .output = corpus}).has_value());
+
+    const nesso::Nesso searched_first{nesso::Config{.model_dir = model_dir, .threads = 4}};
+    const auto found = searched_first.Search({.query = "database connection error", .index = corpus, .top_k = 5});
+    REQUIRE(found.has_value());
+    const auto grepped = searched_first.Grep({.query = "database connection error", .files = {log}, .top_k = 5});
+    REQUIRE(grepped.has_value());
+    REQUIRE_FALSE(grepped->matches.empty());
+
+    const nesso::Nesso grep_only{nesso::Config{.model_dir = model_dir, .threads = 4}};
+    const auto alone = grep_only.Grep({.query = "database connection error", .files = {log}, .top_k = 5});
+    REQUIRE(alone.has_value());
+    REQUIRE(grepped->matches.size() == alone->matches.size());
+    CHECK(grepped->matches[0].text == alone->matches[0].text);
+    CHECK(grepped->matches[0].score == alone->matches[0].score);
+    CHECK(grepped->matches[0].line == alone->matches[0].line);
+}
+
+TEST_CASE("a failed pool reload keeps the search session", "[nesso][text]")
+{
+    const std::filesystem::path installed{NESSO_MODELS_DIR};
+    if (!std::filesystem::is_regular_file(installed / "model.onnx") ||
+        !std::filesystem::is_regular_file(installed / "vocab.txt"))
+    {
+#ifdef NESSO_REQUIRE_MODEL
+        FAIL("models/ not present; run scripts/fetch-model");
+#else
+        SKIP("models/ not present; run scripts/fetch-model");
+#endif
+    }
+
+    const TempDir dir{"nesso_facade_reload_keeps_session"};
+    const auto model_dir = dir.Path() / "model";
+    std::filesystem::create_directories(model_dir);
+    std::filesystem::copy_file(installed / "model.onnx", model_dir / "model.onnx");
+    std::filesystem::copy_file(installed / "vocab.txt", model_dir / "vocab.txt");
+    const auto log = dir.Path() / "app.log";
+    {
+        std::ofstream output(log);
+        REQUIRE(output);
+        output << "database connection error\n";
+        REQUIRE(output);
+    }
+    const auto corpus = dir.Path() / "corpus.nesso";
+    const nesso::Config config{.model_dir = model_dir, .threads = 4};
+    REQUIRE(nesso::Nesso{config}.Index({.files = {log}, .output = corpus}).has_value());
+
+    const nesso::Nesso app{config};
+    const auto first = app.Search({.query = "database connection error", .index = corpus, .top_k = 1});
+    REQUIRE(first.has_value());
+    REQUIRE_FALSE(first->matches.empty());
+
+    std::filesystem::rename(model_dir / "model.onnx", model_dir / "model.onnx.aside");
+    const auto grepped = app.Grep({.query = "database connection error", .files = {log}, .top_k = 1});
+    REQUIRE_FALSE(grepped.has_value());
+    CHECK(grepped.error().kind == nesso::ErrorKind::EmbedderLoad);
+
+    const auto again = app.Search({.query = "database connection error", .index = corpus, .top_k = 1});
+    REQUIRE(again.has_value());
+    REQUIRE_FALSE(again->matches.empty());
+    CHECK(again->matches[0].text == first->matches[0].text);
+    CHECK(again->matches[0].score == first->matches[0].score);
+    CHECK(again->matches[0].line == first->matches[0].line);
 }
 
 TEST_CASE("a missing default model lists every directory it tried", "[nesso][text]")
@@ -915,5 +999,120 @@ TEST_CASE("index and grep give a header line the same dense score", "[nesso][tex
         REQUIRE(grepped.has_value());
         REQUIRE(found->matches.size() == 6);
         CHECK(DenseScores(found->matches) == DenseScores(grepped->matches));
+    }
+}
+
+TEST_CASE("a changed model is still detected when its digest is cached", "[nesso][text]")
+{
+    const std::filesystem::path installed{NESSO_MODELS_DIR};
+    if (!std::filesystem::is_regular_file(installed / "model.onnx") ||
+        !std::filesystem::is_regular_file(installed / "vocab.txt"))
+    {
+#ifdef NESSO_REQUIRE_MODEL
+        FAIL("models/ not present; run scripts/fetch-model");
+#else
+        SKIP("models/ not present; run scripts/fetch-model");
+#endif
+    }
+
+    const TempDir dir{"nesso_changed_model"};
+    const auto model_dir = dir.Path() / "model";
+    std::filesystem::create_directories(model_dir);
+    std::filesystem::copy_file(installed / "model.onnx", model_dir / "model.onnx");
+    std::filesystem::copy_file(installed / "vocab.txt", model_dir / "vocab.txt");
+
+    struct CacheHome
+    {
+        std::optional<std::string> saved;
+        CacheHome()
+        {
+            if (const char *value = std::getenv("XDG_CACHE_HOME"); value != nullptr)
+            {
+                saved = value;
+            }
+        }
+        ~CacheHome()
+        {
+            if (saved)
+            {
+                setenv("XDG_CACHE_HOME", saved->c_str(), 1);
+            }
+            else
+            {
+                unsetenv("XDG_CACHE_HOME");
+            }
+        }
+    } cache_home;
+    REQUIRE(setenv("XDG_CACHE_HOME", (dir.Path() / "cache").c_str(), 1) == 0);
+
+    const auto log = dir.Path() / "app.log";
+    WriteText(log, "database connection error\n");
+    const auto corpus = dir.Path() / "corpus.nesso";
+    const nesso::Config config{.model_dir = model_dir, .threads = 1};
+    {
+        const nesso::Nesso app{config};
+        REQUIRE(app.Index({.files = {log}, .output = corpus}).has_value());
+    }
+    {
+        const nesso::Nesso app{config};
+        REQUIRE(app.Search({.query = "database connection error", .index = corpus}).has_value());
+    }
+
+    const auto cache = nesso::ModelDigestCachePath(model_dir / "model.onnx");
+    REQUIRE(cache);
+    REQUIRE(std::filesystem::is_regular_file(*cache));
+    std::string version;
+    std::string stamp;
+    std::string original_hex;
+    {
+        std::ifstream input(*cache);
+        REQUIRE(std::getline(input, version));
+        REQUIRE(std::getline(input, stamp));
+        REQUIRE(std::getline(input, original_hex));
+    }
+    const std::string poisoned(64, 'c');
+    {
+        std::ofstream output(*cache, std::ios::binary | std::ios::trunc);
+        REQUIRE(output);
+        output << version << '\n' << stamp << '\n' << poisoned << '\n';
+    }
+    {
+        const nesso::Nesso app{config};
+        const auto refused = app.Search({.query = "database connection error", .index = corpus});
+        REQUIRE_FALSE(refused.has_value());
+        CHECK(refused.error().cause == nesso::ErrorCause::ModelMismatch);
+        REQUIRE(refused.error().model_mismatch.has_value());
+        CHECK(refused.error().model_mismatch->key == "model.sha256");
+        CHECK(refused.error().model_mismatch->loaded == poisoned);
+        CHECK(refused.error().model_mismatch->stored == original_hex);
+    }
+
+    {
+        std::fstream model(model_dir / "model.onnx", std::ios::binary | std::ios::in | std::ios::out);
+        REQUIRE(model);
+        model.seekg(-1, std::ios::end);
+        char byte = 0;
+        model.read(&byte, 1);
+        REQUIRE(model);
+        model.clear();
+        byte = static_cast<char>(static_cast<unsigned char>(byte) ^ 0x1U);
+        model.seekp(-1, std::ios::end);
+        model.write(&byte, 1);
+        REQUIRE(model);
+    }
+    const auto recomputed = nesso::core::Sha256File(model_dir / "model.onnx");
+    REQUIRE(recomputed);
+    const std::string recomputed_hex = nesso::core::HexSha256(*recomputed);
+    CHECK(recomputed_hex != original_hex);
+    CHECK(recomputed_hex != poisoned);
+    {
+        const nesso::Nesso app{config};
+        const auto refused = app.Search({.query = "database connection error", .index = corpus});
+        REQUIRE_FALSE(refused.has_value());
+        CHECK(refused.error().cause == nesso::ErrorCause::ModelMismatch);
+        REQUIRE(refused.error().model_mismatch.has_value());
+        CHECK(refused.error().model_mismatch->key == "model.sha256");
+        CHECK(refused.error().model_mismatch->stored == original_hex);
+        CHECK(refused.error().model_mismatch->loaded == recomputed_hex);
     }
 }
