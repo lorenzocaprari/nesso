@@ -14,6 +14,7 @@
 #include <fstream>
 #include <ios>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -167,7 +168,9 @@ struct CachedDigest
     Sha256Digest digest{};
 };
 
-auto ReadStamp(const std::filesystem::path &path) -> std::optional<FileDigestStamp>
+} // namespace
+
+static auto ReadStamp(const std::filesystem::path &path) -> std::optional<FileDigestStamp>
 {
     struct stat status{};
     if (::stat(path.c_str(), &status) != 0 || status.st_size < 0)
@@ -183,10 +186,10 @@ auto ReadStamp(const std::filesystem::path &path) -> std::optional<FileDigestSta
                            .changed_nanoseconds = static_cast<std::int64_t>(status.st_ctim.tv_nsec)};
 }
 
-template <typename T> auto ConsumeNumber(std::string_view &text, T &value) -> bool
+template <typename T> static auto ConsumeNumber(std::string_view &text, T &value) -> bool
 {
-    const char *const begin = text.data();
-    const char *const end = begin + text.size();
+    const char *const begin = std::to_address(text.begin());
+    const char *const end = std::to_address(text.end());
     const std::from_chars_result result = std::from_chars(begin, end, value);
     if (result.ec != std::errc{} || result.ptr == begin)
     {
@@ -196,7 +199,7 @@ template <typename T> auto ConsumeNumber(std::string_view &text, T &value) -> bo
     return true;
 }
 
-auto ConsumeSpace(std::string_view &text) -> bool
+static auto ConsumeSpace(std::string_view &text) -> bool
 {
     if (text.empty() || text.front() != ' ')
     {
@@ -206,7 +209,7 @@ auto ConsumeSpace(std::string_view &text) -> bool
     return true;
 }
 
-auto ParseStamp(std::string_view text, FileDigestStamp &stamp) -> bool
+static auto ParseStamp(std::string_view text, FileDigestStamp &stamp) -> bool
 {
     return ConsumeNumber(text, stamp.device) && ConsumeSpace(text) && ConsumeNumber(text, stamp.inode) &&
            ConsumeSpace(text) && ConsumeNumber(text, stamp.size) && ConsumeSpace(text) &&
@@ -216,7 +219,7 @@ auto ParseStamp(std::string_view text, FileDigestStamp &stamp) -> bool
            ConsumeNumber(text, stamp.changed_nanoseconds) && text.empty();
 }
 
-auto HexValue(char digit) -> int
+static auto HexValue(char digit) -> int
 {
     if (digit >= '0' && digit <= '9')
     {
@@ -229,13 +232,14 @@ auto HexValue(char digit) -> int
     return -1;
 }
 
-auto ParseHexDigest(std::string_view hex) -> std::optional<Sha256Digest>
+static auto ParseHexDigest(std::string_view hex) -> std::optional<Sha256Digest>
 {
     if (hex.size() != Sha256Digest{}.size() * 2)
     {
         return std::nullopt;
     }
     Sha256Digest digest{};
+    const auto out = std::span{digest};
     for (std::size_t index = 0; index < digest.size(); ++index)
     {
         const int high = HexValue(hex[index * 2]);
@@ -244,12 +248,12 @@ auto ParseHexDigest(std::string_view hex) -> std::optional<Sha256Digest>
         {
             return std::nullopt;
         }
-        digest[index] = static_cast<std::uint8_t>((static_cast<unsigned>(high) << 4U) | static_cast<unsigned>(low));
+        out[index] = static_cast<std::uint8_t>((static_cast<unsigned>(high) << 4U) | static_cast<unsigned>(low));
     }
     return digest;
 }
 
-auto ReadCachedDigest(const std::filesystem::path &cache) -> std::optional<CachedDigest>
+static auto ReadCachedDigest(const std::filesystem::path &cache) -> std::optional<CachedDigest>
 {
     std::ifstream input(cache);
     if (!input)
@@ -274,7 +278,8 @@ auto ReadCachedDigest(const std::filesystem::path &cache) -> std::optional<Cache
     return cached;
 }
 
-void WriteCachedDigest(const std::filesystem::path &cache, const FileDigestStamp &stamp, const Sha256Digest &digest)
+static void WriteCachedDigest(const std::filesystem::path &cache, const FileDigestStamp &stamp,
+                              const Sha256Digest &digest)
 {
     std::error_code error;
     std::filesystem::create_directories(cache.parent_path(), error);
@@ -309,8 +314,6 @@ void WriteCachedDigest(const std::filesystem::path &cache, const FileDigestStamp
         std::filesystem::remove(temporary, error);
     }
 }
-
-} // namespace
 
 auto ComputeSha256(std::span<const std::byte> bytes) -> Sha256Digest
 {
