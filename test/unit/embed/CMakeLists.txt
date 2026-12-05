@@ -45,7 +45,17 @@ add_executable(inference_wave_test inference_wave_test.cpp)
 target_link_libraries(inference_wave_test PRIVATE nesso_options nesso_embed
                                                   Catch2::Catch2WithMain)
 add_test(NAME inference_wave_test COMMAND inference_wave_test)
+add_executable(runtime_identity_test runtime_identity_test.cpp)
+target_link_libraries(runtime_identity_test PRIVATE nesso_options nesso_embed
+                                                    Catch2::Catch2WithMain)
+set_property(
+  TARGET runtime_identity_test
+  PROPERTY CXX_COMPILER_LAUNCHER
+           "${CMAKE_SOURCE_DIR}/test/unit/nesso/strip-coverage-flags")
+add_test(NAME runtime_identity_test COMMAND runtime_identity_test)
+
 set_tests_properties(
+  runtime_identity_test
   batch_plan_test
   hidden_states_shape_test
   onnx_embedder_test

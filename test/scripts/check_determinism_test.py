@@ -21,7 +21,31 @@ FAKE_BINARY = textwrap.dedent(
     args = sys.argv[1:]
     mode = args[0]
     output = pathlib.Path(args[args.index("-o") + 1]) if "-o" in args else None
-    if mode == "index":
+    here = pathlib.Path(sys.argv[0]).parent
+    cached = "--cache" in args
+    ranking = args[args.index("--mode") + 1] if "--mode" in args else "auto"
+    with (here / "cache-log").open("a") as handle:
+        fields = (mode, str(cached), os.environ.get("XDG_CACHE_HOME", ""),
+                  os.environ.get("NESSO_THREADS", ""), os.environ.get("NESSO_CACHE", "unset"), ranking)
+        handle.write("|".join(fields) + "\\n")
+    # Like nesso: an identifier query under auto ranks by BM25 and embeds
+    # nothing, so it neither reads nor writes the cache.
+    embeds = not (mode == "grep" and ranking == "auto" and (here / "auto-embeds-nothing").exists())
+    warm = False
+    if cached and embeds:
+        home = os.environ.get("XDG_CACHE_HOME")
+        if not home:
+            raise SystemExit(3)
+        segment = pathlib.Path(home) / "nesso" / "embeddings" / "v1" / "ns" / "seg-0000000000000001.nec"
+        warm = segment.exists()
+        if not (here / "cache-inert").exists():
+            segment.parent.mkdir(parents=True, exist_ok=True)
+            segment.write_bytes(b"entry")
+    if mode == "index" and warm and (here / "cache-index-sensitive").exists():
+        output.write_bytes(b"warm")
+    elif mode == "grep" and warm and (here / "cache-sensitive").exists():
+        sys.stdout.write(args[1] + "-warm\\n")
+    elif mode == "index":
         marker = pathlib.Path(sys.argv[0]).with_name("unstable")
         if marker.exists():
             counter = marker.with_name("counter")
@@ -376,6 +400,97 @@ class CheckDeterminismTest(unittest.TestCase):
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("corpus differs between 1 and", result.stderr)
+
+    def cache_log(self, directory: pathlib.Path) -> list[list[str]]:
+        return [line.split("|") for line in (directory / "cache-log").read_text().splitlines()]
+
+    def test_cache_runs_match_cold_runs_at_both_thread_counts(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            directory = pathlib.Path(temp)
+            user_cache = directory / "user-cache"
+            env = dict(os.environ, NESSO_CACHE="1", NESSO_CACHE_MAX_BYTES="10", XDG_CACHE_HOME=str(user_cache))
+            result = self.run_gate(self.write_binary(directory, unstable=None), directory, runs="2", env=env)
+            log = self.cache_log(directory)
+            user_cache_exists = user_cache.exists()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("cache: warm and cold grep and index identical (NESSO_THREADS=1 and", result.stdout)
+        cached = [entry for entry in log if entry[1] == "True"]
+        self.assertTrue(any(entry[0] == "grep" for entry in cached), log)
+        self.assertTrue(any(entry[0] == "index" for entry in cached), log)
+        thread_counts = set(entry[3] for entry in cached)
+        self.assertGreaterEqual(len(thread_counts), 2, cached)
+        self.assertIn("1", thread_counts)
+        for entry in cached:
+            self.assertIn("nesso-determinism-", entry[2])
+            self.assertNotEqual(entry[2], str(user_cache))
+        # No run inherits the caller's NESSO_CACHE, so only --cache runs cache.
+        self.assertEqual(set(entry[4] for entry in log), set(["unset"]))
+        self.assertFalse(user_cache_exists)
+        # The cached greps run in dense, which always embeds, and in auto.
+        cached_grep_modes = set(entry[5] for entry in cached if entry[0] == "grep")
+        self.assertEqual(cached_grep_modes, set(["dense", "auto"]))
+
+    def test_an_auto_grep_that_embeds_nothing_still_checks_the_cache(self) -> None:
+        # The default query PAY-E1042 is an identifier: under auto it ranks by
+        # BM25 alone and never reaches the cache. The dense runs still fill it.
+        with tempfile.TemporaryDirectory() as temp:
+            directory = pathlib.Path(temp)
+            result = self.run_gate(self.write_binary(directory, unstable="auto-embeds-nothing"), directory, runs="2")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("cache: warm and cold grep and index identical", result.stdout)
+
+    def test_reports_a_grep_that_changes_with_the_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            directory = pathlib.Path(temp)
+            result = self.run_gate(self.write_binary(directory, unstable="cache-sensitive"), directory, runs="2")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("grep --mode dense stdout differs with the cache (reading) at 1 threads", result.stderr)
+
+    def test_reports_an_index_that_changes_with_the_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            directory = pathlib.Path(temp)
+            result = self.run_gate(self.write_binary(directory, unstable="cache-index-sensitive"), directory, runs="2")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("corpus differs with the cache at 1 threads", result.stderr)
+
+    def test_reports_a_cache_that_stores_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            directory = pathlib.Path(temp)
+            result = self.run_gate(self.write_binary(directory, unstable="cache-inert"), directory, runs="2")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("grep --mode dense --cache stored nothing at 1 threads", result.stderr)
+
+    def test_quantized_model_reads_a_cache_filled_at_the_other_thread_count(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            directory = pathlib.Path(temp)
+            result = self.run_gate(
+                self.write_binary(directory, unstable=None),
+                directory,
+                runs="2",
+                model_bytes=b"graph MatMulInteger",
+            )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("reads back at", result.stdout)
+
+    def test_fp32_model_keeps_cache_checks_within_one_thread_count(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            directory = pathlib.Path(temp)
+            result = self.run_gate(
+                self.write_binary(directory, unstable="thread-sensitive"),
+                directory,
+                runs="2",
+                model_bytes=b"not-quantized",
+            )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("cache: warm and cold grep and index identical", result.stdout)
+        self.assertNotIn("reads back at", result.stdout)
 
     def test_default_stress_command_pins_a_cpu_loop(self) -> None:
         result = subprocess.run([str(GATE), "--help"], capture_output=True, text=True, check=False)

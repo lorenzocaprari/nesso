@@ -15,6 +15,7 @@
 #include <core/dedup.hpp>
 #include <core/distance.hpp>
 #include <core/embed_order.hpp>
+#include <core/embedding_cache.hpp>
 #include <core/lexical_terms.hpp>
 #include <core/query_class.hpp>
 #include <core/score_fusion.hpp>
@@ -26,6 +27,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstdio>
 #include <expected>
 #include <optional>
 #include <span>
@@ -108,6 +110,8 @@ namespace
 struct GrepSourceCursor
 {
     bool archive = false;
+    // Lines from `-`, which the embedding cache never sees (ADR 0020).
+    bool piped = false;
     std::uint32_t source_id = 0;
     std::string source;
 };
@@ -158,6 +162,11 @@ struct GrepEmbedState
     // Lines the field filter left out. They get an ordinal and a trace entry,
     // and nothing else.
     size_t excluded = 0;
+    // With the cache asked for: per distinct id, nonzero when a line of stdin
+    // has that id. Such ids are neither looked up nor stored.
+    bool track_stdin = false;
+    std::vector<char> from_stdin;
+    nesso::core::EmbeddingCache *cache = nullptr;
 };
 } // namespace
 
@@ -380,6 +389,14 @@ static void IngestGrepChunk(GrepEmbedState &state, GrepSourceCursor &cursor, nes
         return;
     }
     const std::uint32_t entry_id = state.distinct.Add(chunk.text);
+    if (state.track_stdin && cursor.piped)
+    {
+        if (state.from_stdin.size() <= entry_id)
+        {
+            state.from_stdin.resize(entry_id + 1, 0);
+        }
+        state.from_stdin[entry_id] = 1;
+    }
     if (state.distinct.Pending().size() == state.batch)
     {
         state.distinct.ClearPending();
@@ -442,7 +459,8 @@ class GrepIngest final : public detail::ScanSink
 
     void BeginFile(size_t /*index*/, const std::filesystem::path &path) override
     {
-        cursor_ = GrepSourceCursor{.archive = nesso::parser::IsArchivePath(path), .source_id = 0, .source = {}};
+        cursor_ = GrepSourceCursor{
+            .archive = nesso::parser::IsArchivePath(path), .piped = path == "-", .source_id = 0, .source = {}};
         if (!cursor_.archive)
         {
             state_->sources.push_back(path.string());
@@ -484,6 +502,10 @@ static auto EmbedGrepWindows(GrepEmbedState &state) -> std::expected<void, Error
     const LineCounts &counts = state.scanned->counts;
     CountSingletons(state);
     state.scores.assign(state.distinct_count, 0.0F);
+    if (state.cache != nullptr)
+    {
+        state.from_stdin.resize(state.distinct_count, 0);
+    }
     std::vector<std::string> texts;
     for (const size_t window : nesso::core::EmbedOrder(state.promise))
     {
@@ -494,11 +516,16 @@ static auto EmbedGrepWindows(GrepEmbedState &state) -> std::expected<void, Error
         {
             texts.emplace_back(state.distinct.Text(static_cast<std::uint32_t>(entry_id)));
         }
+        detail::CacheUse cache{.store = state.cache, .from_stdin = {}};
+        if (state.cache != nullptr)
+        {
+            cache.from_stdin = std::span<const char>{state.from_stdin}.subspan(begin, end - begin);
+        }
         const auto embeddings = EmbedDistinct(texts, *state.model, *state.progress,
                                               {.lines_before = state.lines_done,
                                                .lines_in_flush = state.window_lines[window],
                                                .total = EmbedTotal(state)},
-                                              counts);
+                                              counts, cache);
         if (!embeddings)
         {
             return std::unexpected(embeddings.error());
@@ -862,6 +889,35 @@ static auto EmptyGrepInputError(const GrepRequest &request, const Scan &scanned)
     return MakeError(ErrorKind::EmptyInput, cause, path, scanned.counts, scanned.bundle_skips);
 }
 
+static auto EmbedGrepQuery(const nesso::embed::Embedder &model, std::string_view query)
+    -> std::expected<std::vector<float>, embed::EmbedError>
+{
+    const ScopedStage stage{"query-embed"};
+    return model.embed(query);
+}
+
+// `EmbedGrepWindows` with the embedding cache when the run asked for it. The
+// cache opens after the model, so its fingerprint is ready, and is finished
+// only after every window embedded. Nothing is read or written otherwise.
+static auto EmbedGrepWindowsCached(GrepEmbedState &state, const Config &config) -> std::expected<void, Error>
+{
+    std::optional<nesso::core::EmbeddingCache> cache =
+        detail::OpenCacheFor(config, *state.model, state.scanned->counts, stderr);
+    state.cache = cache ? &*cache : nullptr;
+    const auto embedded = EmbedGrepWindows(state);
+    // The cache ends with this call; nothing after it may reach it.
+    state.cache = nullptr;
+    if (!embedded)
+    {
+        return std::unexpected(embedded.error());
+    }
+    if (cache)
+    {
+        cache->Finish();
+    }
+    return {};
+}
+
 auto Nesso::Grep(const GrepRequest &input) const -> std::expected<TextResults, Error>
 {
     const TraceSession session;
@@ -890,6 +946,7 @@ auto Nesso::Grep(const GrepRequest &input) const -> std::expected<TextResults, E
     state.stripped_query = query_tokens.stripped;
     state.query_terms = nesso::core::PromiseTerms{nesso::core::LexicalTerms(query_tokens.stripped)};
     state.sources.reserve(request.files.size());
+    state.track_stdin = config_.cache;
     const auto load_model = [&] -> std::expected<void, Error>
     {
         const auto model = Embedder();
@@ -937,11 +994,7 @@ auto Nesso::Grep(const GrepRequest &input) const -> std::expected<TextResults, E
         }
     }
 
-    const auto query_embedding = [&state, &request] -> std::expected<std::vector<float>, embed::EmbedError>
-    {
-        const ScopedStage stage{"query-embed"};
-        return state.model->embed(request.query);
-    }();
+    const auto query_embedding = EmbedGrepQuery(*state.model, request.query);
     if (!query_embedding)
     {
         return TextFailure(ErrorKind::QueryEmbed, query_embedding.error(), scanned->counts);
@@ -950,7 +1003,7 @@ auto Nesso::Grep(const GrepRequest &input) const -> std::expected<TextResults, E
     progress.emplace(request.progress);
     state.query_embedding = &*query_embedding;
     state.progress = &*progress;
-    if (const auto embedded = EmbedGrepWindows(state); !embedded)
+    if (const auto embedded = EmbedGrepWindowsCached(state, config_); !embedded)
     {
         return std::unexpected(embedded.error());
     }

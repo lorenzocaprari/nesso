@@ -43,6 +43,10 @@ download is allowed if one is added later.
   networking libc import, or a statically linked curl or OpenSSL symbol or
   version string.
 
+## Amendment 2026-12-05 (embedding cache)
+
+The first consequence above reads: "a run reads local files and writes stdout, stderr, and, for `index`, the corpus file." That stays true for every run that does not ask for more. [ADR 0020](0020-local-corpus-and-embedding-cache.md) adds one opt-in exception: `grep --cache`, `index --cache`, or `NESSO_CACHE=1` may also write the embedding cache under the user's cache directory (`$XDG_CACHE_HOME/nesso`, else `~/.cache/nesso`). It holds message hashes and vectors derived from the logs, not the lines, stays on the machine, and is never transmitted. Lines read from stdin are not written to it. `nesso mcp` does not write it. The offline decision is unchanged.
+
 ## More Information
 
 `src/` and the C++ tests do not call socket, HTTP, or curl APIs.
