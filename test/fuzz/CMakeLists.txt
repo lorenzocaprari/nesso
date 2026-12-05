@@ -13,6 +13,10 @@ target_link_libraries(nesso_fuzz_archive_source PRIVATE nesso_options
 add_executable(nesso_fuzz_corpus fuzz_corpus.cpp)
 target_link_libraries(nesso_fuzz_corpus PRIVATE nesso_options nesso_core)
 
+# Embedding cache segment parser: header, size, binary search, entry checks.
+add_executable(nesso_fuzz_cache_segment fuzz_cache_segment.cpp)
+target_link_libraries(nesso_fuzz_cache_segment PRIVATE nesso_options nesso_core)
+
 # The protocol layer and the stdio loop with a stub host: no model, no ONNX
 # Runtime.
 add_executable(nesso_fuzz_mcp fuzz_mcp.cpp)

@@ -17,7 +17,8 @@ enum class FileError : uint8_t
 {
     OpenFailure,
     MapFailure,
-    ReplaceFailure
+    ReplaceFailure,
+    WriteFailure
 };
 
 /// Read-only mapping. The base is page-aligned, so a 64-byte-aligned offset
