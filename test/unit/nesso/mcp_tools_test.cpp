@@ -836,6 +836,69 @@ TEST_CASE("search ranks a corpus that nesso index wrote", "[mcp_tools]")
                                ":payment timeout on node <*>"));
 }
 
+TEST_CASE("search names a missing source and never prints another line's values", "[mcp_tools]")
+{
+    Fixture fixture;
+    const std::string log = fixture.dir.Write(
+        "gone.log", "login from 10.0.0.1 port 22\nlogin from 10.0.0.2 port 23\nlogin from 10.0.0.3 port 24\n");
+    const std::string corpus = fixture.dir.Path("gone.nesso");
+    REQUIRE(fixture.app.Index(nesso::IndexRequest{.files = {log}, .output = corpus}));
+    REQUIRE(std::filesystem::remove(log));
+    const std::string warning = "Warning: source '" + log + "' is missing.";
+
+    const auto text = fixture.Call("search", R"({"query":"login","index":)" + Quoted(corpus) +
+                                                 R"(,"mode":"lexical","top_k":3,"privacy":false})");
+    CHECK_FALSE(text.is_error);
+    REQUIRE(text.rows.size() == 1);
+    REQUIRE(text.rows[0].ends_with("\n" + warning));
+    // The corpus holds line 1's text, and only the template of lines 2 and 3.
+    const std::string rows = text.rows[0].substr(0, text.rows[0].size() - warning.size() - 1);
+    CHECK(TextRows(rows) == std::vector<std::string>{"login from 10.0.0.1 port 22", "login from <*> port <*>",
+                                                     "login from <*> port <*>"});
+
+    const auto json = fixture.Call("search", R"({"query":"login","index":)" + Quoted(corpus) +
+                                                 R"(,"mode":"lexical","top_k":3,"privacy":false,"format":"json"})");
+    CHECK_FALSE(json.is_error);
+    REQUIRE(json.rows.size() == 4);
+    CHECK(json.rows.back() == warning);
+    for (std::size_t index = 1; index < 3; ++index)
+    {
+        CHECK(Json::parse(json.rows[index])["text"] == "login from <*> port <*>");
+    }
+}
+
+TEST_CASE("a source search could not read again ends the result in both formats", "[mcp_tools]")
+{
+    nesso::Error none;
+    none.kind = nesso::ErrorKind::NoMatches;
+    none.stale_sources.push_back({.path = "a.log", .missing = false, .unreadable = true});
+    none.stale_sources.push_back({.path = "b.log"});
+    CHECK(nesso::cli::detail::OutcomeFromError(none).rows ==
+          std::vector<std::string>{"No matches.\nWarning: source 'a.log' could not be read.\n"
+                                   "Warning: source 'b.log' changed since indexing."});
+
+    nesso::TextResults empty;
+    empty.stale_sources.push_back({.path = "b.log"});
+    CHECK(nesso::cli::detail::OutcomeFromResults(empty, nesso::cli::ResultFormat::Json, false, ValueDisplay::Shown)
+              .rows == std::vector<std::string>{"No matches.\nWarning: source 'b.log' changed since indexing."});
+
+    nesso::TextResults stale;
+    stale.matches.push_back(nesso::TextMatch{.source = "c.log",
+                                             .line = 2,
+                                             .score = 7.0F,
+                                             .text = "x",
+                                             .mode = "lexical",
+                                             .dense = std::nullopt,
+                                             .lexical = 7.0F});
+    stale.stale_sources.push_back({.path = "c\nlog", .missing = true});
+    CHECK(nesso::cli::detail::OutcomeFromResults(stale, nesso::cli::ResultFormat::Text, false, ValueDisplay::Shown)
+              .rows == std::vector<std::string>{"== c.log\n2:7.00:x\nWarning: source 'c log' is missing."});
+    const auto json =
+        nesso::cli::detail::OutcomeFromResults(stale, nesso::cli::ResultFormat::Json, false, ValueDisplay::Shown);
+    CHECK(json.rows == std::vector<std::string>{nesso::cli::RenderMatchJson(stale.matches[0], 1, ValueDisplay::Shown),
+                                                "Warning: source 'c log' is missing."});
+}
+
 TEST_CASE("search needs an existing corpus and valid arguments", "[mcp_tools]")
 {
     Fixture fixture;

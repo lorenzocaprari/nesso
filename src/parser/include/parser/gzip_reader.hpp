@@ -4,6 +4,8 @@
 #ifndef PARSER_GZIP_READER_HPP
 #define PARSER_GZIP_READER_HPP
 
+#include <parser/gzip_path.hpp>
+
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -18,9 +20,6 @@ enum class GzipError : uint8_t
     OpenFailure,
     Corrupt
 };
-
-/// True when the final extension is `.gz`, compared without regard to case.
-[[nodiscard]] auto IsGzipPath(const std::filesystem::path &path) -> bool;
 
 /// Inflate one gzip file, including concatenated members, into a single byte
 /// string. `OpenFailure` is a path that cannot be read. `Corrupt` is a stream

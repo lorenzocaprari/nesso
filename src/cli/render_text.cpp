@@ -127,6 +127,20 @@ auto EscapeTerminalControls(std::string_view text) -> std::string
     return output;
 }
 
+auto FormatStaleSource(const StaleSource &source) -> std::string
+{
+    std::string_view status = "changed since indexing";
+    if (source.unreadable)
+    {
+        status = "could not be read";
+    }
+    else if (source.missing)
+    {
+        status = "is missing";
+    }
+    return std::format("Warning: source '{}' {}.", source.path, status);
+}
+
 auto FormatErrorMessage(const Error &error, std::string_view field_option) -> std::string
 {
     if (!error.model_mismatch)

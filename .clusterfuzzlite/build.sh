@@ -136,11 +136,13 @@ flags="${CXXFLAGS:-} -std=c++26 -DNESSO_LIBFUZZER -U_LIBCPP_HARDENING_MODE -D_LI
   "${archive_link[@]}" \
   -o "${OUT}/nesso_fuzz_archive_source"
 
-# Corpus reader only. The writer, parser, and ONNX embedder stay out of this
-# binary. Checksum fixup lives in the harness; MapCorpusFile still verifies it.
+# Corpus reader only. The writer, parser sources, and ONNX embedder stay out of
+# this binary; only the header-only parser/gzip_path.hpp is on the include path,
+# so no zlib. Checksum fixup lives in the harness; MapCorpusFile still verifies it.
 "${CXX}" ${flags} \
   -I"${root}/src/core/include" \
   -I"${root}/src/core" \
+  -I"${root}/src/parser/include" \
   -I"${root}/src/platform/include" \
   "${root}/src/platform/assert.cpp" \
   "${root}/src/platform/file.cpp" \

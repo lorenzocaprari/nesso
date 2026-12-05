@@ -174,7 +174,7 @@ static auto SealCorpus(const std::filesystem::path &path) -> bool
 auto SourceInfoFor(const std::filesystem::path &path, std::string_view json_field)
     -> std::expected<SourceInfo, EngineError>
 {
-    SourceInfo source{.path = path.string(), .json_field = std::string{json_field}};
+    SourceInfo source{.path = path.string(), .json_field = std::string{json_field}, .location = path};
     if (path == "-")
     {
         source.stored_only = true;

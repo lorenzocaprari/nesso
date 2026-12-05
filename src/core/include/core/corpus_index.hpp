@@ -76,6 +76,9 @@ struct SourceInfo
     bool tracked = false;
     std::string json_field = "message";
     bool stored_only = false;
+    /// Where the source is read again. `path` unless `MapCorpusFile` found a
+    /// relative `path` next to the corpus file. Not written to the corpus.
+    std::filesystem::path location = {};
 };
 
 struct CorpusLine
@@ -202,7 +205,12 @@ struct MappedCorpusFile
 };
 
 /// Maps `path`. A header version is returned on success and on failure,
-/// including when that version is not supported.
+/// including when that version is not supported. A relative source path names
+/// the file from the directory `index` ran in, which the corpus does not record,
+/// so each source's `location` is that path next to the corpus file when a file
+/// is there, and the path itself otherwise. A file in the current directory
+/// that still has the recorded size and time is kept over one next to the
+/// corpus that does not.
 [[nodiscard]] auto MapCorpusFile(const std::filesystem::path &path)
     -> std::expected<MappedCorpusFile, CorpusMapFailure>;
 
