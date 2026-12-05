@@ -27,8 +27,10 @@ download is allowed if one is added later.
 ### Consequences
 
 * Good, because a run reads local files and writes stdout, stderr,
-  and, for `index`, the corpus file. `NESSO_TRACE=1` prints timings
-  on stderr. That output is not transmitted.
+  and, for `index`, the corpus file. `index` and an embedding `search`
+  may also write a stamp-validated SHA-256 of `model.onnx` under the
+  cache home; that file is the digest and the file stamp, not log text.
+  `NESSO_TRACE=1` prints timings on stderr. That output is not transmitted.
 * Good, because a machine that already has `model.onnx` and
   `vocab.txt` can run with no network. The `.deb` and the runtime
   image ship both files in `/usr/share/nesso`.
@@ -65,3 +67,10 @@ commit
 `scripts/fetch-model`, `packaging/Dockerfile.runtime`,
 `.clusterfuzzlite/build.sh`, `SECURITY.md`,
 `test/functional/features/errors.feature`.
+
+Amended 2026-12-05: `index` and an embedding `search` write a stamp-validated
+SHA-256 of `model.onnx` under `$XDG_CACHE_HOME/nesso/model-sha256`, or
+`$HOME/.cache/nesso/model-sha256` when `XDG_CACHE_HOME` is unset. A lexical
+`search` with a BM25 hit does not. The file is not log text. If it cannot
+be written, the model is hashed on every load. See
+[docs/usage.md](../usage.md).

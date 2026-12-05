@@ -73,6 +73,15 @@ struct SessionPolicy
 [[nodiscard]] auto MakeSessionPolicy(bool quantized, size_t requested_threads, const MachineResources &machine)
     -> SessionPolicy;
 
+/// One session at `policy`'s intra-op width. Search embeds a single query, so
+/// further sessions add load time and RSS and do not change the vector. The
+/// width stays: that is what the bytes depend on. Index and grep keep `policy`.
+[[nodiscard]] constexpr auto ForOneQuery(SessionPolicy policy) noexcept -> SessionPolicy
+{
+    policy.sessions = 1;
+    return policy;
+}
+
 [[nodiscard]] auto SessionPolicyText(size_t requested_threads, const MachineResources &machine) -> std::string;
 
 /// Empty unless an explicit int8 budget asks for more sessions than the memory
