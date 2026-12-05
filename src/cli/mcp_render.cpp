@@ -6,10 +6,15 @@
 #include <cli/value_display.hpp>
 #include <nesso/nesso.hpp>
 
+#include <array>
+#include <charconv>
+#include <cmath>
 #include <cstddef>
 #include <format>
+#include <memory>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 namespace nesso::cli
 {
@@ -53,6 +58,103 @@ auto OneLine(std::string_view text) -> std::string
         index += length;
     }
     return out;
+}
+
+// Decimals of a text-row score.
+constexpr std::size_t ROW_SCORE_DECIMALS = 2;
+// Room for the shortest scientific form of any float, such as -1.1754944e-38.
+constexpr std::size_t ROW_SCORE_BUFFER = 32;
+
+namespace
+{
+// A non-negative decimal as its integer digits (at least one) and its fraction digits.
+struct DecimalParts
+{
+    std::string whole;
+    std::string fraction;
+};
+} // namespace
+
+// `scientific`, a non-negative `d.ddde±XX` that to_chars wrote, in positional form.
+static auto SplitScientific(std::string_view scientific) -> DecimalParts
+{
+    const std::size_t exponent_at = scientific.find('e');
+    std::string significand{scientific.substr(0, exponent_at)};
+    std::erase(significand, '.');
+    std::string_view exponent_text = scientific.substr(exponent_at + 1);
+    if (exponent_text.starts_with('+'))
+    {
+        exponent_text.remove_prefix(1);
+    }
+    int exponent = 0;
+    const std::from_chars_result parsed =
+        std::from_chars(exponent_text.data(), std::to_address(exponent_text.end()), exponent);
+    if (parsed.ec != std::errc{})
+    {
+        return {.whole = "0", .fraction = {}};
+    }
+    // Digits before the point: the first significand digit is at 10^exponent.
+    const std::ptrdiff_t integer_digits = static_cast<std::ptrdiff_t>(exponent) + 1;
+    const auto size = static_cast<std::ptrdiff_t>(significand.size());
+    if (integer_digits <= 0)
+    {
+        return {.whole = "0", .fraction = std::string(static_cast<std::size_t>(-integer_digits), '0') + significand};
+    }
+    if (integer_digits >= size)
+    {
+        return {.whole = significand + std::string(static_cast<std::size_t>(integer_digits - size), '0'),
+                .fraction = {}};
+    }
+    const auto split = static_cast<std::size_t>(integer_digits);
+    return {.whole = significand.substr(0, split), .fraction = significand.substr(split)};
+}
+
+// Adds one unit in the last place of the decimal digits in `digits`.
+static void IncrementDigits(std::string &digits)
+{
+    for (auto digit = digits.rbegin(); digit != digits.rend(); ++digit)
+    {
+        if (*digit != '9')
+        {
+            ++*digit;
+            return;
+        }
+        *digit = '0';
+    }
+    digits.insert(digits.begin(), '1');
+}
+
+auto FormatRowScore(float score) -> std::string
+{
+    std::array<char, ROW_SCORE_BUFFER> buffer{};
+    if (!std::isfinite(score))
+    {
+        const std::to_chars_result result = std::to_chars(buffer.data(), std::to_address(buffer.end()), score);
+        return {buffer.data(), static_cast<std::size_t>(result.ptr - buffer.data())};
+    }
+    // The shortest round-trip digits, as --json prints them. The fixed form
+    // would print every digit of a large float's exact value instead.
+    const std::to_chars_result result =
+        std::to_chars(buffer.data(), std::to_address(buffer.end()), std::fabs(score), std::chars_format::scientific);
+    const DecimalParts parts = SplitScientific({buffer.data(), static_cast<std::size_t>(result.ptr - buffer.data())});
+    std::string digits = parts.whole;
+    std::string fraction = parts.fraction;
+    // One digit past the kept ones decides; 5 rounds away from zero.
+    fraction.resize(ROW_SCORE_DECIMALS + 1, '0');
+    const bool round_up = fraction.back() >= '5';
+    fraction.pop_back();
+    digits += fraction;
+    if (round_up)
+    {
+        IncrementDigits(digits);
+    }
+    const bool zero = digits.find_first_not_of('0') == std::string::npos;
+    digits.insert(digits.size() - ROW_SCORE_DECIMALS, 1, '.');
+    if (std::signbit(score) && !zero)
+    {
+        digits.insert(digits.begin(), '-');
+    }
+    return digits;
 }
 
 auto RenderCompactRows(const TextResults &results, bool group, ValueDisplay values) -> std::string

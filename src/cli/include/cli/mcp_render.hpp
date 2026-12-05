@@ -27,6 +27,14 @@ enum class ResultFormat : std::uint8_t
 /// other bytes are copied.
 [[nodiscard]] auto OneLine(std::string_view text) -> std::string;
 
+/// `score` with exactly two decimals, as a text row prints it. The digits are
+/// the shortest round-trip form that `--json` prints, rounded half away from
+/// zero, so 0.005 is `0.01` and 1.995 is `2.00`. A negative value gets `-`, a
+/// positive one no `+`, and a value that rounds to zero is `0.00`, never
+/// `-0.00`. Does not read the locale. A non-finite score prints as `to_chars`
+/// writes it (`inf`, `-inf`, `nan`).
+[[nodiscard]] auto FormatRowScore(float score) -> std::string;
+
 /// The compact text block of `results.matches`, in rank order. A header line
 /// `== <source>` comes before the first row and whenever a row's source
 /// differs from the row above (compared as stored). Each row is

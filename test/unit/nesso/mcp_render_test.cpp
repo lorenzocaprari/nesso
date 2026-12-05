@@ -140,6 +140,46 @@ TEST_CASE("masked rows print the template and the same text as the json row", "[
     CHECK(nesso::cli::PrintedText(match.text, ValueDisplay::Shown) == match.text);
 }
 
+TEST_CASE("a row score has two decimals, rounded half away from zero", "[mcp_render][score]")
+{
+    using nesso::cli::FormatRowScore;
+    CHECK(FormatRowScore(0.0F) == "0.00");
+    CHECK(FormatRowScore(0.004F) == "0.00");
+    CHECK(FormatRowScore(0.005F) == "0.01");
+    CHECK(FormatRowScore(0.015F) == "0.02");
+    CHECK(FormatRowScore(0.5F) == "0.50");
+    CHECK(FormatRowScore(1.0F) == "1.00");
+    CHECK(FormatRowScore(1.995F) == "2.00");
+    CHECK(FormatRowScore(4.994F) == "4.99");
+    CHECK(FormatRowScore(4.995F) == "5.00");
+    CHECK(FormatRowScore(9.999F) == "10.00");
+    CHECK(FormatRowScore(99.995F) == "100.00");
+    CHECK(FormatRowScore(12.3456F) == "12.35");
+    CHECK(FormatRowScore(7.12F) == "7.12");
+    CHECK(FormatRowScore(123456.79F) == "123456.79");
+    CHECK(FormatRowScore(1e20F) == "100000000000000000000.00");
+    CHECK(FormatRowScore(3.4028235e38F) == "340282350000000000000000000000000000000.00");
+    CHECK(FormatRowScore(1e-30F) == "0.00");
+}
+
+TEST_CASE("a negative row score has a minus sign, and never -0.00", "[mcp_render][score]")
+{
+    using nesso::cli::FormatRowScore;
+    CHECK(FormatRowScore(-0.0F) == "0.00");
+    CHECK(FormatRowScore(-0.004F) == "0.00");
+    CHECK(FormatRowScore(-0.005F) == "-0.01");
+    CHECK(FormatRowScore(-0.25F) == "-0.25");
+    CHECK(FormatRowScore(-1.995F) == "-2.00");
+    CHECK(FormatRowScore(-3.14159F) == "-3.14");
+    CHECK(FormatRowScore(-1e-30F) == "0.00");
+    CHECK(FormatRowScore(-123456.79F) == "-123456.79");
+    for (const float score : {0.0F, 0.004F, 1.995F, -0.005F, 12.3456F, -7.5F})
+    {
+        CHECK_FALSE(FormatRowScore(score).starts_with('+'));
+        CHECK(FormatRowScore(score) == FormatRowScore(score));
+    }
+}
+
 TEST_CASE("the same results render the same bytes", "[mcp_render]")
 {
     const auto results = Results({Match("b.log", 9, "nine", 2), Match("a.log", 1, "one")});
