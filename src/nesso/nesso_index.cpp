@@ -163,6 +163,22 @@ static auto FlushIndexEmbeddings(IndexEmbedState &state) -> std::expected<void, 
     return {};
 }
 
+// With a cache, flags a pending text that a line of stdin has, so it is
+// neither looked up nor stored (ADR 0020).
+static void NotePipedText(IndexEmbedState &state, const IndexSourceCursor &cursor, std::uint32_t entry_id)
+{
+    if (state.cache == nullptr || !cursor.piped || entry_id < state.vectors_written)
+    {
+        return;
+    }
+    const size_t pending = entry_id - state.vectors_written;
+    if (state.pending_stdin.size() <= pending)
+    {
+        state.pending_stdin.resize(pending + 1, 0);
+    }
+    state.pending_stdin[pending] = 1;
+}
+
 static auto IngestIndexChunk(IndexEmbedState &state, IndexSourceCursor &cursor, const nesso::parser::ParsedChunk &chunk)
     -> std::optional<Error>
 {
@@ -197,15 +213,7 @@ static auto IngestIndexChunk(IndexEmbedState &state, IndexSourceCursor &cursor, 
             }
             ++state.reserved;
         }
-        if (state.cache != nullptr && cursor.piped && entry_id >= state.vectors_written)
-        {
-            const size_t pending = entry_id - state.vectors_written;
-            if (state.pending_stdin.size() <= pending)
-            {
-                state.pending_stdin.resize(pending + 1, 0);
-            }
-            state.pending_stdin[pending] = 1;
-        }
+        NotePipedText(state, cursor, entry_id);
         ++state.lines_seen;
     }
     nesso::core::CorpusLine line{.line_number = chunk.line_number,

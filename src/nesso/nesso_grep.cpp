@@ -889,6 +889,35 @@ static auto EmptyGrepInputError(const GrepRequest &request, const Scan &scanned)
     return MakeError(ErrorKind::EmptyInput, cause, path, scanned.counts, scanned.bundle_skips);
 }
 
+static auto EmbedGrepQuery(const nesso::embed::Embedder &model, std::string_view query)
+    -> std::expected<std::vector<float>, embed::EmbedError>
+{
+    const ScopedStage stage{"query-embed"};
+    return model.embed(query);
+}
+
+// `EmbedGrepWindows` with the embedding cache when the run asked for it. The
+// cache opens after the model, so its fingerprint is ready, and is finished
+// only after every window embedded. Nothing is read or written otherwise.
+static auto EmbedGrepWindowsCached(GrepEmbedState &state, const Config &config) -> std::expected<void, Error>
+{
+    std::optional<nesso::core::EmbeddingCache> cache =
+        detail::OpenCacheFor(config, *state.model, state.scanned->counts, stderr);
+    state.cache = cache ? &*cache : nullptr;
+    const auto embedded = EmbedGrepWindows(state);
+    // The cache ends with this call; nothing after it may reach it.
+    state.cache = nullptr;
+    if (!embedded)
+    {
+        return std::unexpected(embedded.error());
+    }
+    if (cache)
+    {
+        cache->Finish();
+    }
+    return {};
+}
+
 auto Nesso::Grep(const GrepRequest &input) const -> std::expected<TextResults, Error>
 {
     const TraceSession session;
@@ -965,31 +994,18 @@ auto Nesso::Grep(const GrepRequest &input) const -> std::expected<TextResults, E
         }
     }
 
-    const auto query_embedding = [&state, &request] -> std::expected<std::vector<float>, embed::EmbedError>
-    {
-        const ScopedStage stage{"query-embed"};
-        return state.model->embed(request.query);
-    }();
+    const auto query_embedding = EmbedGrepQuery(*state.model, request.query);
     if (!query_embedding)
     {
         return TextFailure(ErrorKind::QueryEmbed, query_embedding.error(), scanned->counts);
     }
 
-    // Opened after the model, so its fingerprint is ready. Nothing is read or
-    // written when the cache was not asked for.
-    std::optional<nesso::core::EmbeddingCache> cache =
-        detail::OpenCacheFor(config_, *state.model, scanned->counts, stderr);
-    state.cache = cache ? &*cache : nullptr;
     progress.emplace(request.progress);
     state.query_embedding = &*query_embedding;
     state.progress = &*progress;
-    if (const auto embedded = EmbedGrepWindows(state); !embedded)
+    if (const auto embedded = EmbedGrepWindowsCached(state, config_); !embedded)
     {
         return std::unexpected(embedded.error());
-    }
-    if (cache)
-    {
-        cache->Finish();
     }
     scan_done.Fire();
     progress->Finish();
