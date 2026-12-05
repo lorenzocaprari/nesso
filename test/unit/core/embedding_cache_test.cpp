@@ -833,7 +833,7 @@ TEST_CASE("a directory owned by another user turns the cache off", "[cache]")
     const TempDir dir{"nesso_cache_owner"};
     const Warnings warnings;
     auto options = Options(dir.Path() / "nesso", warnings.File());
-    options.owner = static_cast<std::uint32_t>(::geteuid()) + 1U;
+    options.owner = ::geteuid() + 1U;
     const auto cache = EmbeddingCache::Open(options);
     REQUIRE_FALSE(cache);
     CHECK(cache.error() == CacheProblem::WrongOwner);

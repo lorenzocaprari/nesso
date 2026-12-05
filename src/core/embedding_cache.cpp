@@ -197,7 +197,7 @@ auto SegmentView::Parse(std::span<const std::byte> bytes, const Sha256Digest &na
 
 auto SegmentView::Entry(std::uint64_t index) const -> SegmentEntryView
 {
-    return entries_.subspan(static_cast<std::size_t>(index) * SEGMENT_ENTRY_BYTES).first<SEGMENT_ENTRY_BYTES>();
+    return entries_.subspan(index * SEGMENT_ENTRY_BYTES).first<SEGMENT_ENTRY_BYTES>();
 }
 
 auto SegmentView::Find(const CacheKey &key, CacheVector out) const -> SegmentFind
@@ -427,7 +427,7 @@ static auto EnsurePrivateDirectory(const std::filesystem::path &path, std::uint3
     {
         return CacheProblem::NotDirectory;
     }
-    if (static_cast<std::uint32_t>(status.st_uid) != owner)
+    if (status.st_uid != owner)
     {
         return CacheProblem::WrongOwner;
     }
@@ -461,7 +461,7 @@ auto EmbeddingCache::Open(EmbeddingCacheOptions options) -> std::expected<Embedd
         cache.Report(CacheProblem::NoLocation);
         return std::unexpected(CacheProblem::NoLocation);
     }
-    const std::uint32_t owner = cache.options_.owner.value_or(static_cast<std::uint32_t>(::geteuid()));
+    const std::uint32_t owner = cache.options_.owner.value_or(::geteuid());
     const std::filesystem::path embeddings = root / "embeddings";
     const std::filesystem::path versioned = embeddings / ("v" + std::to_string(SEGMENT_FORMAT));
     const std::filesystem::path directory = versioned / HexSha256(cache.options_.name_space);
@@ -691,7 +691,7 @@ void EmbeddingCache::RemoveStaleTemporaries()
 {
     const auto now =
         std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-    const std::int64_t limit = static_cast<std::int64_t>(now) - options_.stale_after.count();
+    const std::int64_t limit = now - options_.stale_after.count();
     for (const CacheFile &file : ListCacheFiles(versioned_, directory_))
     {
         if (file.temporary && file.modified.first < limit)
