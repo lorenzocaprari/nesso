@@ -10,7 +10,7 @@ target_compile_options(dependency_link_test PRIVATE -fno-profile-arcs
 
 add_executable(grep_integration_test grep_integration_test.cpp)
 target_link_libraries(
-  grep_integration_test PRIVATE nesso_options nesso_core nesso_embed
+  grep_integration_test PRIVATE nesso_options nesso_lib nesso_core nesso_embed
                                 nesso_parser Catch2::Catch2WithMain)
 target_compile_definitions(
   grep_integration_test PRIVATE NESSO_TEST_FIXTURES="${NESSO_TEST_FIXTURES}"
