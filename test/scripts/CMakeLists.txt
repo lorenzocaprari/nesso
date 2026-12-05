@@ -64,6 +64,10 @@ if(NESSO_PYTHON_EXECUTABLE)
            COMMAND "${NESSO_PYTHON_EXECUTABLE}"
                    "${CMAKE_CURRENT_SOURCE_DIR}/bench_search_profile_test.py")
   set_tests_properties(bench_search_profile_test PROPERTIES LABELS unit)
+  add_test(NAME bench_cache_test
+           COMMAND "${NESSO_PYTHON_EXECUTABLE}"
+                   "${CMAKE_CURRENT_SOURCE_DIR}/bench_cache_test.py")
+  set_tests_properties(bench_cache_test PROPERTIES LABELS unit)
   add_test(NAME fetch_model_test
            COMMAND "${NESSO_PYTHON_EXECUTABLE}"
                    "${CMAKE_CURRENT_SOURCE_DIR}/fetch_model_test.py")
@@ -104,6 +108,12 @@ if(NESSO_PYTHON_EXECUTABLE)
     PROPERTIES
       LABELS unit ENVIRONMENT
       "NESSO_COMPILE_COMMANDS=${CMAKE_BINARY_DIR}/compile_commands.json")
+  add_test(NAME source_digest_test
+           COMMAND "${NESSO_PYTHON_EXECUTABLE}"
+                   "${CMAKE_CURRENT_SOURCE_DIR}/source_digest_test.py")
+  set_tests_properties(
+    source_digest_test PROPERTIES LABELS unit ENVIRONMENT
+                                  "NESSO_CMAKE_COMMAND=${CMAKE_COMMAND}")
   add_test(NAME code_coverage_test
            COMMAND "${NESSO_PYTHON_EXECUTABLE}"
                    "${CMAKE_CURRENT_SOURCE_DIR}/code_coverage_test.py")

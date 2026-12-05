@@ -11,9 +11,11 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <span>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <unistd.h>
+#include <utility>
 
 namespace nesso::platform
 {
@@ -89,6 +91,45 @@ auto ReplaceFileAtomically(const std::filesystem::path &source, const std::files
         return std::unexpected(FileError::ReplaceFailure);
     }
     return {};
+}
+
+FileLock::~FileLock()
+{
+    if (file_descriptor_ >= 0)
+    {
+        ::close(file_descriptor_);
+    }
+}
+
+FileLock::FileLock(FileLock &&other) noexcept : file_descriptor_(std::exchange(other.file_descriptor_, -1)) {}
+
+auto FileLock::operator=(FileLock &&other) noexcept -> FileLock &
+{
+    if (this != &other)
+    {
+        if (file_descriptor_ >= 0)
+        {
+            ::close(file_descriptor_);
+        }
+        file_descriptor_ = std::exchange(other.file_descriptor_, -1);
+    }
+    return *this;
+}
+
+auto TryLockFile(const std::filesystem::path &path) -> std::expected<FileLock, FileError>
+{
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg, hicpp-vararg)
+    const int file_descriptor = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (file_descriptor < 0)
+    {
+        return std::unexpected(FileError::OpenFailure);
+    }
+    if (::flock(file_descriptor, LOCK_EX | LOCK_NB) != 0)
+    {
+        ::close(file_descriptor);
+        return std::unexpected(FileError::LockBusy);
+    }
+    return FileLock{file_descriptor};
 }
 
 auto PeakResidentBytes() noexcept -> std::int64_t

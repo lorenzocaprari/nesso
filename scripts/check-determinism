@@ -33,6 +33,11 @@ INDEX_QUERIES = (
     "payment timeout",
 )
 RANKING_MODES = ("auto", "lexical")
+# The cache only holds embeddings. Under auto, an identifier query with a BM25
+# hit (the default PAY-E1042) ranks lexically and embeds nothing, so it never
+# reaches the cache. dense always embeds every line, so it fills and reads the
+# cache; auto stays to check the default routing prints the same bytes.
+CACHE_GREP_MODES = ("dense", "auto")
 # --cpu-method all exits the only worker (and then stress-ng) when Apéry's
 # accuracy check fails or a target_clones method takes SIGILL. The default
 # LLC-sized cache mmap can also fail before the first nesso process.
@@ -262,20 +267,20 @@ def index_corpus(
     corpus: Path,
     name: str,
     env: dict[str, str] | None = None,
+    cache: bool = False,
 ) -> bytes:
-    run_process(
-        [
-            options.binary,
-            "index",
-            "-o",
-            str(corpus),
-            "--model-dir",
-            str(options.model_dir),
-            str(options.input),
-        ],
-        name,
-        env,
-    )
+    command = [
+        options.binary,
+        "index",
+        "-o",
+        str(corpus),
+        "--model-dir",
+        str(options.model_dir),
+        str(options.input),
+    ]
+    if cache:
+        command.append("--cache")
+    run_process(command, name, env)
     return corpus.read_bytes()
 
 
@@ -330,6 +335,7 @@ def grep_input(
     name: str,
     mode: str | None = None,
     env: dict[str, str] | None = None,
+    cache: bool = False,
 ) -> str:
     command = [
         options.binary,
@@ -343,7 +349,92 @@ def grep_input(
     ]
     if mode is not None:
         command.extend(["--mode", mode])
+    if cache:
+        command.append("--cache")
     return run_process(command, name, env).stdout
+
+
+def without_user_cache() -> None:
+    """No run of this gate uses the cache unless it passes --cache, and those
+    runs set their own XDG_CACHE_HOME, so the user's cache is never touched."""
+    os.environ.pop("NESSO_CACHE", None)
+    os.environ.pop("NESSO_CACHE_MAX_BYTES", None)
+
+
+def cache_env(threads: int, cache_home: Path) -> dict[str, str]:
+    env = threads_env(threads)
+    env["XDG_CACHE_HOME"] = str(cache_home)
+    return env
+
+
+def compare_cache(
+    options: argparse.Namespace,
+    output_dir: Path,
+    thread_counts: tuple[int, ...],
+    cross_threads: bool,
+    stress: subprocess.Popen[bytes],
+    stderr_path: Path,
+) -> tuple[str, subprocess.Popen[bytes], Path]:
+    """A grep and an index with --cache print and write what runs without it do.
+
+    Each thread count gets a fresh cache under output_dir. For each mode in
+    CACHE_GREP_MODES, a cold grep without the cache, a first --cache grep that
+    fills it, and a second one that reads it must print the same stdout. The
+    dense runs must leave a segment in the cache, and an index --cache that
+    reads the filled cache must write the cold corpus bytes (ADR 0020). With
+    cross_threads, a cache filled at one thread count is also read at the other.
+    """
+    cold_grep: dict[int, str] = {}
+    for threads in thread_counts:
+        cache_home = output_dir / f"cache-home-{threads}"
+        env = cache_env(threads, cache_home)
+        for mode in CACHE_GREP_MODES:
+            stress, stderr_path = refresh_stress(stress, stderr_path, options.stress_command)
+            cold = grep_input(options, f"grep --mode {mode} {threads} threads without the cache", mode, env)
+            filling = mode == CACHE_GREP_MODES[0]
+            if filling:
+                cold_grep[threads] = cold
+                if any(cache_home.rglob("*.nec")):
+                    raise GateFailure(f"grep without --cache wrote to the cache at {threads} threads")
+            for run in ("filling", "reading"):
+                stress, stderr_path = refresh_stress(stress, stderr_path, options.stress_command)
+                cached = grep_input(
+                    options, f"grep --mode {mode} --cache {run} at {threads} threads", mode, env, cache=True
+                )
+                if cached != cold:
+                    raise GateFailure(
+                        f"grep --mode {mode} stdout differs with the cache ({run}) at {threads} threads"
+                    )
+            if filling and not any(cache_home.rglob("*.nec")):
+                raise GateFailure(f"grep --mode {mode} --cache stored nothing at {threads} threads")
+        stress, stderr_path = refresh_stress(stress, stderr_path, options.stress_command)
+        cold_corpus = index_corpus(options, output_dir / f"cache-cold-{threads}.nesso", "index without the cache", env)
+        stress, stderr_path = refresh_stress(stress, stderr_path, options.stress_command)
+        warm_corpus = index_corpus(
+            options, output_dir / f"cache-warm-{threads}.nesso", "index --cache", env, cache=True
+        )
+        if warm_corpus != cold_corpus:
+            raise GateFailure(
+                f"corpus differs with the cache at {threads} threads: "
+                f"{digest(warm_corpus)} != {digest(cold_corpus)}"
+            )
+    counts = " and ".join(str(threads) for threads in thread_counts)
+    note = f"; cache: warm and cold grep and index identical (NESSO_THREADS={counts})"
+    if cross_threads and len(thread_counts) == 2:
+        first, second = thread_counts
+        for filled, read in ((first, second), (second, first)):
+            stress, stderr_path = refresh_stress(stress, stderr_path, options.stress_command)
+            warm = grep_input(
+                options,
+                f"grep --mode {CACHE_GREP_MODES[0]} --cache at {read} threads on a cache filled at {filled}",
+                CACHE_GREP_MODES[0],
+                cache_env(read, output_dir / f"cache-home-{filled}"),
+                cache=True,
+            )
+            if warm != cold_grep[read]:
+                raise GateFailure(f"grep --cache at {read} threads differs on a cache filled at {filled} threads")
+        note += f"; a cache filled at {first} reads back at {second} and the reverse"
+    return note, stress, stderr_path
 
 
 def compare_mode_threads(
@@ -382,6 +473,7 @@ def compare_mode_threads(
 
 
 def check_determinism(options: argparse.Namespace) -> None:
+    without_user_cache()
     stress, stderr_path = ensure_stress(options.stress_command)
     try:
         with tempfile.TemporaryDirectory(prefix="nesso-determinism-") as temp:
@@ -437,7 +529,8 @@ def check_determinism(options: argparse.Namespace) -> None:
                             raise GateFailure(f"ranking for {query!r} differs on index run {run + 1}")
 
             thread_note = ""
-            if model_is_quantized(options.model_dir) is not False:
+            compares_threads = model_is_quantized(options.model_dir) is not False
+            if compares_threads:
                 threads = parallel_session_count()
                 stress, stderr_path = refresh_stress(stress, stderr_path, options.stress_command)
                 one_thread = index_corpus(
@@ -463,6 +556,15 @@ def check_determinism(options: argparse.Namespace) -> None:
                     options, output_dir, threads, stress, stderr_path
                 )
                 thread_note += mode_note
+            cache_note, stress, stderr_path = compare_cache(
+                options,
+                output_dir,
+                (1, parallel_session_count()),
+                compares_threads,
+                stress,
+                stderr_path,
+            )
+            thread_note += cache_note
     finally:
         stop_stress(stress)
         stderr_path.unlink(missing_ok=True)

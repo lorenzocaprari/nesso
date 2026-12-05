@@ -12,6 +12,11 @@ NESSO_TRACE=1 splits that search into corpus-read, model-load, query-embed,
 and distance. A second search without NESSO_TRACE must print the same stdout.
 The result is bench/results/<sha>.search-profile.json and is not compared
 with bench/baseline.json.
+--dataset cache times grep on one seeded log three times, with XDG_CACHE_HOME in
+a temporary directory: cold without --cache, a first --cache run that fills the
+embedding cache, and a second --cache run that reads it. The three stdouts must
+be identical. The result is bench/results/<sha>.cache.json and is not compared
+with bench/baseline.json.
 --dataset real-log times index, grep, search, and search --mode dense on the
 first N lines of selected Loghub corpora (default hdfs-v1,thunderbird; --corpora
 all adds BGL) at NESSO_THREADS=1 and NESSO_THREADS=8. N is per corpus
@@ -62,6 +67,8 @@ REAL_LOG_FILES = {
 LOGDIR_DEFAULT_LINES = 256
 TTFA_DEFAULT_LINES = 256
 SEARCH_PROFILE_DEFAULT_LINES = 1000
+# The profile log size ADR 0020 cites.
+CACHE_DEFAULT_LINES = 10_000
 LOGDIR_QUERY = "disk write failed"
 LOGDIR_NOISE_DIVISOR = 5
 QUERY = "database connection refused"
@@ -1267,6 +1274,145 @@ def run_search_profile(args: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
+def allocated_bytes(root: Path) -> int:
+    total = 0
+    for path in root.rglob("*"):
+        if path.is_file() and not path.is_symlink():
+            total += path.stat().st_blocks * 512
+    return total
+
+
+def cache_run_summary(result: dict | None) -> dict | None:
+    if result is None:
+        return None
+    return {
+        "exitCode": result["exitCode"],
+        "wallSeconds": result["wallSeconds"],
+        "peakRssBytes": result["peakRssBytes"],
+    }
+
+
+def cache_payload(
+    *,
+    sha: str,
+    binary: Path,
+    cpu: str,
+    nproc: int,
+    threads: str | None,
+    lines: int,
+    runs: dict[str, dict | None],
+    cache_bytes: int | None,
+    stdout_identical: bool,
+    error: str | None,
+) -> dict:
+    payload = {
+        "sha": sha,
+        "binary": str(binary),
+        "dataset": "cache",
+        "query": QUERY,
+        "seed": SEED,
+        "cpuModel": cpu,
+        "nproc": nproc,
+        "threads": threads,
+        "lines": lines,
+        "ok": error is None,
+        "cold": cache_run_summary(runs.get("cold")),
+        "populate": cache_run_summary(runs.get("populate")),
+        "warm": cache_run_summary(runs.get("warm")),
+        "cacheAllocatedBytes": cache_bytes,
+        "stdoutIdentical": stdout_identical,
+    }
+    if error is not None:
+        payload["error"] = error
+    return payload
+
+
+def run_cache(args: argparse.Namespace) -> None:
+    if args.sizes is not None:
+        raise SystemExit("error: --sizes applies to the synthetic grep benchmark")
+    if args.mib is not None:
+        raise SystemExit("error: --mib applies to --dataset logdir or --dataset ttfa")
+    lines = CACHE_DEFAULT_LINES if args.lines is None else args.lines
+    if lines <= 0:
+        raise SystemExit("error: --lines must be a positive integer")
+    binary = resolve_binary(args.binary)
+    if not binary.is_file():
+        raise SystemExit(f"error: binary not found: {binary}")
+    model_dir = resolve_model_dir(args.model_dir)
+    if not (model_dir / "model.onnx").is_file() or not (model_dir / "vocab.txt").is_file():
+        raise SystemExit(f"error: {model_dir} must contain model.onnx and vocab.txt")
+    time_bin = gnu_time_binary()
+    if not Path(time_bin).is_file():
+        raise SystemExit(f"error: {time_bin} is required")
+
+    with tempfile.TemporaryDirectory(prefix="nesso-bench-cache-") as tmp:
+        directory = Path(tmp)
+        log_path = directory / "profile.log"
+        write_profile_log(log_path, lines)
+        cache_home = directory / "cache-home"
+        # The cache lives in the temporary directory, never in the user's, and
+        # a caller's NESSO_CACHE cannot turn it on for the cold run.
+        env = {"XDG_CACHE_HOME": str(cache_home), "NESSO_CACHE": "", "NESSO_CACHE_MAX_BYTES": ""}
+        grep_argv = [
+            str(binary),
+            "grep",
+            QUERY,
+            str(log_path),
+            "--model-dir",
+            str(model_dir),
+            "--quiet",
+            "-k",
+            "5",
+        ]
+        runs: dict[str, dict | None] = {}
+        error = None
+        for name, extra in (("cold", []), ("populate", ["--cache"]), ("warm", ["--cache"])):
+            print(f"bench: cache {name} grep {lines} lines", flush=True)
+            result = execute_timed([*grep_argv, *extra], args.timeout, directory / f"{name}-time.txt", env=env)
+            runs[name] = result
+            error = command_error(result, need_stdout=True)
+            if error is not None:
+                error = f"{name}: {error}"
+                break
+        cache_bytes = allocated_bytes(cache_home) if cache_home.exists() else None
+        stdout_identical = False
+        if error is None:
+            outputs = {runs[name]["stdout"] for name in ("cold", "populate", "warm")}
+            stdout_identical = len(outputs) == 1
+            if not stdout_identical:
+                error = "grep stdout changed with the cache"
+            elif not cache_bytes:
+                error = "grep --cache stored nothing"
+        case = cache_payload(
+            sha=git_sha(),
+            binary=binary,
+            cpu=cpu_model(),
+            nproc=logical_cpus(),
+            threads=threads_setting(),
+            lines=lines,
+            runs=runs,
+            cache_bytes=cache_bytes,
+            stdout_identical=stdout_identical,
+            error=error,
+        )
+    status = "ok" if case["ok"] else case.get("error", "failed")
+    walls = " ".join(
+        f"{name}={case[name]['wallSeconds']}s/{case[name]['peakRssBytes']}"
+        for name in ("cold", "populate", "warm")
+        if case[name] is not None
+    )
+    print(f"bench: cache {case['lines']} lines {status} {walls} cache={case['cacheAllocatedBytes']}", flush=True)
+    threads = case["threads"]
+    shown_threads = threads if threads is not None else "unset"
+    print(f"bench: cpu={case['cpuModel']} nproc={case['nproc']} NESSO_THREADS={shown_threads}", flush=True)
+    output = args.output or (ROOT / "bench" / "results" / f"{case['sha']}.cache.json")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(case, indent=2) + "\n", encoding="utf-8")
+    print(f"bench: wrote {output}")
+    if not case.get("ok"):
+        raise SystemExit(1)
+
+
 def prepare_real_log(source: Path, work: Path, count: int) -> tuple[Path, int]:
     """Use the first count lines of source. A short file is an error, never cycled."""
     if count <= 0:
@@ -1558,13 +1704,14 @@ def main() -> None:
     parser.add_argument("--model-dir", help="Directory with model.onnx and vocab.txt")
     parser.add_argument(
         "--dataset",
-        choices=("logdir", "ttfa", "search-profile", "real-log"),
+        choices=("logdir", "ttfa", "search-profile", "real-log", "cache"),
         help=(
             "logdir indexes a generated log directory "
             "and runs one search. ttfa indexes a generated bundle directory and runs one search. "
             "search-profile indexes one generated log and splits one search into corpus read, "
             "model load, query embedding, and distance. real-log times index, grep, and search "
-            "on the first N lines of selected Loghub corpora (default: hdfs-v1,thunderbird)"
+            "on the first N lines of selected Loghub corpora (default: hdfs-v1,thunderbird). "
+            "cache times a cold grep, a grep that fills the embedding cache, and one that reads it"
         ),
     )
     parser.add_argument(
@@ -1578,7 +1725,7 @@ def main() -> None:
         default=None,
         help=(
             "Line count for --dataset logdir (generate the tree), --dataset ttfa / --ttfa (generate the bundle), "
-            "--dataset search-profile (generate the log), or --dataset real-log "
+            "--dataset search-profile or --dataset cache (generate the log), or --dataset real-log "
             "(first N lines of each Loghub set, never repeated; the default is per "
             "corpus, see REAL_LOG_DEFAULT_LINES)"
         ),
@@ -1629,11 +1776,15 @@ def main() -> None:
     if args.dataset == "real-log":
         run_real_log(args)
         return
+    if args.dataset == "cache":
+        run_cache(args)
+        return
     if args.mib is not None:
         raise SystemExit("error: --mib applies to --dataset logdir or --dataset ttfa")
     if args.lines is not None:
         raise SystemExit(
-            "error: --lines applies to --dataset logdir, --dataset ttfa, --dataset search-profile, or --dataset real-log"
+            "error: --lines applies to --dataset logdir, --dataset ttfa, --dataset search-profile, "
+            "--dataset cache, or --dataset real-log"
         )
 
     binary = resolve_binary(args.binary)

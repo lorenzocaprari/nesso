@@ -142,7 +142,51 @@ set_property(
   PROPERTY CXX_COMPILER_LAUNCHER
            "${CMAKE_CURRENT_SOURCE_DIR}/strip-coverage-flags")
 
+add_executable(cache_keys_test cache_keys_test.cpp)
+add_test(NAME cache_keys_test COMMAND cache_keys_test)
+target_link_libraries(
+  cache_keys_test PRIVATE nesso_options nesso_cli nesso_lib nesso_embed
+                          nesso_core Catch2::Catch2WithMain)
+set_property(
+  TARGET cache_keys_test
+  PROPERTY CXX_COMPILER_LAUNCHER
+           "${CMAKE_CURRENT_SOURCE_DIR}/strip-coverage-flags")
+
+add_executable(build_identity_test build_identity_test.cpp)
+add_test(NAME build_identity_test COMMAND build_identity_test)
+target_link_libraries(build_identity_test PRIVATE nesso_options nesso_lib
+                                                  Catch2::Catch2WithMain)
+set_property(
+  TARGET build_identity_test
+  PROPERTY CXX_COMPILER_LAUNCHER
+           "${CMAKE_CURRENT_SOURCE_DIR}/strip-coverage-flags")
+
+add_executable(cli_parser_test cli_parser_test.cpp)
+add_test(NAME cli_parser_test COMMAND cli_parser_test)
+target_link_libraries(cli_parser_test PRIVATE nesso_options nesso_cli
+                                              Catch2::Catch2WithMain)
+set_property(
+  TARGET cli_parser_test
+  PROPERTY CXX_COMPILER_LAUNCHER
+           "${CMAKE_CURRENT_SOURCE_DIR}/strip-coverage-flags")
+
+add_executable(nesso_cache_test nesso_cache_test.cpp)
+add_test(NAME nesso_cache_test COMMAND nesso_cache_test)
+target_include_directories(nesso_cache_test
+                           PRIVATE "${CMAKE_SOURCE_DIR}/src/nesso")
+target_link_libraries(
+  nesso_cache_test PRIVATE nesso_options nesso_lib nesso_embed nesso_core
+                           nesso_parser Catch2::Catch2WithMain)
+set_property(
+  TARGET nesso_cache_test
+  PROPERTY CXX_COMPILER_LAUNCHER
+           "${CMAKE_CURRENT_SOURCE_DIR}/strip-coverage-flags")
+
 set_tests_properties(
+  nesso_cache_test
+  build_identity_test
+  cli_parser_test
+  cache_keys_test
   model_paths_test
   nesso_facade_test
   error_test

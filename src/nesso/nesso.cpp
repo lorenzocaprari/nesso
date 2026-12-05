@@ -16,6 +16,7 @@
 #include <nesso_detail.hpp>
 
 #include <core/bm25.hpp>
+#include <core/embedding_cache.hpp>
 #include <core/lexical_terms.hpp>
 #include <core/query_class.hpp>
 #include <core/sha256.hpp>
@@ -26,6 +27,7 @@
 #include <parser/line_header.hpp>
 #include <parser/template_mask.hpp>
 
+#include <array>
 #include <format>
 #include <memory>
 #include <optional>
@@ -242,9 +244,70 @@ namespace detail
 
 auto StreamBatch() -> size_t { return nesso::embed::BATCH_WINDOW; }
 
+// Looks up each cacheable message, embeds only the misses, and stores their
+// vectors. Results stay in input order.
+static auto EmbedThroughCache(std::vector<std::string> messages, const nesso::embed::Embedder &embedder,
+                              ProgressReporter &progress, const EmbedProgressSpan &span, const LineCounts &counts,
+                              const CacheUse &cache) -> std::expected<std::vector<std::vector<float>>, Error>
+{
+    const size_t distinct = messages.size();
+    const auto cacheable = [&cache](size_t index) -> bool
+    { return cache.from_stdin.empty() || cache.from_stdin[index] == 0; };
+    std::vector<std::vector<float>> vectors(distinct);
+    std::vector<nesso::core::CacheKey> keys(distinct);
+    std::vector<size_t> misses;
+    std::vector<std::string> miss_messages;
+    std::array<float, nesso::core::CACHE_DIMENSIONS> found{};
+    for (size_t index = 0; index < distinct; ++index)
+    {
+        if (cacheable(index))
+        {
+            keys[index] = nesso::core::CacheKeyOf(messages[index]);
+            if (cache.store->Lookup(keys[index], found))
+            {
+                vectors[index].assign(found.begin(), found.end());
+                continue;
+            }
+        }
+        misses.push_back(index);
+        miss_messages.push_back(std::move(messages[index]));
+    }
+    if (!misses.empty())
+    {
+        const size_t embedded_count = misses.size();
+        auto embeddings = embedder.EmbedBatch(
+            miss_messages,
+            [&progress, span, embedded_count](size_t batch_completed, size_t) -> void
+            {
+                progress.Update(span.lines_before + (span.lines_in_flush * batch_completed / embedded_count),
+                                span.total);
+            });
+        if (!embeddings)
+        {
+            return std::unexpected(MakeError(ErrorKind::Embed, CauseOf(embeddings.error()), {}, counts));
+        }
+        if (embeddings->size() != embedded_count)
+        {
+            return TextFailure(ErrorKind::Embed, nesso::core::EngineError::MismatchedDimensions, counts);
+        }
+        for (size_t offset = 0; offset < embedded_count; ++offset)
+        {
+            const size_t index = misses[offset];
+            std::vector<float> &vector = (*embeddings)[offset];
+            if (cacheable(index) && vector.size() == nesso::core::CACHE_DIMENSIONS)
+            {
+                cache.store->Store(keys[index], std::span<const float, nesso::core::CACHE_DIMENSIONS>{vector});
+            }
+            vectors[index] = std::move(vector);
+        }
+    }
+    progress.Update(span.lines_before + span.lines_in_flush, span.total);
+    return vectors;
+}
+
 auto EmbedDistinct(std::span<const std::string> texts, const nesso::embed::Embedder &embedder,
-                   ProgressReporter &progress, const EmbedProgressSpan &span, const LineCounts &counts)
-    -> std::expected<std::vector<std::vector<float>>, Error>
+                   ProgressReporter &progress, const EmbedProgressSpan &span, const LineCounts &counts,
+                   const CacheUse &cache) -> std::expected<std::vector<std::vector<float>>, Error>
 {
     const size_t distinct = texts.size();
     std::vector<std::string> messages;
@@ -252,6 +315,10 @@ auto EmbedDistinct(std::span<const std::string> texts, const nesso::embed::Embed
     for (const std::string &text : texts)
     {
         messages.emplace_back(nesso::parser::SplitLogLine(text).message);
+    }
+    if (cache.store != nullptr)
+    {
+        return EmbedThroughCache(std::move(messages), embedder, progress, span, counts, cache);
     }
     auto embeddings = embedder.EmbedBatch(
         messages, [&progress, span, distinct](size_t batch_completed, size_t) -> void
