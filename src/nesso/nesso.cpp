@@ -178,7 +178,7 @@ class OnnxBoundEmbedder final : public nesso::embed::Embedder
 Nesso::Nesso(Config config) : Nesso(std::move(config), nullptr) {}
 
 Nesso::Nesso(Config config, std::unique_ptr<embed::Embedder> embedder)
-    : config_(std::move(config)), embedder_(std::move(embedder))
+    : config_(std::move(config)), embedder_(std::move(embedder)), embedder_injected_(embedder_ != nullptr)
 {
 }
 
@@ -192,6 +192,13 @@ auto Nesso::Embedder() const -> std::expected<const nesso::embed::Embedder *, Er
 
 auto Nesso::LoadEmbedder(bool one_session) const -> std::expected<const nesso::embed::Embedder *, Error>
 {
+    // One nesso process serves both tools. A search that ran first must not
+    // leave grep or index on a single session.
+    if (embedder_ && embedder_single_ && !one_session && !embedder_injected_)
+    {
+        embedder_.reset();
+        embedder_single_ = false;
+    }
     if (!embedder_)
     {
         std::vector<std::filesystem::path> tried;
@@ -238,6 +245,7 @@ auto Nesso::LoadEmbedder(bool one_session) const -> std::expected<const nesso::e
         embedder_ = std::make_unique<OnnxBoundEmbedder>(
             std::move(*created), model_dir,
             OnnxBoundEmbedder::ModelFileStamps{.model = model_stamp, .vocab = vocab_stamp});
+        embedder_single_ = one_session;
     }
     return embedder_.get();
 }

@@ -454,6 +454,41 @@ TEST_CASE("grep, index, and search run the text stages", "[nesso][text]")
     REQUIRE_FALSE(found->matches.empty());
 }
 
+TEST_CASE("search then grep reloads the full session pool", "[nesso][text]")
+{
+    const std::filesystem::path model_dir{NESSO_MODELS_DIR};
+    if (!std::filesystem::is_regular_file(model_dir / "model.onnx") ||
+        !std::filesystem::is_regular_file(model_dir / "vocab.txt"))
+    {
+#ifdef NESSO_REQUIRE_MODEL
+        FAIL("models/ not present; run scripts/fetch-model");
+#else
+        SKIP("models/ not present; run scripts/fetch-model");
+#endif
+    }
+
+    const TempDir dir{"nesso_facade_search_then_grep"};
+    const auto log = std::filesystem::path(NESSO_TEST_FIXTURES) / "grep_sample.log";
+    const nesso::Nesso app{nesso::Config{.model_dir = model_dir, .threads = 4}};
+    const auto corpus = dir.Path() / "corpus.nesso";
+    REQUIRE(app.Index({.files = {log}, .output = corpus}).has_value());
+
+    const nesso::Nesso searched_first{nesso::Config{.model_dir = model_dir, .threads = 4}};
+    const auto found = searched_first.Search({.query = "database connection error", .index = corpus, .top_k = 5});
+    REQUIRE(found.has_value());
+    const auto grepped = searched_first.Grep({.query = "database connection error", .files = {log}, .top_k = 5});
+    REQUIRE(grepped.has_value());
+    REQUIRE_FALSE(grepped->matches.empty());
+
+    const nesso::Nesso grep_only{nesso::Config{.model_dir = model_dir, .threads = 4}};
+    const auto alone = grep_only.Grep({.query = "database connection error", .files = {log}, .top_k = 5});
+    REQUIRE(alone.has_value());
+    REQUIRE(grepped->matches.size() == alone->matches.size());
+    CHECK(grepped->matches[0].text == alone->matches[0].text);
+    CHECK(grepped->matches[0].score == alone->matches[0].score);
+    CHECK(grepped->matches[0].line == alone->matches[0].line);
+}
+
 TEST_CASE("a missing default model lists every directory it tried", "[nesso][text]")
 {
     if (nesso::ContainsModelFiles("/usr/share/nesso"))

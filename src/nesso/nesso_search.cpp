@@ -1017,7 +1017,7 @@ auto Nesso::Search(const SearchRequest &request) const -> std::expected<TextResu
         {
             return fail(ErrorKind::Search, ErrorCause::MismatchedDimensions);
         }
-        const SearchDenseScores dense = ScoreSearchDense(*corpus, *query_embedding, threads);
+        SearchDenseScores dense = ScoreSearchDense(*corpus, *query_embedding, threads);
         if (dense.dot_error)
         {
             return fail(ErrorKind::Search, CauseOf(*dense.dot_error));

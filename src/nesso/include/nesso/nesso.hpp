@@ -380,6 +380,11 @@ class Nesso
     Config config_;
     // Created on first use. const operations share that cache.
     mutable std::unique_ptr<embed::Embedder> embedder_;
+    // An embedder passed to the constructor is not replaced. A factory embedder
+    // opened for search is one session; grep and index in the same process
+    // replace it with the full pool.
+    mutable bool embedder_injected_ = false;
+    mutable bool embedder_single_ = false;
 };
 
 } // namespace nesso

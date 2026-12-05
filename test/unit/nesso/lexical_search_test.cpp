@@ -14,6 +14,7 @@
 
 #include <array>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <span>
 #include <string>
@@ -77,6 +78,8 @@ class CountingEmbedder final : public nesso::embed::Embedder
     [[nodiscard]] auto Embeds() const -> size_t { return embeds_; }
 
     [[nodiscard]] auto Identities() const -> size_t { return identities_; }
+
+    [[nodiscard]] auto Batches() const -> size_t { return batches_; }
 
     [[nodiscard]] auto Queries() const -> const std::vector<std::string> & { return queries_; }
 
@@ -236,6 +239,18 @@ TEST_CASE("lexical search does not load the model and keeps hybrid output", "[ne
     CHECK(hook->Embeds() > embeds_before_fallback);
     CHECK(hook->Identities() > identities_before_fallback);
     RequireSameMatches(*fallback, *fallback_hybrid);
+
+    const auto log = dir.Path() / "app.log";
+    {
+        std::ofstream output(log);
+        REQUIRE(output);
+        output << PROSE_LINE << '\n';
+        REQUIRE(output);
+    }
+    const auto grepped = app.Grep({.query = "database connection error", .files = {log}, .top_k = 5});
+    REQUIRE_FALSE(grepped.has_value());
+    CHECK(grepped.error().kind == nesso::ErrorKind::Embed);
+    CHECK(hook->Batches() > 0);
 
     const nesso::Nesso bare{nesso::Config{.model_dir = dir.Path() / "missing-model"}};
     const auto without_model = bare.Search(
