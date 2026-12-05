@@ -6,6 +6,7 @@
 #include <functional>
 #include <ios>
 #include <parser/archive_source.hpp>
+#include <parser/gzip_path.hpp>
 #include <parser/gzip_reader.hpp>
 
 #include <archive.h>

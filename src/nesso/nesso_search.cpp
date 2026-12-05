@@ -21,6 +21,7 @@
 #include <embed/embedder.hpp>
 #include <embed/session_policy.hpp>
 #include <parser/log_chunker.hpp>
+#include <parser/template_mask.hpp>
 
 #include <algorithm>
 #include <array>
@@ -81,13 +82,13 @@ static auto StaleSources(std::span<const nesso::core::SourceInfo> sources) -> st
         }
 
         std::error_code error;
-        const std::uint64_t size = std::filesystem::file_size(source.path, error);
+        const std::uint64_t size = std::filesystem::file_size(source.location, error);
         if (error)
         {
             AddSourceWarning(stale, {.path = source.path, .missing = true});
             continue;
         }
-        const auto modified = std::filesystem::last_write_time(source.path, error);
+        const auto modified = std::filesystem::last_write_time(source.location, error);
         if (error)
         {
             AddSourceWarning(stale, {.path = source.path, .missing = true});
@@ -523,7 +524,7 @@ static void RematerializeLexicalSubstrings(const nesso::core::MappedCorpus &corp
         else
         {
             const nesso::core::SourceInfo &source = corpus.Sources()[line.source_index];
-            auto reread = nesso::parser::Chunker::ReadRecord(source.path,
+            auto reread = nesso::parser::Chunker::ReadRecord(source.location,
                                                              {.text = {},
                                                               .line_number = line.line_number,
                                                               .byte_offset = line.byte_offset,
@@ -733,7 +734,7 @@ static auto ResolveSearchMatchText(const nesso::core::MappedCorpus &corpus, cons
     {
         return text;
     }
-    auto reread = nesso::parser::Chunker::ReadRecord(source.path,
+    auto reread = nesso::parser::Chunker::ReadRecord(source.location,
                                                      {.text = {},
                                                       .line_number = line.line_number,
                                                       .byte_offset = line.byte_offset,
@@ -745,7 +746,7 @@ static auto ResolveSearchMatchText(const nesso::core::MappedCorpus &corpus, cons
         AddSourceWarning(warnings, {.path = source.path, .unreadable = true});
         return text;
     }
-    const auto after = nesso::core::SourceInfoFor(source.path, source.json_field);
+    const auto after = nesso::core::SourceInfoFor(source.location, source.json_field);
     if (!after || !SameSource(source, *after))
     {
         AddSourceWarning(warnings, {.path = source.path, .missing = !after});
@@ -791,6 +792,31 @@ struct SearchMaterializeFlags
 };
 } // namespace
 
+// The first line ordinal of each distinct key.
+static auto FirstOrdinals(const nesso::core::MappedCorpus &corpus) -> std::vector<std::uint64_t>
+{
+    std::vector<std::uint64_t> first(corpus.Texts().size(), std::numeric_limits<std::uint64_t>::max());
+    for (std::size_t ordinal = 0; ordinal < corpus.Lines().size(); ++ordinal)
+    {
+        const std::uint32_t distinct_id = corpus.Lines()[ordinal].distinct_id;
+        if (distinct_id != nesso::core::NO_DISTINCT && first[distinct_id] == std::numeric_limits<std::uint64_t>::max())
+        {
+            first[distinct_id] = ordinal;
+        }
+    }
+    return first;
+}
+
+// What the corpus holds for a file line whose source cannot be read again. The
+// corpus stores only the first raw line of each key, so that line, or a group
+// row, gets it; any other line gets the key's masked template, never the values
+// of another line.
+static auto IndexedText(const nesso::core::MappedCorpus &corpus, std::size_t ordinal, bool first_of_key) -> std::string
+{
+    const std::string_view stored = corpus.Texts()[corpus.Lines()[ordinal].distinct_id];
+    return first_of_key ? std::string{stored} : nesso::parser::MaskTemplate(stored);
+}
+
 static auto MaterializeSearchMatches(const nesso::core::MappedCorpus &corpus, const std::vector<RankedLine> &ranked,
                                      const std::vector<std::uint32_t> &occurrences, const SearchMaterializeFlags &flags,
                                      std::string_view mode_label, std::vector<StaleSource> source_warnings)
@@ -809,12 +835,19 @@ static auto MaterializeSearchMatches(const nesso::core::MappedCorpus &corpus, co
         std::string text = ResolveSearchMatchText(corpus, line, source, source_warnings);
         results.matches.push_back(MakeSearchMatch(corpus, hit, occurrences, mode_label, std::move(text)));
     }
+    std::vector<std::uint64_t> first;
     for (size_t index = 0; index < ranked.size(); ++index)
     {
-        const nesso::core::CorpusLine &line = corpus.Lines()[static_cast<size_t>(ranked[index].ordinal)];
+        const auto ordinal = static_cast<size_t>(ranked[index].ordinal);
+        const nesso::core::CorpusLine &line = corpus.Lines()[ordinal];
         if (!line.stored_text && SourcePathIsStale(source_warnings, corpus.Sources()[line.source_index].path))
         {
-            results.matches[index].text = corpus.Texts()[line.distinct_id];
+            if (first.empty())
+            {
+                first = FirstOrdinals(corpus);
+            }
+            results.matches[index].text =
+                IndexedText(corpus, ordinal, flags.group || first[line.distinct_id] == ordinal);
         }
     }
     results.stale_sources = std::move(source_warnings);
