@@ -12,7 +12,7 @@
 #include <memory>
 #include <ostream>
 #include <parser/archive_source.hpp>
-#include <parser/gzip_reader.hpp>
+#include <parser/gzip_path.hpp>
 #include <platform/assert.hpp>
 #include <platform/file.hpp>
 

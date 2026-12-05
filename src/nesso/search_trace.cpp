@@ -8,7 +8,7 @@
 
 #include <core/corpus_index.hpp>
 #include <core/lexical_terms.hpp>
-#include <parser/gzip_reader.hpp>
+#include <parser/gzip_path.hpp>
 #include <parser/log_chunker.hpp>
 
 #include <algorithm>
