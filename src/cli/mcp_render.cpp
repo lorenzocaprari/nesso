@@ -170,6 +170,8 @@ auto RenderCompactRows(const TextResults &results, bool group, ValueDisplay valu
         }
         previous = &match.source;
         out.append(std::format("\n{}:", match.line));
+        out.append(FormatRowScore(match.score));
+        out.push_back(':');
         out.append(OneLine(PrintedText(match.text, values)));
         if (group && match.occurrences > 1)
         {

@@ -38,12 +38,13 @@ enum class ResultFormat : std::uint8_t
 /// The compact text block of `results.matches`, in rank order. A header line
 /// `== <source>` comes before the first row and whenever a row's source
 /// differs from the row above (compared as stored). Each row is
-/// `<line>:<text>`, plus ` x<N>` when `group` is true and N, its occurrences,
-/// is more than 1. Lines are joined by '\n', with no final newline, and no
+/// `<line>:<score>:<text>`, plus ` x<N>` when `group` is true and N, its
+/// occurrences, is more than 1. `<score>` is `FormatRowScore` of the `score`
+/// the JSON row prints. Lines are joined by '\n', with no final newline, and no
 /// match is an empty string. The text is `OneLine(PrintedText(text, values))`,
 /// so it is the `text` of the JSON row on one line; the source is `OneLine` of
-/// the source with invalid UTF-8 replaced by U+FFFD. No rank, score, mode,
-/// kind, `trace_id`, or `span_id` is printed.
+/// the source with invalid UTF-8 replaced by U+FFFD. No rank, mode, kind,
+/// `trace_id`, or `span_id` is printed.
 [[nodiscard]] auto RenderCompactRows(const TextResults &results, bool group, ValueDisplay values) -> std::string;
 
 } // namespace nesso::cli

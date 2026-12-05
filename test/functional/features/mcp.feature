@@ -511,16 +511,16 @@ Feature: MCP server over stdio (experimental)
     And stdout line 2 content block 1 is:
       """
       == app.log
-      2:payment timeout on node <*>
-      3:payment timeout on node <*>
+      2:0.91:payment timeout on node <*>
+      3:0.91:payment timeout on node <*>
       """
     And stdout line 2 content block 1 has 3 lines
     And stdout line 2 content block 1 does not contain "\"score\""
     And stdout line 3 content block 1 is:
       """
       == app.log
-      2:payment timeout on node <*>
-      3:payment timeout on node <*>
+      2:0.91:payment timeout on node <*>
+      3:0.91:payment timeout on node <*>
       """
 
   Scenario: two files repeat the header when the source changes
@@ -546,11 +546,11 @@ Feature: MCP server over stdio (experimental)
     And stdout line 2 content block 1 is:
       """
       == a.log
-      1:payment timeout
+      1:1.48:payment timeout
       == b.log
-      1:payment timeout on node <*>
+      1:1.08:payment timeout on node <*>
       == a.log
-      3:payment timeout on the primary node of the cluster today
+      3:0.74:payment timeout on the primary node of the cluster today
       """
 
   Scenario: group appends xN to a group of more than one line
@@ -572,8 +572,8 @@ Feature: MCP server over stdio (experimental)
     Then the exit code is 0
     And stdout line 2 content block 1 has 3 lines
     And stdout line 2 content block 1 line 1 is "== app.log"
-    And stdout line 2 content block 1 line 2 is "1:payment timeout on node <*> x3"
-    And stdout line 2 content block 1 line 3 is "5:payment retry scheduled"
+    And stdout line 2 content block 1 line 2 is "1:0.78:payment timeout on node <*> x3"
+    And stdout line 2 content block 1 line 3 is "5:0.34:payment retry scheduled"
     And stdout line 3 content block 1 is a schema_version 2 match of rank 1
     And stdout line 3 content block 1 contains "\"occurrences\":3"
 
@@ -594,8 +594,8 @@ Feature: MCP server over stdio (experimental)
     And every stdout line is a JSON-RPC message
     And stdout line 2 content block 1 has 3 lines
     And stdout line 2 content block 1 line 1 is "== odd.log"
-    And stdout line 2 content block 1 line 2 is "2:bad � payment timeout"
-    And stdout line 2 content block 1 line 3 is "1:payment timeout [2J now"
+    And stdout line 2 content block 1 line 2 is "2:0.94:bad � payment timeout"
+    And stdout line 2 content block 1 line 3 is "1:0.94:payment timeout [2J now"
 
   Scenario: text rows hide values by default, and privacy false shows them
     Given a file "app.log" with:
@@ -618,14 +618,14 @@ Feature: MCP server over stdio (experimental)
     And stdout line 2 content block 1 is:
       """
       == app.log
-      1:<*> <*> sshd[<*>]: accepted login for <*> from <*> session <*>
-      2:<*> <*> sshd[<*>]: accepted login for <*> from <*> session <*>
+      1:0.80:<*> <*> sshd[<*>]: accepted login for <*> from <*> session <*>
+      2:0.80:<*> <*> sshd[<*>]: accepted login for <*> from <*> session <*>
       """
     And stdout line 3 content block 1 is:
       """
       == app.log
-      1:<*> <*> sshd[<*>]: accepted login for <*> from <*> session <*>
-      2:<*> <*> sshd[<*>]: accepted login for <*> from <*> session <*>
+      1:0.80:<*> <*> sshd[<*>]: accepted login for <*> from <*> session <*>
+      2:0.80:<*> <*> sshd[<*>]: accepted login for <*> from <*> session <*>
       """
     And stdout line 2 content block 1 does not contain "dn228"
     And stdout line 2 content block 1 does not contain "10.0.0.7"
@@ -659,7 +659,7 @@ Feature: MCP server over stdio (experimental)
     And stdout line 2 content block 1 is:
       """
       == app.log
-      2:payment timeout waiting for the bank
+      2:1.27:payment timeout waiting for the bank
       """
     And stdout line 3 has 1 content blocks
     And stdout line 3 content block 1 is a schema_version 2 match of rank 1
