@@ -88,8 +88,9 @@ static auto SplitScientific(std::string_view scientific) -> DecimalParts
         exponent_text.remove_prefix(1);
     }
     int exponent = 0;
-    const std::from_chars_result parsed =
-        std::from_chars(exponent_text.data(), exponent_text.data() + exponent_text.size(), exponent);
+    const char *const first = std::to_address(exponent_text.begin());
+    const char *const last = std::to_address(exponent_text.end());
+    const std::from_chars_result parsed = std::from_chars(first, last, exponent);
     if (parsed.ec != std::errc{})
     {
         return {.whole = "0", .fraction = {}};
