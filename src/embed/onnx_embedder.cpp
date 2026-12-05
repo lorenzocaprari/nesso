@@ -475,7 +475,7 @@ auto OnnxEmbedder::Sessions() const noexcept -> size_t { return policy_.sessions
 
 OnnxEmbedder::~OnnxEmbedder() = default;
 
-auto OnnxEmbedder::Create(const std::filesystem::path &model_dir, size_t threads)
+auto OnnxEmbedder::Create(const std::filesystem::path &model_dir, size_t threads, SessionPool pool)
     -> std::expected<std::unique_ptr<OnnxEmbedder>, EmbedError>
 {
     const auto vocab_path = model_dir / "vocab.txt";
@@ -491,9 +491,14 @@ auto OnnxEmbedder::Create(const std::filesystem::path &model_dir, size_t threads
         return std::unexpected(tokenizer.error());
     }
 
+    SessionPolicy policy = MakeSessionPolicy(ModelIsQuantized(model_path), threads, ReadMachine());
+    if (pool == SessionPool::Single)
+    {
+        policy = ForOneQuery(policy);
+    }
     try
     {
-        return std::make_unique<OnnxEmbedder>(std::move(*tokenizer), model_path, threads);
+        return std::unique_ptr<OnnxEmbedder>(new OnnxEmbedder(std::move(*tokenizer), model_path, policy));
     }
     catch (...)
     {

@@ -346,6 +346,7 @@ struct Config
     // 0 selects the embedder default. A positive value is the CPU budget from
     // --threads or NESSO_THREADS. For int8, a budget of 4 or less is that many
     // single-thread sessions on x86. aarch64 uses at least two intra-op threads.
+    // search opens one session at that intra-op width; index and grep keep the pool.
     size_t threads = 0;
 };
 
@@ -372,6 +373,8 @@ class Nesso
 
   private:
     [[nodiscard]] auto Embedder() const -> std::expected<const embed::Embedder *, Error>;
+    // `one_session` is search. Index and grep pass false.
+    [[nodiscard]] auto LoadEmbedder(bool one_session) const -> std::expected<const embed::Embedder *, Error>;
     [[nodiscard]] auto LoadSearchEmbedder() const -> std::expected<const embed::Embedder *, Error>;
 
     Config config_;

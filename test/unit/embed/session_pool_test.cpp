@@ -109,6 +109,15 @@ TEST_CASE("aarch64 intra-op widths from 2 upward match", "[session-pool][model]"
     REQUIRE(*from_two == *from_budget_eight);
     REQUIRE(*from_eight == *again);
     CHECK(from_eight->front() != from_eight->back());
+
+    const auto search = nesso::embed::OnnxEmbedder::Create(model_dir, 8, nesso::embed::SessionPool::Single);
+    REQUIRE(search.has_value());
+    CHECK((*search)->Sessions() == 1);
+    CHECK((*search)->Policy().intra_op_threads == (*budget_eight)->Policy().intra_op_threads);
+    CHECK((*search)->Policy().shrink_arena == (*budget_eight)->Policy().shrink_arena);
+    const auto from_search = (*search)->EmbedBatch(texts);
+    REQUIRE(from_search.has_value());
+    REQUIRE(*from_search == *from_budget_eight);
 }
 
 #else
@@ -175,6 +184,15 @@ TEST_CASE("a wider intra-op pool matches one thread byte for byte", "[session-po
     REQUIRE(*from_one == *from_pinned_eight);
     REQUIRE(*from_pool == *again);
     CHECK(from_pool->front() != from_pool->back());
+
+    const auto search = nesso::embed::OnnxEmbedder::Create(model_dir, 8, nesso::embed::SessionPool::Single);
+    REQUIRE(search.has_value());
+    CHECK((*search)->Sessions() == 1);
+    CHECK((*search)->Policy().intra_op_threads == (*pooled)->Policy().intra_op_threads);
+    CHECK((*search)->Policy().shrink_arena == (*pooled)->Policy().shrink_arena);
+    const auto from_search = (*search)->EmbedBatch(texts);
+    REQUIRE(from_search.has_value());
+    REQUIRE(*from_search == *from_pool);
 }
 
 #endif
