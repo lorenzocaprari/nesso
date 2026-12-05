@@ -239,9 +239,30 @@ auto Nesso::LoadEmbedder(bool one_session) const -> std::expected<const nesso::e
             model_stamp.reset();
             vocab_stamp.reset();
         }
-        embedder_ = std::make_unique<OnnxBoundEmbedder>(
+        auto candidate = std::make_unique<OnnxBoundEmbedder>(
             std::move(*created), model_dir,
             OnnxBoundEmbedder::ModelFileStamps{.model = model_stamp, .vocab = vocab_stamp});
+        // A cleared stamp means the files moved during the load. Do not drop a
+        // working search session for an embedder that cannot name itself.
+        if (replace_single)
+        {
+            if (const auto identity = candidate->identity(); !identity)
+            {
+                Error error{.kind = ErrorKind::EmbedderLoad,
+                            .cause = CauseOf(identity.error()),
+                            .path = model_dir,
+                            .note = {},
+                            .stale_sources = {},
+                            .bundle_skips = {},
+                            .policy_mismatch = false,
+                            .corpus_version = {},
+                            .model_mismatch = {}};
+                error.note = "Could not fingerprint the loaded model and vocabulary, or "
+                             "they changed; reload them and retry.";
+                return std::unexpected(std::move(error));
+            }
+        }
+        embedder_ = std::move(candidate);
         embedder_single_ = one_session;
     }
     return embedder_.get();
