@@ -8,7 +8,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <string>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 TEST_CASE("a mapped file views its bytes", "[platform]")
@@ -92,6 +94,43 @@ TEST_CASE("atomic replace keeps the destination name", "[platform]")
     std::string text;
     REQUIRE(input >> text);
     REQUIRE(text == "v2");
+    std::filesystem::remove_all(directory);
+}
+
+TEST_CASE("a file lock is taken, refused while held, and released", "[platform]")
+{
+    const auto directory = std::filesystem::temp_directory_path() / ("nesso_lock_" + std::to_string(getpid()));
+    std::filesystem::remove_all(directory);
+    std::filesystem::create_directory(directory);
+    const auto path = directory / "lock";
+
+    auto first = nesso::platform::TryLockFile(path);
+    REQUIRE(first);
+    CHECK(first->Held());
+    CHECK((std::filesystem::status(path).permissions() & std::filesystem::perms::all) ==
+          (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
+
+    const auto busy = nesso::platform::TryLockFile(path);
+    REQUIRE_FALSE(busy);
+    CHECK(busy.error() == nesso::platform::FileError::LockBusy);
+
+    nesso::platform::FileLock moved = std::move(*first);
+    CHECK(moved.Held());
+    CHECK_FALSE(nesso::platform::TryLockFile(path));
+
+    moved = nesso::platform::FileLock{};
+    CHECK_FALSE(moved.Held());
+    auto again = nesso::platform::TryLockFile(path);
+    REQUIRE(again);
+    auto other = nesso::platform::TryLockFile(directory / "other");
+    REQUIRE(other);
+    *again = std::move(*other);
+    CHECK(again->Held());
+    CHECK(nesso::platform::TryLockFile(path));
+
+    const auto missing = nesso::platform::TryLockFile(directory / "missing" / "lock");
+    REQUIRE_FALSE(missing);
+    CHECK(missing.error() == nesso::platform::FileError::OpenFailure);
     std::filesystem::remove_all(directory);
 }
 

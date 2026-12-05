@@ -69,6 +69,12 @@ func InitializeScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^running nesso with arguments (.+) prints the same stdout$`, b.runPrintsSameStdout)
 	sc.Step(`^stdout without provisional records is the stdout of nesso with arguments (.+)$`, b.finalRecordsMatch)
 	sc.Step(`^the files "([^"]+)" and "([^"]+)" have the same bytes$`, b.filesHaveSameBytes)
+	sc.Step(`^the cache home is "([^"]+)"$`, b.setCacheHome)
+	sc.Step(`^the directory "([^"]+)" has cache segments$`, b.directoryHasSegments)
+	sc.Step(`^the directory "([^"]+)" has no cache segments$`, b.directoryHasNoSegments)
+	sc.Step(`^the directory "([^"]+)" has no files$`, b.directoryHasNoFiles)
+	sc.Step(`^the directory "([^"]+)" has mode "([0-7]{3,4})"$`, b.setDirectoryMode)
+	sc.Step(`^two nesso processes at once with arguments (.+) print the same stdout$`, b.concurrentRunsMatch)
 	sc.Step(`^the exit code is (\d+)$`, b.exitCodeIs)
 	sc.Step(`^the exit code is not (\d+)$`, b.exitCodeIsNot)
 	// (.*) so a phrase may contain quotes, as in: missing the "message" field.

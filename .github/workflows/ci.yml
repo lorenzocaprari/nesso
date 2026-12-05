@@ -981,7 +981,7 @@ jobs:
           - id: errors
             paths: features/errors.feature
           - id: archives-index
-            paths: features/archives.feature features/index_search.feature
+            paths: features/archives.feature features/index_search.feature features/cache.feature
           - id: rest
             paths: features/group.feature features/hybrid_mode.feature features/harness.feature features/inputs.feature features/overview.feature features/trace.feature features/mcp.feature
     container:
