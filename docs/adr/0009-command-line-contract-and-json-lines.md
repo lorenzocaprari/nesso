@@ -157,3 +157,7 @@ The experimental MCP tools get a shorter tool list and compact text rows. [ADR 0
 
 * Good, because there is no second printer.
 * Bad, because the score and the text share a line, and the text can contain `: `.
+
+## Amendment 2026-12-06
+
+An embedding `search`, including from `nesso mcp`, may write the stamp-validated SHA-256 of `model.onnx` under `$XDG_STATE_HOME/nesso/model-sha256` (or `~/.local/state/nesso/model-sha256`). That file is the digest and the stamp, not log text, and it is not the embedding cache. `nesso mcp` still takes no `--cache` and ignores `NESSO_CACHE`. A directory another user owns, or that group or others can write, is not used. See [ADR 0005](0005-offline-local-data.md).

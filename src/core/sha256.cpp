@@ -6,16 +6,24 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cerrno>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <ios>
 #include <iterator>
+#include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <sys/stat.h>
+#include <system_error>
+#include <unistd.h>
 
 namespace nesso::core
 {
@@ -139,7 +147,201 @@ class Sha256
     std::size_t buffered_ = 0;
 };
 
+// ctime is part of the stamp because a write updates it and userspace cannot
+// set it backwards. A content change therefore cannot keep this stamp.
+struct FileDigestStamp
+{
+    std::uint64_t device = 0;
+    std::uint64_t inode = 0;
+    std::uint64_t size = 0;
+    std::int64_t modified_seconds = 0;
+    std::int64_t modified_nanoseconds = 0;
+    std::int64_t changed_seconds = 0;
+    std::int64_t changed_nanoseconds = 0;
+
+    // A defaulted friend cannot be static. The type is already internal.
+    // NOLINTNEXTLINE(llvm-prefer-static-over-anonymous-namespace)
+    friend auto operator==(const FileDigestStamp &, const FileDigestStamp &) -> bool = default;
+};
+
+struct CachedDigest
+{
+    FileDigestStamp stamp;
+    Sha256Digest digest{};
+};
+
 } // namespace
+
+static auto ReadStamp(const std::filesystem::path &path) -> std::optional<FileDigestStamp>
+{
+    struct stat status{};
+    if (::stat(path.c_str(), &status) != 0 || status.st_size < 0)
+    {
+        return std::nullopt;
+    }
+    return FileDigestStamp{.device = static_cast<std::uint64_t>(status.st_dev),
+                           .inode = static_cast<std::uint64_t>(status.st_ino),
+                           .size = static_cast<std::uint64_t>(status.st_size),
+                           .modified_seconds = static_cast<std::int64_t>(status.st_mtim.tv_sec),
+                           .modified_nanoseconds = static_cast<std::int64_t>(status.st_mtim.tv_nsec),
+                           .changed_seconds = static_cast<std::int64_t>(status.st_ctim.tv_sec),
+                           .changed_nanoseconds = static_cast<std::int64_t>(status.st_ctim.tv_nsec)};
+}
+
+template <typename T> static auto ConsumeNumber(std::string_view &text, T &value) -> bool
+{
+    const char *const begin = std::to_address(text.begin());
+    const char *const end = std::to_address(text.end());
+    const std::from_chars_result result = std::from_chars(begin, end, value);
+    if (result.ec != std::errc{} || result.ptr == begin)
+    {
+        return false;
+    }
+    text.remove_prefix(static_cast<std::size_t>(result.ptr - begin));
+    return true;
+}
+
+static auto ConsumeSpace(std::string_view &text) -> bool
+{
+    if (text.empty() || text.front() != ' ')
+    {
+        return false;
+    }
+    text.remove_prefix(1);
+    return true;
+}
+
+static auto ParseStamp(std::string_view text, FileDigestStamp &stamp) -> bool
+{
+    return ConsumeNumber(text, stamp.device) && ConsumeSpace(text) && ConsumeNumber(text, stamp.inode) &&
+           ConsumeSpace(text) && ConsumeNumber(text, stamp.size) && ConsumeSpace(text) &&
+           ConsumeNumber(text, stamp.modified_seconds) && ConsumeSpace(text) &&
+           ConsumeNumber(text, stamp.modified_nanoseconds) && ConsumeSpace(text) &&
+           ConsumeNumber(text, stamp.changed_seconds) && ConsumeSpace(text) &&
+           ConsumeNumber(text, stamp.changed_nanoseconds) && text.empty();
+}
+
+static auto HexValue(char digit) -> int
+{
+    if (digit >= '0' && digit <= '9')
+    {
+        return digit - '0';
+    }
+    if (digit >= 'a' && digit <= 'f')
+    {
+        return digit - 'a' + 10;
+    }
+    return -1;
+}
+
+static auto ParseHexDigest(std::string_view hex) -> std::optional<Sha256Digest>
+{
+    if (hex.size() != Sha256Digest{}.size() * 2)
+    {
+        return std::nullopt;
+    }
+    Sha256Digest digest{};
+    const auto out = std::span{digest};
+    for (std::size_t index = 0; index < digest.size(); ++index)
+    {
+        const int high = HexValue(hex[index * 2]);
+        const int low = HexValue(hex[(index * 2) + 1]);
+        if (high < 0 || low < 0)
+        {
+            return std::nullopt;
+        }
+        out[index] = static_cast<std::uint8_t>((static_cast<unsigned>(high) << 4U) | static_cast<unsigned>(low));
+    }
+    return digest;
+}
+
+static auto ReadCachedDigest(const std::filesystem::path &cache) -> std::optional<CachedDigest>
+{
+    std::ifstream input(cache);
+    if (!input)
+    {
+        return std::nullopt;
+    }
+    std::string version;
+    std::string stamp_line;
+    std::string hex_line;
+    if (!std::getline(input, version) || version != "1" || !std::getline(input, stamp_line) ||
+        !std::getline(input, hex_line))
+    {
+        return std::nullopt;
+    }
+    CachedDigest cached;
+    const auto digest = ParseHexDigest(hex_line);
+    if (!ParseStamp(stamp_line, cached.stamp) || !digest)
+    {
+        return std::nullopt;
+    }
+    cached.digest = *digest;
+    return cached;
+}
+
+static auto OwnedAndPrivate(const struct stat &status) -> bool
+{
+    constexpr unsigned shared_write = static_cast<unsigned>(S_IWGRP) | static_cast<unsigned>(S_IWOTH);
+    return status.st_uid == ::geteuid() && (status.st_mode & shared_write) == 0U;
+}
+
+// A missing directory is fine: the writer creates it. An existing directory or
+// cache file that another user owns, or that group or others can write, is not
+// a place to trust or store a digest. A symlink is not a regular cache file.
+static auto DigestStoreTrusted(const std::filesystem::path &cache) -> bool
+{
+    struct stat parent_status{};
+    if (::lstat(cache.parent_path().c_str(), &parent_status) != 0)
+    {
+        return errno == ENOENT;
+    }
+    if (!S_ISDIR(parent_status.st_mode) || !OwnedAndPrivate(parent_status))
+    {
+        return false;
+    }
+    struct stat file_status{};
+    if (::lstat(cache.c_str(), &file_status) != 0)
+    {
+        return errno == ENOENT;
+    }
+    return S_ISREG(file_status.st_mode) && OwnedAndPrivate(file_status);
+}
+
+static void WriteCachedDigest(const std::filesystem::path &cache, const FileDigestStamp &stamp,
+                              const Sha256Digest &digest)
+{
+    std::error_code error;
+    std::filesystem::create_directories(cache.parent_path(), error);
+    if (error || !DigestStoreTrusted(cache))
+    {
+        return;
+    }
+    const auto temporary = std::filesystem::path{cache.string() + "." + std::to_string(::getpid()) + ".tmp"};
+    // Exclusive create so a pre-existing symlink at this name is not followed.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg, hicpp-vararg)
+    const int file_descriptor = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (file_descriptor < 0)
+    {
+        return;
+    }
+    const std::string body = "1\n" + std::to_string(stamp.device) + ' ' + std::to_string(stamp.inode) + ' ' +
+                             std::to_string(stamp.size) + ' ' + std::to_string(stamp.modified_seconds) + ' ' +
+                             std::to_string(stamp.modified_nanoseconds) + ' ' + std::to_string(stamp.changed_seconds) +
+                             ' ' + std::to_string(stamp.changed_nanoseconds) + '\n' + HexSha256(digest) + '\n';
+    const auto wrote = ::write(file_descriptor, body.data(), body.size());
+    const int closed = ::close(file_descriptor);
+    if (closed != 0 || wrote < 0 || static_cast<std::size_t>(wrote) != body.size())
+    {
+        static_cast<void>(::unlink(temporary.c_str()));
+        return;
+    }
+    std::filesystem::rename(temporary, cache, error);
+    if (error)
+    {
+        static_cast<void>(::unlink(temporary.c_str()));
+    }
+}
 
 auto ComputeSha256(std::span<const std::byte> bytes) -> Sha256Digest
 {
@@ -178,6 +380,36 @@ auto Sha256File(const std::filesystem::path &path) -> std::expected<Sha256Digest
         return std::unexpected(HashError::ReadFailure);
     }
     return hash.Finish();
+}
+
+auto Sha256FileCached(const std::filesystem::path &path, const std::optional<std::filesystem::path> &cache)
+    -> std::expected<Sha256Digest, HashError>
+{
+    if (!cache || cache->empty() || !DigestStoreTrusted(*cache))
+    {
+        return Sha256File(path);
+    }
+    const std::optional<FileDigestStamp> stamp = ReadStamp(path);
+    if (!stamp)
+    {
+        return std::unexpected(HashError::OpenFailure);
+    }
+    if (const std::optional<CachedDigest> cached = ReadCachedDigest(*cache);
+        cached && cached->stamp == *stamp && ReadStamp(path) == stamp)
+    {
+        return cached->digest;
+    }
+    const auto digest = Sha256File(path);
+    if (!digest)
+    {
+        return digest;
+    }
+    if (ReadStamp(path) != stamp)
+    {
+        return std::unexpected(HashError::ReadFailure);
+    }
+    WriteCachedDigest(*cache, *stamp, *digest);
+    return digest;
 }
 
 auto HexSha256(const Sha256Digest &digest) -> std::string
