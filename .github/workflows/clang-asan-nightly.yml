@@ -311,8 +311,8 @@ jobs:
   # A schedule or workflow_dispatch on main saves; any other ref only restores.
   # gcc-26-asan-release-amd64 is RelWithDebInfo -O2 ASan/UBSan and runs unit,
   # integration, and functional. clang-26-asan-amd64 runs the same three
-  # labels; the <format> implicit-integer-sign-change ignorelist is in the
-  # profile.
+  # labels; the <format> and <string_view> implicit-integer-sign-change
+  # ignorelist is in the profile.
   gcc-26-asan-release-amd64:
     needs: [guard, resolve]
     if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
@@ -536,7 +536,7 @@ jobs:
           NESSO_REQUIRE_BDD: "1"
         run: conan build . -pr:h ./conan/profiles/clang-26-asan -pr:b default --lockfile=conan.lock --build=missing --no-remote $CONAN_WERROR_ARGS
 
-      - name: Require Clang, libstdc++, and the format ignorelist
+      - name: Require Clang, libstdc++, and the libstdc++ ignorelist
         id: require
         shell: bash
         run: |
