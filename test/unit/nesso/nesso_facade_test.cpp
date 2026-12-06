@@ -1021,29 +1021,29 @@ TEST_CASE("a changed model is still detected when its digest is cached", "[nesso
     std::filesystem::copy_file(installed / "model.onnx", model_dir / "model.onnx");
     std::filesystem::copy_file(installed / "vocab.txt", model_dir / "vocab.txt");
 
-    struct CacheHome
+    struct StateHome
     {
         std::optional<std::string> saved;
-        CacheHome()
+        StateHome()
         {
-            if (const char *value = std::getenv("XDG_CACHE_HOME"); value != nullptr)
+            if (const char *value = std::getenv("XDG_STATE_HOME"); value != nullptr)
             {
                 saved = value;
             }
         }
-        ~CacheHome()
+        ~StateHome()
         {
             if (saved)
             {
-                setenv("XDG_CACHE_HOME", saved->c_str(), 1);
+                setenv("XDG_STATE_HOME", saved->c_str(), 1);
             }
             else
             {
-                unsetenv("XDG_CACHE_HOME");
+                unsetenv("XDG_STATE_HOME");
             }
         }
-    } cache_home;
-    REQUIRE(setenv("XDG_CACHE_HOME", (dir.Path() / "cache").c_str(), 1) == 0);
+    } state_home;
+    REQUIRE(setenv("XDG_STATE_HOME", (dir.Path() / "state").c_str(), 1) == 0);
 
     const auto log = dir.Path() / "app.log";
     WriteText(log, "database connection error\n");

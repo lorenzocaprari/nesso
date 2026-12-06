@@ -23,6 +23,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
 #include <utility>
@@ -309,6 +310,41 @@ TEST_CASE("a stamp-validated digest rejects a malformed cache record", "[sha256]
     expect_rehash("hex-short", "1\n1 2 3 4 5 6 7\nabc\n");
     expect_rehash("hex-upper", "1\n1 2 3 4 5 6 7\n" + std::string(64, 'A') + "\n");
     expect_rehash("hex-bad", "1\n1 2 3 4 5 6 7\n" + std::string(63, 'a') + "g\n");
+
+    const auto shared = dir.Path() / "shared";
+    std::filesystem::create_directories(shared);
+    REQUIRE(::chmod(shared.c_str(), 0777) == 0);
+    const auto shared_cache = shared / "digest";
+    {
+        std::ofstream output(shared_cache);
+        REQUIRE(output);
+        output << "1\n1 2 3 4 5 6 7\n" << std::string(64, 'c') << '\n';
+    }
+    const auto ignored = nesso::core::Sha256FileCached(path, shared_cache);
+    REQUIRE(ignored);
+    CHECK(*ignored == *direct);
+
+    const auto victim = dir.Path() / "victim";
+    {
+        std::ofstream output(victim);
+        REQUIRE(output);
+        output << "keep";
+    }
+    const auto private_dir = dir.Path() / "private";
+    std::filesystem::create_directories(private_dir);
+    REQUIRE(::chmod(private_dir.c_str(), 0700) == 0);
+    const auto private_cache = private_dir / "digest";
+    const auto planted = std::filesystem::path{private_cache.string() + "." + std::to_string(::getpid()) + ".tmp"};
+    std::filesystem::create_symlink(victim, planted);
+    const auto exclusive = nesso::core::Sha256FileCached(path, private_cache);
+    REQUIRE(exclusive);
+    CHECK(*exclusive == *direct);
+    {
+        std::ifstream input(victim);
+        std::string kept;
+        REQUIRE(std::getline(input, kept));
+        CHECK(kept == "keep");
+    }
 }
 
 TEST_CASE("search checks the model before a lexical gate and skips it for lexical queries", "[search][integration]")

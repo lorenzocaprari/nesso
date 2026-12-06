@@ -491,13 +491,13 @@ auto OnnxEmbedder::Create(const std::filesystem::path &model_dir, size_t threads
         return std::unexpected(tokenizer.error());
     }
 
-    SessionPolicy policy = MakeSessionPolicy(ModelIsQuantized(model_path), threads, ReadMachine());
-    if (pool == SessionPool::Single)
-    {
-        policy = ForOneQuery(policy);
-    }
     try
     {
+        SessionPolicy policy = MakeSessionPolicy(ModelIsQuantized(model_path), threads, ReadMachine());
+        if (pool == SessionPool::Single)
+        {
+            policy = ForOneQuery(policy);
+        }
         return std::unique_ptr<OnnxEmbedder>(new OnnxEmbedder(std::move(*tokenizer), model_path, policy));
     }
     catch (...)

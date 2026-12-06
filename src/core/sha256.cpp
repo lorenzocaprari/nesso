@@ -6,10 +6,12 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cerrno>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <ios>
@@ -278,40 +280,66 @@ static auto ReadCachedDigest(const std::filesystem::path &cache) -> std::optiona
     return cached;
 }
 
+static auto OwnedAndPrivate(const struct stat &status) -> bool
+{
+    constexpr unsigned shared_write = static_cast<unsigned>(S_IWGRP) | static_cast<unsigned>(S_IWOTH);
+    return status.st_uid == ::geteuid() && (status.st_mode & shared_write) == 0U;
+}
+
+// A missing directory is fine: the writer creates it. An existing directory or
+// cache file that another user owns, or that group or others can write, is not
+// a place to trust or store a digest. A symlink is not a regular cache file.
+static auto DigestStoreTrusted(const std::filesystem::path &cache) -> bool
+{
+    struct stat parent_status{};
+    if (::lstat(cache.parent_path().c_str(), &parent_status) != 0)
+    {
+        return errno == ENOENT;
+    }
+    if (!S_ISDIR(parent_status.st_mode) || !OwnedAndPrivate(parent_status))
+    {
+        return false;
+    }
+    struct stat file_status{};
+    if (::lstat(cache.c_str(), &file_status) != 0)
+    {
+        return errno == ENOENT;
+    }
+    return S_ISREG(file_status.st_mode) && OwnedAndPrivate(file_status);
+}
+
 static void WriteCachedDigest(const std::filesystem::path &cache, const FileDigestStamp &stamp,
                               const Sha256Digest &digest)
 {
     std::error_code error;
     std::filesystem::create_directories(cache.parent_path(), error);
-    if (error)
+    if (error || !DigestStoreTrusted(cache))
     {
         return;
     }
     const auto temporary = std::filesystem::path{cache.string() + "." + std::to_string(::getpid()) + ".tmp"};
+    // Exclusive create so a pre-existing symlink at this name is not followed.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg, hicpp-vararg)
+    const int file_descriptor = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (file_descriptor < 0)
     {
-        std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-        if (!output)
-        {
-            output.close();
-            std::filesystem::remove(temporary, error);
-            return;
-        }
-        output << "1\n"
-               << stamp.device << ' ' << stamp.inode << ' ' << stamp.size << ' ' << stamp.modified_seconds << ' '
-               << stamp.modified_nanoseconds << ' ' << stamp.changed_seconds << ' ' << stamp.changed_nanoseconds << '\n'
-               << HexSha256(digest) << '\n';
-        output.flush();
-        if (!output)
-        {
-            output.close();
-            std::filesystem::remove(temporary, error);
-            return;
-        }
+        return;
+    }
+    const std::string body = "1\n" + std::to_string(stamp.device) + ' ' + std::to_string(stamp.inode) + ' ' +
+                             std::to_string(stamp.size) + ' ' + std::to_string(stamp.modified_seconds) + ' ' +
+                             std::to_string(stamp.modified_nanoseconds) + ' ' + std::to_string(stamp.changed_seconds) +
+                             ' ' + std::to_string(stamp.changed_nanoseconds) + '\n' + HexSha256(digest) + '\n';
+    const auto wrote = ::write(file_descriptor, body.data(), body.size());
+    const int closed = ::close(file_descriptor);
+    if (closed != 0 || wrote < 0 || static_cast<std::size_t>(wrote) != body.size())
+    {
+        static_cast<void>(::unlink(temporary.c_str()));
+        return;
     }
     std::filesystem::rename(temporary, cache, error);
     if (error)
     {
-        std::filesystem::remove(temporary, error);
+        static_cast<void>(::unlink(temporary.c_str()));
     }
 }
 
@@ -357,7 +385,7 @@ auto Sha256File(const std::filesystem::path &path) -> std::expected<Sha256Digest
 auto Sha256FileCached(const std::filesystem::path &path, const std::optional<std::filesystem::path> &cache)
     -> std::expected<Sha256Digest, HashError>
 {
-    if (!cache || cache->empty())
+    if (!cache || cache->empty() || !DigestStoreTrusted(*cache))
     {
         return Sha256File(path);
     }
