@@ -17,7 +17,7 @@
 cat conan/global.conf >> "$(conan config home)/global.conf"
 ```
 
-Conan then tries the original URL first and falls back to the `conan-sources` release of [nesso-vendor](https://github.com/lorenzocaprari/nesso-vendor), checking the sha256 pinned in the recipe. That archive is byte-identical to the original; nesso-vendor's README shows how to rebuild it from Software Heritage.
+Conan then tries the original URL first and falls back to the [`conan-sources`](https://github.com/lorenzocaprari/conan-sources) release of the same name, checking the sha256 pinned in the recipe. That archive is byte-identical to the original; the [conan-sources README](https://github.com/lorenzocaprari/conan-sources) shows how to rebuild it from Software Heritage.
 
 ### Debug (day-to-day develop)
 
@@ -80,7 +80,7 @@ ctest --test-dir build/RelWithDebInfo --output-on-failure -j "$(nproc)" -L funct
 
 ### Clang ASan and UBSan
 
-`conan/profiles/clang-26-asan` compiles and links nesso with Clang 23.1.7 and libstdc++. Dependency package ids match `gcc-26-debug` (`compiler=gcc`, `compiler.version=15`, Debug, ONNX Runtime Release), so `--no-remote` inside the build image reuses that cache. Consumer flags are `-O1 -g`, `-fno-omit-frame-pointer`, `-D_GLIBCXX_ASSERTIONS`, and `-fsanitize=address,undefined,float-divide-by-zero,implicit-conversion,local-bounds` with `-fno-sanitize-recover=all`. The profile does not define `_GLIBCXX_DEBUG`, does not enable `unsigned-integer-overflow` or MemorySanitizer, and does not pass `-Werror`. It is not a build-env image hash input. Clang's `implicit-integer-sign-change` check reports `size_t __prec = -1` in libstdc++ `<format>` (`_M_get_precision`). That function is inlined into the caller, so the profile passes `-fsanitize-ignorelist=conan/sanitizer/libstdcxx-format.ignorelist`. The path is relative to the recipe root. `conanfile.py` rewrites it to an absolute path, because CMake's compiler check runs under `build/<Config>/CMakeFiles/CMakeScratch` and would not find a path relative to `build/<Config>`. The list ignores only that check in the `<format>` and `<string_view>` headers. The same check reports the `size_type`-to-`difference_type` conversion in `_S_compare` when `std::set<std::string_view>` compares keys of different lengths. Other checks, including `implicit-integer-sign-change` in nesso's own files, stay on, so functional tests that print a score run. On a low-RAM host, pass `-c user.nesso:link_jobs=1` on both commands. This profile and `gcc-26-debug` both write `build/Debug`; reconfigure when switching.
+`conan/profiles/clang-26-asan` compiles and links nesso with Clang 23.1.8 and libstdc++. Dependency package ids match `gcc-26-debug` (`compiler=gcc`, `compiler.version=15`, Debug, ONNX Runtime Release), so `--no-remote` inside the build image reuses that cache. Consumer flags are `-O1 -g`, `-fno-omit-frame-pointer`, `-D_GLIBCXX_ASSERTIONS`, and `-fsanitize=address,undefined,float-divide-by-zero,implicit-conversion,local-bounds` with `-fno-sanitize-recover=all`. The profile does not define `_GLIBCXX_DEBUG`, does not enable `unsigned-integer-overflow` or MemorySanitizer, and does not pass `-Werror`. It is not a build-env image hash input. Clang's `implicit-integer-sign-change` check reports `size_t __prec = -1` in libstdc++ `<format>` (`_M_get_precision`). That function is inlined into the caller, so the profile passes `-fsanitize-ignorelist=conan/sanitizer/libstdcxx-format.ignorelist`. The path is relative to the recipe root. `conanfile.py` rewrites it to an absolute path, because CMake's compiler check runs under `build/<Config>/CMakeFiles/CMakeScratch` and would not find a path relative to `build/<Config>`. The list ignores only that check in the `<format>` and `<string_view>` headers. The same check reports the `size_type`-to-`difference_type` conversion in `_S_compare` when `std::set<std::string_view>` compares keys of different lengths. Other checks, including `implicit-integer-sign-change` in nesso's own files, stay on, so functional tests that print a score run. On a low-RAM host, pass `-c user.nesso:link_jobs=1` on both commands. This profile and `gcc-26-debug` both write `build/Debug`; reconfigure when switching.
 
 ```bash
 conan install . -pr:h ./conan/profiles/clang-26-asan -pr:b default \
@@ -95,7 +95,7 @@ ctest --test-dir build/Debug --output-on-failure -j "$(nproc)" -L functional
 
 ### ThreadSanitizer
 
-`conan/profiles/clang-26-tsan` matches `clang-26`: Clang 23.1.7, libstdc++, and `compiler=gcc` so the Release package ids stay the ones baked for `gcc-26`. It adds `-g`, `-fno-omit-frame-pointer`, `-fsanitize=thread`, and `-fno-sanitize-recover=all`. There is no `-flto` and no `-Werror`. The binaries are under `build/Release` (the same directory as `clang-26`).
+`conan/profiles/clang-26-tsan` matches `clang-26`: Clang 23.1.8, libstdc++, and `compiler=gcc` so the Release package ids stay the ones baked for `gcc-26`. It adds `-g`, `-fno-omit-frame-pointer`, `-fsanitize=thread`, and `-fno-sanitize-recover=all`. There is no `-flto` and no `-Werror`. The binaries are under `build/Release` (the same directory as `clang-26`).
 
 `ctest -L tsan` runs `top_k_test`, `scan_threads_test`, and `inference_wave_test`. `session_pool_test` is not in that label: it opens ONNX Runtime sessions, and those threads are not instrumented.
 
