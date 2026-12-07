@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `index` and an embedding `search`, including `nesso mcp` `search`, reuse a stamp-validated SHA-256 of `model.onnx` from `$XDG_STATE_HOME/nesso/model-sha256` (or `$HOME/.local/state/nesso/model-sha256`). The stamp is the file's device, inode, size, mtime, and ctime. A replaced model is hashed again and still fails the corpus identity check. `vocab.txt` is still hashed on every load. A lexical `search` with a BM25 hit does not hash either file. The cache holds the digest and the stamp, not log text, and it is separate from the embedding cache under `$XDG_CACHE_HOME`. A directory another user owns, or that group or others can write, is not used. If it cannot be written, the model is hashed on every load.
 - `search` opens one ONNX session at the intra-op width `--threads` already selects. `index` and `grep` keep the session pool. Scores stay the same for a given intra-op width.
 - The Ubuntu Clang 23 toolchain, `conan/profiles/clang-26`, `conan/profiles/clang-26-asan`, `conan/profiles/clang-26-tsan`, Pipeline `clang-tidy`, and the nightly Clang lanes now require Clang 23.1.7 from apt.llvm.org (`llvm-toolchain-resolute-23`).
+- Rebuild of `nesso-build-env` (Conan backup-sources URL) pulled Clang **23.1.8** from apt.llvm.org. CI asserts, `.devcontainer/Dockerfile`, profiles, and docs now require 23.1.8.
 
 ### Fixed
 
