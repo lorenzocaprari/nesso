@@ -1,6 +1,6 @@
 ---
 status: "proposed"
-date: "2026-12-06"
+date: "2026-12-07"
 decision-makers: Lorenzo Caprari
 ---
 
@@ -46,16 +46,18 @@ How should features outside the core be added so that the core stays small, offl
 Chosen option: "E. Modules by kind", because the two kinds of feature touch determinism differently, and each gets the delivery that fits it. It keeps the core and the release binary as they are, lets a feature be left out at no cost, and needs no stable ABI.
 
 * **Core.** Indexing, templates, ranking, the cache, and determinism, as decided in the ADRs listed above. The core does not depend on any module.
-* **In-process modules** (sources, extractors, embedders). They sit on the search path and can change what is indexed or ranked, so they are compiled in through CMake options, exposed as Conan options in `conanfile.py` the way `tests` and `bench` are, behind small internal interfaces, and statically linked. The official `.deb` and container image ship one default set. Another set comes from building with other options.
-* **Front-end modules** (watch mode, an exporter, later a network server). Each is a separate executable, in the manner of git: `nesso <name>` runs `nesso-<name>` from `PATH`. A front end reaches the core only through the CLI and its versioned JSON contract, or through the local Unix socket of ADR 0024. It is packaged on its own, as an optional package or image tag. The `nesso` binary gains no listener, no port, and no daemon.
+* **In-process modules** (sources, extractors, embedders). They sit on the search path and can change what is indexed or ranked, so they are compiled in through CMake options, exposed as Conan options in `conanfile.py` the way `tests` and `bench` are, behind small internal interfaces, and statically linked. The official `.deb` and container image ship one default set. Another set comes from building with other options. A component registry for those types waits until a second in-process module of one of those kinds exists; until then the options are enough.
+* **Front-end modules** (an exporter, later watch mode or a network server). Each is a separate executable, in the manner of git: `nesso <name>` runs `nesso-<name>` from `PATH` when `<name>` is not a built-in subcommand. A front end reaches the core only through the CLI and its versioned JSON contract. It ships as its own optional package, depending on the same nesso version, so removing it never touches the core. The first work is that dispatch alone, and it lands with the first accepted front end, not before. Signed apt and dnf repositories for the core package and these module packages come later. The `nesso` binary gains no listener, no port, and no daemon.
 * **The CLI is always built.** MCP stays part of the default build and release binary until a module ADR says otherwise.
 * **Versioned output contract.** The JSON and JSON Lines output, with its `schema_version` and the breaking-change rules of [ADR 0009](0009-command-line-contract-and-json-lines.md), is a core guarantee, because MCP agents and exporters depend on it. A front end must not need anything the contract does not carry.
-* **Hard rule.** A module must not change core results. With a module installed or not, running or not, the same input, binary, and model give the same stdout and exit status as the plain CLI. ADR 0024 proposes the same rule for watch mode. A module that cannot guarantee this falls back to the plain path, or it is not added.
+* **Hard rule.** A module must not change core results. With a module installed or not, running or not, the same input, binary, and model give the same stdout and exit status as the plain CLI. A module that cannot guarantee this falls back to the plain path, or it is not added.
 * **Audiences.** One core and a thin layer for each: the CLI for a person, MCP for an agent, and for observability an opt-in exporter that pushes template groups and hits, as NDJSON, into stacks such as Grafana or Loki. nesso does not serve an API for them to query.
 * **Scale.** Scale means one machine handling a large bundle: streaming indexing ([ADR 0004](0004-streaming-batch-pipeline.md)), bounded memory, and a fast cold start. It does not mean a cluster. The core must still not rule out scale-out. The corpus stays written once and read-only ([ADR 0010](0010-corpus-format-v3.md); the reader maps it with `PROT_READ` and `MAP_PRIVATE` in `src/platform/file.cpp`), and index data stays in immutable pieces that can be merged. This is a constraint on the core, not a plan.
-* **Deferred until a user asks.** A network server, an OpenSearch-compatible read API, and clustering are deferred until a user asks for one. They have no ADR and no code. The default build has no daemon, no listener, and no port. Deferred means not decided here, not banned.
-* **Runtime plugins.** Option C is deferred. The trigger is third parties who want to ship in-process extractors or embedders. Until then there is no stable C++ ABI to promise.
-* **One ADR per module.** Each module gets its own ADR. Modules land in order of evidence, measured need or user demand. A module ADR states its cost, how it keeps the hard rule, how it is built and packaged, and how it is checked. ADR 0024 is the first. A front end that needs a socket may need an exception to `packaging/scripts/check-network-free`, as ADR 0024 proposes; that exception belongs in its ADR.
+* **Watch mode.** Deferred until the index is stored as an immutable memory-mapped structure, which a later ADR will decide. ADR 0024 in [#432](https://github.com/lorenzocaprari/nesso/pull/432) keeps the earlier proposal and will be revised then.
+* **Remote logs.** Recipes may use the system's `ssh`, so the user's keys, config, and jump hosts keep working. A front end that runs `ssh` itself is built only if users ask. The core does not take on an SSH library or an `ssh://` source.
+* **Deferred until a user asks.** A network server, an HTTP API, an OpenSearch-compatible read API, and clustering are deferred until a user asks for one. They have no ADR and no code. The default build has no daemon, no listener, and no port. Deferred means not decided here, not banned.
+* **Runtime plugins.** Option C is deferred. If it is ever built, plugins are signed and pinned to the core version. The trigger is third parties who want to ship in-process extractors or embedders. Until then there is no stable C++ ABI to promise.
+* **One ADR per module.** Each module gets its own ADR. Modules land in order of evidence, measured need or user demand. A module ADR states its cost, how it keeps the hard rule, how it is built and packaged, and how it is checked. A front end that needs a socket may need an exception to `packaging/scripts/check-network-free`; that exception belongs in its ADR.
 
 ### Consequences
 
@@ -66,7 +68,7 @@ Chosen option: "E. Modules by kind", because the two kinds of feature touch dete
 * Good, because most of the in-process split already exists as static libraries and the `Embedder` interface.
 * Bad, because each interface, option, and package is upkeep, and the CI matrix grows with every module, for one maintainer.
 * Bad, because a user who wants an in-process module the release does not include must build from source.
-* Bad, because `nesso <name>` dispatch and the module options do not exist yet, so each module ADR must also say how it is built and found.
+* Bad, because `nesso <name>` dispatch does not exist yet, so it has to land with the first accepted front end, and each module ADR still has to say how that module is built and packaged.
 * Neutral, because MCP stays always built until a module ADR turns it into an option.
 
 ### Confirmation
@@ -118,4 +120,4 @@ Each module ADR defines its own check in addition to these.
 
 ## More Information
 
-Watch mode, the first module ADR, is ADR 0024 in [#432](https://github.com/lorenzocaprari/nesso/pull/432), status proposed. Revisit option C when third parties want to ship in-process extractors or embedders and the ABI and signing costs can be met.
+Watch mode waits for an immutable memory-mapped index. The earlier proposal is ADR 0024 in [#432](https://github.com/lorenzocaprari/nesso/pull/432), status proposed, and will be revised then. Revisit option C when third parties want to ship in-process extractors or embedders; if plugins are built, they are signed and pinned to the core version.
