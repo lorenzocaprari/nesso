@@ -18,7 +18,7 @@ What exists today:
 * `nesso_mcp` is its own library, but `nesso_cli` links it unconditionally, so MCP is always built.
 * `src/embed/include/embed/embedder.hpp` declares an abstract `Embedder` class with `identity()`, `embed()`, and `EmbedBatch()`.
 * The only CMake options are `NESSO_WERROR`, `NESSO_BUILD_TESTS`, and `NESSO_BUILD_BENCH`. `conanfile.py` exposes `tests` and `bench` as Conan options and copies them into the last two. No module option exists.
-* `grep` and `search` print JSON Lines with a `schema_version` key, and [ADR 0009](0009-command-line-contract-and-json-lines.md) lists what counts as a breaking change.
+* `grep` and `search` print JSON Lines with a `schema_version` key only when invoked with `--json`; without it they print text. [ADR 0009](0009-command-line-contract-and-json-lines.md) lists what counts as a breaking change.
 * The CLI registers `grep`, `index`, `search`, and `mcp` (`src/cli/cli_parser.cpp`). It does not look for other `nesso-<name>` programs.
 * `docs/usage.md` says that `nesso mcp` has no daemon, no port, and no network listener.
 
@@ -27,7 +27,7 @@ How should features outside the core be added so that the core stays small, offl
 ## Decision Drivers
 
 * The same input, binary, and model give the same stdout and exit status ([ADR 0003](0003-byte-identical-determinism.md), [ADR 0009](0009-command-line-contract-and-json-lines.md)).
-* The default build opens no connection on its own ([ADR 0005](0005-offline-local-data.md)); `packaging/scripts/check-network-free` fails the release build otherwise.
+* The default build opens no connection on its own ([ADR 0005](0005-offline-local-data.md)). `packaging/scripts/check-network-free` is the release check for that: it inspects linked libraries, symbols, and strings, and fails the release build if it finds a denied one. It does not detect a connection opened through a raw `syscall`.
 * The release is one `nesso` binary with ONNX Runtime, zlib, libarchive, and xz linked statically (`conanfile.py`), checked by `scripts/check-abi-baseline` and `packaging/scripts/check-network-free` ([ADR 0008](0008-glibc-2-34-release-baseline.md)).
 * The code is C++26 (`CMakeLists.txt`) and is built with GCC and Clang ([ADR 0006](0006-supported-platforms-and-toolchains.md)), so a promise of a stable C++ ABI would be a promise across both.
 * One maintainer keeps the code, the CI, and the releases.
@@ -46,11 +46,11 @@ How should features outside the core be added so that the core stays small, offl
 Chosen option: "E. Modules by kind", because the two kinds of feature touch determinism differently, and each gets the delivery that fits it. It keeps the core and the release binary as they are, lets a feature be left out at no cost, and needs no stable ABI.
 
 * **Core.** Indexing, templates, ranking, the cache, and determinism, as decided in the ADRs listed above. The core does not depend on any module.
-* **In-process modules** (sources, extractors, embedders). They sit on the search path and can change what is indexed or ranked, so they are compiled in through CMake options, exposed as Conan options in `conanfile.py` the way `tests` and `bench` are, behind small internal interfaces, and statically linked. The official `.deb` and container image ship one default set. Another set comes from building with other options. A component registry for those types waits until a second in-process module of one of those kinds exists; until then the options are enough.
+* **In-process modules** (sources, extractors, embedders). They sit on the search path, so they are compiled in through CMake options, exposed as Conan options in `conanfile.py` the way `tests` and `bench` are, behind small internal interfaces, and statically linked. The official `.deb` and container image ship one default set. Another set comes from building with other options. A component registry for those types waits until a second in-process module of one of those kinds exists; until then the options are enough.
 * **Front-end modules** (an exporter, later watch mode or a network server). Each is a separate executable, in the manner of git: `nesso <name>` runs `nesso-<name>` from `PATH` when `<name>` is not a built-in subcommand. A front end reaches the core only through the CLI and its versioned JSON contract. It ships as its own optional package, depending on the same nesso version, so removing it never touches the core. The first work is that dispatch alone, and it lands with the first accepted front end, not before. Signed apt and dnf repositories for the core package and these module packages come later. The `nesso` binary gains no listener, no port, and no daemon.
 * **The CLI is always built.** MCP stays part of the default build and release binary until a module ADR says otherwise.
-* **Versioned output contract.** The JSON and JSON Lines output, with its `schema_version` and the breaking-change rules of [ADR 0009](0009-command-line-contract-and-json-lines.md), is a core guarantee, because MCP agents and exporters depend on it. A front end must not need anything the contract does not carry.
-* **Hard rule.** A module must not change core results. With a module installed or not, running or not, the same input, binary, and model give the same stdout and exit status as the plain CLI. A module that cannot guarantee this falls back to the plain path, or it is not added.
+* **Versioned output contract.** The JSON and JSON Lines output from `--json`, with its `schema_version` and the breaking-change rules of [ADR 0009](0009-command-line-contract-and-json-lines.md), is a core guarantee, because MCP agents and exporters depend on it. A front end must not need anything the contract does not carry.
+* **Hard rule.** A module must not change core results. With a front end installed or not, running or not, the same input, binary, and model give the same stdout and exit status as the plain CLI. With an extra in-process module compiled in or not, the same holds for every input the default build already accepts; inputs only that module accepts are outside the comparison. An in-process module may extend what can be indexed or ranked, but it must not change results on the default path. A module that cannot guarantee this falls back to the plain path, or it is not added.
 * **Audiences.** One core and a thin layer for each: the CLI for a person, MCP for an agent, and for observability an opt-in exporter that pushes template groups and hits, as NDJSON, into stacks such as Grafana or Loki. nesso does not serve an API for them to query.
 * **Scale.** Scale means one machine handling a large bundle: streaming indexing ([ADR 0004](0004-streaming-batch-pipeline.md)), bounded memory, and a fast cold start. It does not mean a cluster. The core must still not rule out scale-out. The corpus stays written once and read-only ([ADR 0010](0010-corpus-format-v3.md); the reader maps it with `PROT_READ` and `MAP_PRIVATE` in `src/platform/file.cpp`), and index data stays in immutable pieces that can be merged. This is a constraint on the core, not a plan.
 * **Watch mode.** Deferred until the index is stored as an immutable memory-mapped structure, which a later ADR will decide. ADR 0024 in [#432](https://github.com/lorenzocaprari/nesso/pull/432) keeps the earlier proposal and will be revised then.
@@ -76,7 +76,7 @@ Chosen option: "E. Modules by kind", because the two kinds of feature touch dete
 These checks are what a module ADR must provide or extend. Only the determinism gate and the network-free check exist today.
 
 * The determinism gate (`scripts/check-determinism`) passes on the default build and on each module build.
-* A functional test per module runs the same input with the module on and off and compares stdout and exit status. None exists yet.
+* A functional test per module runs the same input with the module on and off and compares stdout and exit status, for inputs both builds accept. None exists yet.
 * The CI build matrix covers the default build and each in-process module build. Today it covers no module option, because none exists.
 * `packaging/scripts/check-network-free` passes on the default release binary, with any exception named in the module ADR that needs it.
 * A front end uses only the documented CLI and JSON contract, and a change to that contract follows ADR 0009.
