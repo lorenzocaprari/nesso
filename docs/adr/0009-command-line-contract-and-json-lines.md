@@ -126,12 +126,20 @@ The experimental `overview` tool of `nesso mcp` returns one compact object inste
 
 The experimental MCP tools get a shorter tool list and compact text rows. [ADR 0022](0022-slim-the-mcp-tool-surface.md) records why. The command line does not change: its text and `--json` rows, flags, and exit codes are byte for byte what they were.
 
-* **Text rows.** A `grep` or `search` call returns one text block: a header line `== <source>` before the first row and whenever the source changes, then `<line>:<text>` rows in rank order, with ` x<N>` when `group` is true and the group has N > 1 lines. A control character, U+2028, or U+2029 in a row becomes a space and invalid UTF-8 becomes U+FFFD, so a row is one line. Text rows carry no rank, score, `kind`, `trace_id`, or `span_id`. The **Rows** item of the 2026-12-01 amendment now holds only with `format: json`.
+* **Text rows.** A `grep` or `search` call returns one text block: a header line `== <source>` before the first row and whenever the source changes, then `<line>:<score>:<text>` rows in rank order, with ` x<N>` when `group` is true and the group has N > 1 lines. `<score>` is the `score` of the same `--json` row at two decimals, rounded half away from zero, and a hybrid block whose best score is under 5.00 ends with a `Weak matches:` line; both come from the amendment of 2026-12-04 in [ADR 0022](0022-slim-the-mcp-tool-surface.md). A control character, U+2028, or U+2029 in a row becomes a space and invalid UTF-8 becomes U+FFFD, so a row is one line. Text rows carry no rank, `kind`, `trace_id`, or `span_id`. The **Rows** item of the 2026-12-01 amendment now holds only with `format: json`.
 * **Format.** `grep` and `search` take `format`: `text` (default) or `json`. `json` returns one block per row, each exactly a line of `--json`, with `schema_version` 2. `overview` does not take it.
 * **Dropped arguments.** No tool takes `trace`, `reveal_values`, `host`, `level`, or `service`. A call that passes one gets `unknown argument: <key>`, as for any key a tool does not list. The `host`, `level`, and `service` of the overview amendment above, and its `Filters kept 0 of N lines.` result, no longer apply.
 * **Overview rows.** The rows of the `overview` object drop `kind`. A `source` key after `types` names the source when every ranked row has the same one, and then no row carries it; otherwise each row has its own `source` after `last_seen`. `schema_version` stays 2 and `record` stays `overview`.
-* **Tool list.** No `title`, no `additionalProperties`, and no `minimum`, `maximum`, or `minItems`: the server still checks each value and names the problem in its error result. The `name`, `description`, and `inputSchema` of the three tools are at most 2,500 bytes of compact JSON together, and a test keeps that budget.
-* **Under revision.** The amendment of 2026-12-04 in ADR 0022 proposes a score on each text row, a low-confidence footer, and a budget of 2,700 bytes. This section is updated when that code lands.
+* **Tool list.** No `title`, no `additionalProperties`, and no `minimum`, `maximum`, or `minItems`: the server still checks each value and names the problem in its error result. The `name`, `description`, and `inputSchema` of the three tools are at most 2,700 bytes of compact JSON together, and a test keeps that budget. The budget was 2,500 bytes until the amendment of 2026-12-04 in ADR 0022 added the score to the descriptions.
+
+## Amendment 2026-12-05 (embedding cache)
+
+`grep` and `index` take `--cache` and `--cache-max-bytes N`, with the environment variables `NESSO_CACHE` (`1` turns the cache on; empty or unset leaves it off) and `NESSO_CACHE_MAX_BYTES`. [ADR 0020](0020-local-corpus-and-embedding-cache.md) records the cache.
+
+* **Additive.** Both flags are new and off by default. Stdout, `--json` rows, and exit codes are the same with and without the cache; only what the command writes under the user's cache directory changes.
+* **Usage errors.** A `NESSO_CACHE` other than `1` or empty, or a cap that is not a positive integer, exits 2, like a bad `NESSO_THREADS`. A flag wins over its variable.
+* **Cache trouble.** A cache that cannot be used is one warning line on stderr and never changes stdout or the exit code. Its wording is not part of this contract.
+* **Other commands.** `search` and `overview` do not take the flags. `nesso mcp` does not take them and ignores both variables, so its tools stay read-only and their `readOnlyHint` is unchanged.
 
 ## Pros and Cons of the Options
 
@@ -149,3 +157,7 @@ The experimental MCP tools get a shorter tool list and compact text rows. [ADR 0
 
 * Good, because there is no second printer.
 * Bad, because the score and the text share a line, and the text can contain `: `.
+
+## Amendment 2026-12-06
+
+An embedding `search`, including from `nesso mcp`, may write the stamp-validated SHA-256 of `model.onnx` under `$XDG_STATE_HOME/nesso/model-sha256` (or `~/.local/state/nesso/model-sha256`). That file is the digest and the stamp, not log text, and it is not the embedding cache. `nesso mcp` still takes no `--cache` and ignores `NESSO_CACHE`. A directory another user owns, or that group or others can write, is not used. See [ADR 0005](0005-offline-local-data.md).

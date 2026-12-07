@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <catch2/catch_all.hpp>
+#include <parser/gzip_path.hpp>
 #include <parser/gzip_reader.hpp>
 #include <parser/input_walk.hpp>
 #include <parser/log_chunker.hpp>

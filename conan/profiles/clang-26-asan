@@ -22,11 +22,13 @@
 # -Werror is not set here.
 #
 # implicit-integer-sign-change in libstdc++ <format> (_M_get_precision stores
-# size_t(-1) for "no precision") is ignored. The check is inlined into the
-# caller, so the ignorelist matches the <format> header rather than the
-# function name. The path is relative to the recipe root. conanfile.py
-# rewrites it to an absolute path: CMake's compiler check does not run in
-# build/<Config>. See conan/sanitizer/libstdcxx-format.ignorelist.
+# size_t(-1) for "no precision") and <string_view> (_S_compare converts a
+# size_type length difference to difference_type) is ignored. Those checks
+# are inlined into the caller, so the ignorelist matches the <format> and
+# <string_view> headers rather than the function name. The path is relative
+# to the recipe root. conanfile.py rewrites it to an absolute path: CMake's
+# compiler check does not run in build/<Config>. See
+# conan/sanitizer/libstdcxx-format.ignorelist.
 
 [settings]
 os=Linux

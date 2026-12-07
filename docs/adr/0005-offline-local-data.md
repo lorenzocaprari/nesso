@@ -27,8 +27,10 @@ download is allowed if one is added later.
 ### Consequences
 
 * Good, because a run reads local files and writes stdout, stderr,
-  and, for `index`, the corpus file. `NESSO_TRACE=1` prints timings
-  on stderr. That output is not transmitted.
+  and, for `index`, the corpus file. `index` and an embedding `search`
+  may also write a stamp-validated SHA-256 of `model.onnx` under the
+  cache home; that file is the digest and the file stamp, not log text.
+  `NESSO_TRACE=1` prints timings on stderr. That output is not transmitted.
 * Good, because a machine that already has `model.onnx` and
   `vocab.txt` can run with no network. The `.deb` and the runtime
   image ship both files in `/usr/share/nesso`.
@@ -42,6 +44,10 @@ download is allowed if one is added later.
   which fails the release build on a denied `NEEDED` library, an unallowed
   networking libc import, or a statically linked curl or OpenSSL symbol or
   version string.
+
+## Amendment 2026-12-05 (embedding cache)
+
+The first consequence above reads: "a run reads local files and writes stdout, stderr, and, for `index`, the corpus file." That stays true for every run that does not ask for more. [ADR 0020](0020-local-corpus-and-embedding-cache.md) adds one opt-in exception: `grep --cache`, `index --cache`, or `NESSO_CACHE=1` may also write the embedding cache under the user's cache directory (`$XDG_CACHE_HOME/nesso`, else `~/.cache/nesso`). It holds message hashes and vectors derived from the logs, not the lines, stays on the machine, and is never transmitted. Lines read from stdin are not written to it. `nesso mcp` does not write it. The offline decision is unchanged.
 
 ## More Information
 
@@ -61,3 +67,10 @@ commit
 `scripts/fetch-model`, `packaging/Dockerfile.runtime`,
 `.clusterfuzzlite/build.sh`, `SECURITY.md`,
 `test/functional/features/errors.feature`.
+
+Amended 2026-12-05: `index` and an embedding `search` write a stamp-validated
+SHA-256 of `model.onnx` under `$XDG_STATE_HOME/nesso/model-sha256`, or
+`$HOME/.local/state/nesso/model-sha256` when `XDG_STATE_HOME` is unset. That
+directory is not the embedding cache. A lexical `search` with a BM25 hit does
+not write it. The file is not log text. If it cannot be written, the model is
+hashed on every load. See [docs/usage.md](../usage.md).

@@ -5,6 +5,7 @@
 #define NESSO_MODEL_PATHS_HPP
 
 #include <filesystem>
+#include <optional>
 #include <vector>
 
 namespace nesso
@@ -32,6 +33,12 @@ struct ModelDirLookup
 /// NESSO_MODEL_DIR, cwd/models (if complete), $XDG_DATA_HOME/nesso, then
 /// packagedDir.
 [[nodiscard]] auto ResolveDefaultModelDir(const ModelDirLookup &lookup = {}) -> std::filesystem::path;
+
+/// File that may hold a stamp-validated SHA-256 of `model_path`. The directory
+/// is `$XDG_STATE_HOME/nesso/model-sha256`, or `~/.local/state/nesso/model-sha256`.
+/// Empty when neither variable can name a home directory. The file is not created.
+[[nodiscard]] auto ModelDigestCachePath(const std::filesystem::path &model_path)
+    -> std::optional<std::filesystem::path>;
 
 } // namespace nesso
 

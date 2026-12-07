@@ -110,16 +110,7 @@ static void RenderStaleSources(const std::vector<StaleSource> &sources)
 {
     for (const StaleSource &source : sources)
     {
-        std::string_view status = "changed since indexing";
-        if (source.unreadable)
-        {
-            status = "could not be read";
-        }
-        else if (source.missing)
-        {
-            status = "is missing";
-        }
-        std::println(std::cerr, "Warning: source '{}' {}.", source.path, status);
+        std::println(std::cerr, "{}", FormatStaleSource(source));
     }
 }
 

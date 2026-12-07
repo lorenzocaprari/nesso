@@ -6,11 +6,13 @@
 
 #include <core/corpus_index.hpp>
 #include <cstddef>
+#include <parser/gzip_path.hpp>
 #include <platform/assert.hpp>
 #include <platform/file.hpp>
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <expected>
@@ -20,6 +22,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -332,6 +335,46 @@ static auto LoadMappedSources(std::span<const std::byte> bytes, const Layout &la
     return {};
 }
 
+// True when `path` is a file with the size and time `source` recorded.
+static auto MatchesRecord(const std::filesystem::path &path, const SourceInfo &source) -> bool
+{
+    std::error_code error;
+    const std::uint64_t size = std::filesystem::file_size(path, error);
+    if (error || size != source.size)
+    {
+        return false;
+    }
+    const auto modified = std::filesystem::last_write_time(path, error);
+    return !error && std::chrono::duration_cast<std::chrono::nanoseconds>(modified.time_since_epoch()).count() ==
+                         source.modified_time;
+}
+
+// Stdin and archive members are never read again, so they keep their path.
+static void LocateSources(std::vector<SourceInfo> &sources, const std::filesystem::path &directory)
+{
+    for (SourceInfo &source : sources)
+    {
+        source.location = source.path;
+        const bool readable = !source.stored_only || nesso::parser::IsGzipPath(source.location);
+        if (!readable || directory.empty() || source.location.is_absolute())
+        {
+            continue;
+        }
+        std::filesystem::path beside = directory / source.location;
+        // Readable gzip sources are stored_only and not tracked, but they still
+        // have a recorded size and time, so the same preference applies to them.
+        if (MatchesRecord(source.location, source) && !MatchesRecord(beside, source))
+        {
+            continue;
+        }
+        std::error_code error;
+        if (std::filesystem::is_regular_file(beside, error))
+        {
+            source.location = std::move(beside);
+        }
+    }
+}
+
 static auto LoadMappedDistinctTexts(std::span<const std::byte> bytes, const Layout &layout,
                                     std::vector<std::string_view> &texts) -> std::expected<void, EngineError>
 {
@@ -552,6 +595,7 @@ auto MapCorpusFile(const std::filesystem::path &path) -> std::expected<MappedCor
     {
         return fail(sources.error());
     }
+    LocateSources(impl->sources, path.parent_path());
     if (const auto texts = LoadMappedDistinctTexts(bytes, layout, impl->texts); !texts)
     {
         return fail(texts.error());

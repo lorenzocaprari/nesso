@@ -126,19 +126,6 @@ static auto HandleInflateStatus(z_stream &stream, int status, std::size_t produc
     return std::unexpected(GzipError::Corrupt);
 }
 
-auto IsGzipPath(const std::filesystem::path &path) -> bool
-{
-    std::string extension = path.extension().string();
-    for (char &character : extension)
-    {
-        if (character >= 'A' && character <= 'Z')
-        {
-            character = static_cast<char>(character - 'A' + 'a');
-        }
-    }
-    return extension == ".gz";
-}
-
 // `pull` fills `dest` with the next compressed bytes. `End` is a clean EOF.
 // `Error` is a read failure.
 template <typename Pull> static auto InflateGzip(Pull pull) -> std::expected<std::string, GzipError>

@@ -1,5 +1,6 @@
 #!/bin/bash -eu
-# Parser, tokenizer, archive reader, corpus reader, and MCP protocol layer. A full `conan install`
+# Parser, tokenizer, archive reader, corpus reader, embedding cache segment
+# parser, and MCP protocol layer. A full `conan install`
 # also builds onnxruntime (boost, protobuf, eigen, ...) and the project
 # CMakeLists requires CMake >= 4.2 while base-builder ships 3.29.
 # nlohmann_json 3.11.3 is header-only and is the only dependency the tokenizer
@@ -136,11 +137,13 @@ flags="${CXXFLAGS:-} -std=c++26 -DNESSO_LIBFUZZER -U_LIBCPP_HARDENING_MODE -D_LI
   "${archive_link[@]}" \
   -o "${OUT}/nesso_fuzz_archive_source"
 
-# Corpus reader only. The writer, parser, and ONNX embedder stay out of this
-# binary. Checksum fixup lives in the harness; MapCorpusFile still verifies it.
+# Corpus reader only. The writer, parser sources, and ONNX embedder stay out of
+# this binary; only the header-only parser/gzip_path.hpp is on the include path,
+# so no zlib. Checksum fixup lives in the harness; MapCorpusFile still verifies it.
 "${CXX}" ${flags} \
   -I"${root}/src/core/include" \
   -I"${root}/src/core" \
+  -I"${root}/src/parser/include" \
   -I"${root}/src/platform/include" \
   "${root}/src/platform/assert.cpp" \
   "${root}/src/platform/file.cpp" \
@@ -153,6 +156,17 @@ flags="${CXXFLAGS:-} -std=c++26 -DNESSO_LIBFUZZER -U_LIBCPP_HARDENING_MODE -D_LI
   "${root}/test/fuzz/fuzz_corpus.cpp" \
   ${LIB_FUZZING_ENGINE} \
   -o "${OUT}/nesso_fuzz_corpus"
+
+# Embedding cache segment parser. It needs only SHA-256 and the file mapping.
+"${CXX}" ${flags} \
+  -I"${root}/src/core/include" \
+  -I"${root}/src/platform/include" \
+  "${root}/src/platform/file.cpp" \
+  "${root}/src/core/sha256.cpp" \
+  "${root}/src/core/embedding_cache.cpp" \
+  "${root}/test/fuzz/fuzz_cache_segment.cpp" \
+  ${LIB_FUZZING_ENGINE} \
+  -o "${OUT}/nesso_fuzz_cache_segment"
 
 # MCP protocol layer and stdio loop, with a stub tool host. Only nlohmann_json
 # (the header set up above) is needed: no model, no ONNX Runtime.
@@ -187,6 +201,17 @@ with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as archive:
 PY
 
 python3 - "${root}/test/fuzz/seeds/corpus" "${OUT}/nesso_fuzz_corpus_seed_corpus.zip" <<'PY'
+import sys
+import zipfile
+from pathlib import Path
+
+src, dest = Path(sys.argv[1]), Path(sys.argv[2])
+with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+    for path in sorted(item for item in src.iterdir() if item.is_file()):
+        archive.write(path, arcname=path.name)
+PY
+
+python3 - "${root}/test/fuzz/seeds/cache_segment" "${OUT}/nesso_fuzz_cache_segment_seed_corpus.zip" <<'PY'
 import sys
 import zipfile
 from pathlib import Path

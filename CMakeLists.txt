@@ -53,6 +53,19 @@ if(NESSO_VERSION)
   endif()
 endif()
 
+# The embedding cache namespace (ADR 0020) holds the version and this digest of
+# src/. Every configure computes it, with or without the Conan toolchain. An
+# empty digest keeps the cache off.
+include(cmake/nesso_source_digest.cmake)
+nesso_source_digest("${CMAKE_SOURCE_DIR}" NESSO_SOURCE_DIGEST)
+if(NOT NESSO_SOURCE_DIGEST)
+  message(STATUS "No digest of src/: the embedding cache stays off")
+endif()
+set(NESSO_IDENTITY_VERSION "0.0.0")
+if(NESSO_BUILD_VERSION)
+  set(NESSO_IDENTITY_VERSION "${NESSO_BUILD_VERSION}")
+endif()
+
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # CXX_EXTENSIONS does not propagate through an INTERFACE library, so a target

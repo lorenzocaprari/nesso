@@ -8,7 +8,7 @@
 
 #include <core/corpus_index.hpp>
 #include <core/lexical_terms.hpp>
-#include <parser/gzip_reader.hpp>
+#include <parser/gzip_path.hpp>
 #include <parser/log_chunker.hpp>
 
 #include <algorithm>
@@ -76,7 +76,7 @@ using VerifiedIds = std::map<size_t, LineIds>;
 
 static auto SourceIsCurrent(const nesso::core::SourceInfo &source) -> bool
 {
-    const auto now = nesso::core::SourceInfoFor(source.path, source.json_field);
+    const auto now = nesso::core::SourceInfoFor(source.location, source.json_field);
     return now && SameSource(source, *now);
 }
 
@@ -96,13 +96,13 @@ static auto IsIndexedRecord(const nesso::core::CorpusLine &line, const nesso::pa
 auto ForEachSourceRecord(const nesso::core::MappedCorpus &corpus, const nesso::core::SourceInfo &source,
                          const std::map<RecordKey, size_t> &wanted, const RecordVisit &visit) -> bool
 {
-    if (source.path == "-" || (!source.tracked && !nesso::parser::IsGzipPath(source.path)) ||
+    if (source.path == "-" || (!source.tracked && !nesso::parser::IsGzipPath(source.location)) ||
         (source.tracked && !SourceIsCurrent(source)))
     {
         return false;
     }
     const auto read = nesso::parser::Chunker::ForEachRecord(
-        source.path, MAX_LINE_LENGTH, nullptr, source.json_field,
+        source.location, MAX_LINE_LENGTH, nullptr, source.json_field,
         [&](const nesso::parser::ParsedChunk &chunk) -> void
         {
             const auto match = wanted.find({chunk.line_number, chunk.array_element});
