@@ -1,6 +1,6 @@
 ---
-status: "proposed"
-date: "2026-12-05"
+status: "deferred"
+date: "2026-12-07"
 decision-makers: Lorenzo Caprari
 ---
 
@@ -10,11 +10,11 @@ decision-makers: Lorenzo Caprari
 
 Every nesso command is a fresh process. `grep` and `index` read their input, embed what is new, rank, print and exit. `nesso mcp` is one process per client, started over stdio: it takes no query and no files, and the model loads on the first `grep` or `search` call (`docs/usage.md`). `overview` never loads it. Nothing a process computes survives it, except what [ADR 0020](0020-local-corpus-and-embedding-cache.md) lets `grep` and `index` keep on disk when the user opts in.
 
-The cost of that shows up in latency. A profile of `main` at `c3de88b` on the 100,000-line needle input, one semantic query, took 383 ms in total. Reading the corpus took 122 ms (the file is already mapped; the time is decoding and copying), loading the two ONNX Runtime sessions 133 ms, and a software SHA-256 of `model.onnx` 94 ms. Embedding the query took 2.3 ms and ranking 22 ms. The open [#430](https://github.com/lorenzocaprari/nesso/pull/430) removes the model hash from a run and skips the model for a lexical query with a hit. It measures a warm semantic search at about 72 ms and a lexical one at about 7 ms. What remains is process start, the model load and the corpus read, and a process that exits cannot avoid them. [ADR 0023](0023-retrieve-by-template-and-gate-ranking-changes.md) records a keyword-index server answering a warm query in 1.3 ms. That server keeps its index in memory between queries. The gap is that nesso has nothing resident, not that a nesso query is expensive to rank.
+The cost of that shows up in latency. On a 100,000-line input, loading the corpus and index dominates warm query time; process start and loading the model add to that floor. Ranking and embedding the query are small by comparison. [#434](https://github.com/lorenzocaprari/nesso/pull/434) already skips the per-run model hash and skips the model for a lexical query with a hit, but a process that exits still pays to start, to load the model when it is needed, and to read the corpus. [ADR 0023](0023-retrieve-by-template-and-gate-ranking-changes.md) records a keyword-index server answering a warm query in 1.3 ms by keeping its index in memory between queries. The gap is that nesso has nothing resident, not that a nesso query is expensive to rank.
 
 A resident process raises a second question: what should it hold? A model alone saves the model load. It saves nothing on the corpus read, because `grep` still parses the files on every call. A process that also keeps the parsed, deduplicated, embedded lines of the files a user cares about must find out when those files change. That is a watch.
 
-Facts in this repository that bound the design, checked against `origin/main` at `6c8c5b3` and the open cache pull request [#426](https://github.com/lorenzocaprari/nesso/pull/426):
+Facts in this repository that bound the first-version design, checked against `main` after the cache ([#426](https://github.com/lorenzocaprari/nesso/pull/426)) and the lexical and model-hash work ([#434](https://github.com/lorenzocaprari/nesso/pull/434)) landed:
 
 * **The release binary may not open a socket.** `packaging/scripts/check-network-free` fails the release build on an undefined dynamic symbol from `socket`, `socketpair`, `bind`, `listen`, `accept`, `accept4`, `connect`, `sendto`, `sendmsg`, `recvfrom`, `recvmsg`, or the name-resolution calls, and its allow list (`check-network-free.allow`) is empty. A Unix-socket server and its client both need `socket` and `connect`, and the server needs `bind`, `listen` and `accept4`. This decision cannot be implemented without changing that check, and the change has to keep the rest of it.
 * **The documentation promises no listener.** `docs/usage.md` says of `nesso mcp` that there is "no daemon, no port, no network listener", and that nesso "talks only over the stdin and stdout of the client that started it". [ADR 0005](0005-offline-local-data.md) says the process does not open a connection on its own.
@@ -25,7 +25,7 @@ Facts in this repository that bound the design, checked against `origin/main` at
 * **Sessions are costly to keep.** [ADR 0014](0014-int8-session-and-thread-policy.md) measured four single-thread int8 sessions holding 2,189,332,480 bytes on a 100,000-line index on a 4-vCPU host, and records the layouts that shrink the arena. Output is byte-identical for any `--threads` value ([ADR 0003](0003-byte-identical-determinism.md)), so a smaller budget for a long-lived process changes speed and memory, not results.
 * **A directory is walked recursively at read time.** `ExpandInputs` replaces a directory by the regular files under it, sorted by byte order of the path, does not enter directory symlinks, and keeps a file symlink passed as an argument (`src/parser/input_walk.cpp`). A live index has to answer for the same file set.
 * **The package ships no service.** The `.deb` installs `/usr/bin/nesso`, the two model files, and the copyright and notice files (`packaging/scripts/package-deb`). There is no unit file and no maintainer script.
-* **The cache is opt-in and a run still parses.** Under ADR 0020, `grep` and `index` write the embedding cache only with `--cache` or `NESSO_CACHE=1`. `nesso mcp` never uses it. A cache hit skips inference, and "every run still reads, parses, and ranks its input" (the usage text in #426). Persisting a per-source corpus, which would also skip parsing, is ADR 0020's option A2 and waits for a measurement.
+* **The cache is opt-in and a run still parses.** Under ADR 0020, `grep` and `index` write the embedding cache only with `--cache` or `NESSO_CACHE=1`. `nesso mcp` never uses it. A cache hit skips inference, and every run still reads, parses, and ranks its input ([docs/usage.md](../usage.md)). Persisting a per-source corpus, which would also skip parsing, is ADR 0020's option A2 and waits for a measurement.
 
 How can nesso answer a query without paying for process start, the model load and a corpus read, without becoming a service, and with the answer a cold run would give?
 
@@ -60,7 +60,7 @@ Nesso is a log-specific local tool. It collapses lines into templates, deduplica
 **A. Shape**
 
 * A0. Nothing: a user runs `grep` and `search` as today.
-* A1. Reduce the cost inside the process only: what #430 does, and a faster corpus read.
+* A1. Reduce the cost inside the process only: what #434 did, and a faster corpus read.
 * A2. A resident server that holds the model and nothing else; each query still sends or names the files and the server parses them.
 * A3. A resident server that watches user-listed paths and keeps a live index (chosen).
 * A4. A3, with the server also accepting lines pushed by other programs.
@@ -88,9 +88,17 @@ Nesso is a log-specific local tool. It collapses lines into templates, deduplica
 
 ## Decision Outcome
 
-Chosen option: **A3, with B1 (and B3 as the fallback), C1, D2 and E1**, under the constraint and the first-version scope above.
+**Deferred.** This record keeps the first-version design below as a proposal, not a commitment to implement it now.
 
-* **A3: a watch with a live index.** `nesso watch` runs in the foreground, so a supervisor such as a systemd user service can own it. It watches only the files and directories named with `--watch PATH` (repeatable) or in a configuration file the user writes; it never adds a path on its own, including the parent of a log or a rotated sibling that was not listed. It keeps the loaded model and an in-memory index of what it has read. A0 and A1 are kept and are not excluded: A1 work lands anyway and the standalone path stays. A2 saves the model load only, and leaves the corpus read, which the profile above shows is as large as the model load. A4 is out of scope for this record (see above).
+Most of the benefit of a resident index is avoiding the per-query cost of loading the corpus and index. A memory-mapped immutable index removes most of that cost from a standalone run, so a long-lived process is the wrong next step.
+
+**Revisit when** that memory-mapped immutable index has shipped. Then re-evaluate a watch front end as an optional `nesso-<name>` executable, as [ADR 0025](https://github.com/lorenzocaprari/nesso/pull/436) describes for front ends, rather than as a subcommand in the core binary (C1 below).
+
+Following a growing file or a pipe in one process, without a resident index or a socket, is a separate question and is not decided here.
+
+The first-version proposal chose **A3, with B1 (and B3 as the fallback), C1, D2 and E1**, under the constraint and the first-version scope above.
+
+* **A3: a watch with a live index.** `nesso watch` runs in the foreground, so a supervisor such as a systemd user service can own it. It watches only the files and directories named with `--watch PATH` (repeatable) or in a configuration file the user writes; it never adds a path on its own, including the parent of a log or a rotated sibling that was not listed. It keeps the loaded model and an in-memory index of what it has read. A0 and A1 are kept and are not excluded: A1 work lands anyway and the standalone path stays. A2 saves the model load only, and leaves the corpus and index read, which dominates warm query time on a large input. A4 is out of scope for this record (see above).
 * **What the index is.** A set of per-source records equal to what `index` would build from the same bytes: lines, dedup keys, distinct texts and vectors, and the lexical postings. A query ranks over an immutable snapshot, built from those records in the order a cold run would have used, so ranking does not depend on the order in which lines arrived. The instance uses the same parser, masks, embedder and fusion code as the CLI, and not a second implementation.
 * **D2: the instance is a transparent accelerator.** When a `grep` is run, the client looks for the socket path. If it does not exist, nothing else happens and the run is standalone, as today. If it exists, the client sends its working directory, the query, its options and its file arguments. The instance expands the arguments with the same walk as `ExpandInputs`, and answers only when every file of that set is in its watch set and was parsed with the same options that change what a source yields (`--json-field`, the archive limits and the like; the same list ADR 0020 keys on). Otherwise the client falls back to a standalone run and prints nothing about it. Before it answers, the instance brings the files of that query up to date: it re-reads the changed tail of each file, embeds the new texts through the resident model, and rebuilds the snapshot. A result is never from a state older than the arrival of the query. If this takes longer than a bounded wait, the client falls back. The line a writer has not finished (no trailing newline) is read as the last line, as a cold run reads it, and is read again when it grows. The decision does not add a flag for the user to remember.
 * **`nesso mcp`** stays a stdio process that never writes. Its `grep` tool is a client in the same way: a call over watched files is answered by the instance and returns the same text block. The tool list (`overview`, `grep`, `search`) does not change, so the 2,700-byte budget in `AGENTS.md` is not touched. `search` over a corpus file and `overview` are not accelerated by this record.
@@ -103,7 +111,7 @@ Chosen option: **A3, with B1 (and B3 as the fallback), C1, D2 and E1**, under th
 
 ### Consequences
 
-* Good, because a warm query no longer pays process start, the model load, the model hash or the corpus read. That removes the largest items of the 383 ms profile. No resident-query latency has been measured yet; the target is a figure to be recorded by the benchmark below, not a promise.
+* Good, because a warm query no longer pays process start, the model load, the model hash or the corpus read. That removes the largest items of a warm query on a large corpus. No resident-query latency has been measured yet; the target is a figure to be recorded by the benchmark below, not a promise.
 * Good, because a user, an agent client and the CLI share one warm index and one model in memory, instead of one model per MCP process.
 * Good, because the answer of a query is unchanged and the fallback is silent, so scripts that call `nesso grep` need no edit.
 * Good, because the cache of ADR 0020 makes rotation and restart cheap for inference without a new store.
@@ -121,25 +129,27 @@ Chosen option: **A3, with B1 (and B3 as the fallback), C1, D2 and E1**, under th
 * A unit and integration suite covers the source identity rules, the partial last line, the overflow rescan and the memory bound, with an injected embedder, as the existing session tests do.
 * A functional feature checks that without a socket, `grep` behaves as today, that a socket owned by another user is ignored, and that `nesso mcp` returns the same `grep` text with and without an instance.
 * `packaging/scripts/check-network-free` keeps its deny list except for the five calls above, each with a reason in the allow file, and a new check fails the build when `src/` creates a socket of any domain except `AF_UNIX`.
-* `python3 scripts/bench` gains a resident-query case on the needle input that records the warm latency of a lexical, a semantic and an identifier query through the instance against a standalone run. The ADR moves to accepted when these exist and pass. Until then it stays proposed.
+* `python3 scripts/bench` gains a resident-query case on the needle input that records the warm latency of a lexical, a semantic and an identifier query through the instance against a standalone run.
+
+If this work is taken up after the revisit trigger above, these checks apply. The record moves to accepted only when they exist and pass.
 
 ## Pros and Cons of the Options
 
 ### A0. Nothing
 
 * Good, because no new code, process or surface.
-* Bad, because the per-query floor of a fresh process stays, whatever #430 and later work remove.
+* Bad, because the per-query floor of a fresh process stays, whatever #434 and later work remove.
 
 ### A1. Cheaper inside the process
 
 * Good, because it helps every user with no mode to start.
-* Good, because it is needed anyway, and #430 is this.
+* Good, because it is needed anyway, and #434 is this.
 * Bad, because process start, the model load and the corpus read cannot go to zero in a process that exits.
 
 ### A2. Resident model only
 
 * Good, because it is small and holds little memory.
-* Bad, because the corpus read, as large as the model load in the profile, stays.
+* Bad, because the corpus and index read, which dominates warm query time on a large input, stays.
 * Bad, because it is still a socket, a lifecycle and a client for a part of the gain.
 
 ### A3. Watch and a live index
@@ -205,5 +215,5 @@ Chosen option: **A3, with B1 (and B3 as the fallback), C1, D2 and E1**, under th
 
 * **Open questions for review.** (1) The bounded wait before a client falls back, and the default `--max-memory` and `--threads` of a watch, both want a measurement and are not set here. (2) Whether D2 should have an environment variable that turns the client off. The decision as written has none; a user who wants no accelerator does not start `nesso watch`. (3) The name: `watch` says what it does, and `serve` would suggest a general service, which this first version is not.
 * **Out of scope.** The journal is not read: nesso reads journald exports as files ([docs/usage.md](../usage.md)), and a watch of the journal needs its own decision. Windows ([#400](https://github.com/lorenzocaprari/nesso/pull/400), closed) is not affected.
-* **Not yet merged.** The embedding cache is implemented by #426 and the latency work by #430. This record was written against their branches for the facts above, and against `main` for the rest. It does not depend on either to be accepted, but its implementation does depend on #426.
+* **Already on main.** The embedding cache ([#426](https://github.com/lorenzocaprari/nesso/pull/426)) and the lexical and model-hash work ([#434](https://github.com/lorenzocaprari/nesso/pull/434)) have landed. The first-version design still depends on the cache.
 * **Builds on** [ADR 0003](0003-byte-identical-determinism.md), [ADR 0005](0005-offline-local-data.md), [ADR 0009](0009-command-line-contract-and-json-lines.md), [ADR 0014](0014-int8-session-and-thread-policy.md), [ADR 0016](0016-embed-each-text-alone.md), [ADR 0017](0017-embed-the-log-message-without-its-header.md), [ADR 0020](0020-local-corpus-and-embedding-cache.md), [ADR 0022](0022-slim-the-mcp-tool-surface.md) and [ADR 0023](0023-retrieve-by-template-and-gate-ranking-changes.md). It supersedes none of them. The implementation amends ADR 0005 (the one opt-in local socket) and ADR 0009 (the subcommand and its options) when it lands.

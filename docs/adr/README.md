@@ -27,6 +27,7 @@ Set `status` in the YAML front matter to one of:
 * `rejected`: considered and declined
 * `deprecated`: no longer followed, with no replacement
 * `superseded by NNNN`: replaced by the record with that number
+* `deferred`: recorded, but not to be implemented until a stated trigger
 
 Quote a status that contains spaces. Add a row to the index when you add a
 record.
@@ -57,4 +58,4 @@ record.
 | 0021 | Serve a compact overview through MCP and keep the CLI table | proposed | 2026-12-04 |
 | 0022 | Slim the MCP tool list and return compact text rows | proposed | 2026-12-04 |
 | 0023 | Retrieve by template and gate ranking changes on the weak query classes | proposed | 2026-12-05 |
-| 0024 | Add an opt-in watch mode with a resident index as an accelerator | proposed | 2026-12-05 |
+| 0024 | Add an opt-in watch mode with a resident index as an accelerator | deferred | 2026-12-07 |
