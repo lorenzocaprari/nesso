@@ -17,7 +17,7 @@
 cat conan/global.conf >> "$(conan config home)/global.conf"
 ```
 
-Conan then tries the original URL first and falls back to the `conan-sources` release of [nesso-vendor](https://github.com/lorenzocaprari/nesso-vendor), checking the sha256 pinned in the recipe. That archive is byte-identical to the original; nesso-vendor's README shows how to rebuild it from Software Heritage.
+Conan then tries the original URL first and falls back to the [`conan-sources`](https://github.com/lorenzocaprari/conan-sources) release of the same name, checking the sha256 pinned in the recipe. That archive is byte-identical to the original; the [conan-sources README](https://github.com/lorenzocaprari/conan-sources) shows how to rebuild it from Software Heritage.
 
 ### Debug (day-to-day develop)
 
