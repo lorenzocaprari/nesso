@@ -119,19 +119,44 @@ static auto Empty(std::string reason) -> McpToolOutcome
     return McpToolOutcome{.rows = {std::move(reason)}, .is_error = false};
 }
 
+// One `FormatStaleSource` line per source `search` could not read again, each
+// on one line, joined by '\n'. Empty when every source was read.
+static auto StaleSourceLines(const std::vector<StaleSource> &sources) -> std::string
+{
+    std::string lines;
+    for (const StaleSource &source : sources)
+    {
+        lines.append(lines.empty() ? "" : "\n");
+        lines.append(OneLine(FormatStaleSource(source)));
+    }
+    return lines;
+}
+
+// `block`, then the stale source lines on lines of their own.
+static auto WithStaleSources(std::string block, const std::vector<StaleSource> &sources) -> std::string
+{
+    if (const std::string lines = StaleSourceLines(sources); !lines.empty())
+    {
+        block.push_back('\n');
+        block.append(lines);
+    }
+    return block;
+}
+
 auto detail::OutcomeFromError(const Error &error) -> McpToolOutcome
 {
     std::string text = FormatErrorMessage(error, "json_field");
     // Nothing ranked is a result. No kept line to rank is a failure, with its reason.
     if (error.kind == ErrorKind::NoMatches)
     {
-        return Empty(text.empty() ? "No matches." : std::move(text));
+        return Empty(WithStaleSources(text.empty() ? "No matches." : std::move(text), error.stale_sources));
     }
     if (error.kind == ErrorKind::EmptyInput)
     {
-        return Failure(text.empty() ? "No line was kept from the input." : std::move(text));
+        return Failure(
+            WithStaleSources(text.empty() ? "No line was kept from the input." : std::move(text), error.stale_sources));
     }
-    return Failure(text.empty() ? "Error: the request failed" : std::move(text));
+    return Failure(WithStaleSources(text.empty() ? "Error: the request failed" : std::move(text), error.stale_sources));
 }
 
 static auto CheckKeys(const Json &arguments, std::initializer_list<std::string_view> allowed) -> Parsed<bool>
@@ -358,16 +383,23 @@ auto detail::OutcomeFromResults(const TextResults &results, ResultFormat format,
 {
     if (results.matches.empty())
     {
-        return Empty("No matches.");
+        return Empty(WithStaleSources("No matches.", results.stale_sources));
     }
     if (format == ResultFormat::Text)
     {
-        return McpToolOutcome{.rows = {RenderCompactRows(results, group, values)}, .is_error = false};
+        return McpToolOutcome{
+            .rows = {WithStaleSources(RenderCompactRows(results, group, values), results.stale_sources)},
+            .is_error = false};
     }
     McpToolOutcome outcome;
     for (std::size_t index = 0; index < results.matches.size(); ++index)
     {
         outcome.rows.push_back(RenderMatchJson(results.matches[index], index + 1, values));
+    }
+    // Not a JSON row: its own block, after them.
+    if (std::string lines = StaleSourceLines(results.stale_sources); !lines.empty())
+    {
+        outcome.rows.push_back(std::move(lines));
     }
     return outcome;
 }

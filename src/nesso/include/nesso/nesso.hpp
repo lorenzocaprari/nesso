@@ -6,6 +6,7 @@
 
 #include <nesso/field_filter.hpp>
 
+#include <core/embedding_cache.hpp>
 #include <parser/archive_source.hpp>
 
 #include <cstddef>
@@ -346,7 +347,18 @@ struct Config
     // 0 selects the embedder default. A positive value is the CPU budget from
     // --threads or NESSO_THREADS. For int8, a budget of 4 or less is that many
     // single-thread sessions on x86. aarch64 uses at least two intra-op threads.
+    // search opens one session at that intra-op width; index and grep keep the pool.
     size_t threads = 0;
+    /// `--cache` or `NESSO_CACHE=1` on `grep` and `index` (ADR 0020). Off
+    /// unless asked; `nesso mcp` never turns it on.
+    bool cache = false;
+    /// `--cache-max-bytes` or `NESSO_CACHE_MAX_BYTES`: the cap on allocated
+    /// bytes under the cache's `embeddings/v1/`.
+    std::uint64_t cache_max_bytes = nesso::core::DEFAULT_CACHE_MAX_BYTES;
+    /// The `nesso` cache directory. Empty means `$XDG_CACHE_HOME/nesso`, else
+    /// `$HOME/.cache/nesso`. Tests set it.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    std::filesystem::path cache_dir{};
 };
 
 namespace embed
@@ -372,11 +384,18 @@ class Nesso
 
   private:
     [[nodiscard]] auto Embedder() const -> std::expected<const embed::Embedder *, Error>;
+    // `one_session` is search. Index and grep pass false.
+    [[nodiscard]] auto LoadEmbedder(bool one_session) const -> std::expected<const embed::Embedder *, Error>;
     [[nodiscard]] auto LoadSearchEmbedder() const -> std::expected<const embed::Embedder *, Error>;
 
     Config config_;
     // Created on first use. const operations share that cache.
     mutable std::unique_ptr<embed::Embedder> embedder_;
+    // An embedder passed to the constructor is not replaced. A factory embedder
+    // opened for search is one session; grep and index in the same process
+    // replace it with the full pool.
+    mutable bool embedder_injected_ = false;
+    mutable bool embedder_single_ = false;
 };
 
 } // namespace nesso

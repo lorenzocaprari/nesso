@@ -9,7 +9,9 @@
 #include <nesso/error_map.hpp>
 
 #include <core/bm25.hpp>
+#include <core/cache_namespace.hpp>
 #include <core/corpus_index.hpp>
+#include <core/embedding_cache.hpp>
 #include <core/query_class.hpp>
 #include <embed/embedder.hpp>
 #include <parser/archive_source.hpp>
@@ -23,6 +25,7 @@
 #include <format>
 #include <functional>
 #include <map>
+#include <optional>
 #include <print>
 #include <span>
 #include <string>
@@ -169,15 +172,49 @@ struct EmbedProgressSpan
     size_t total = 0;
 };
 
+/// The embedding cache of one `EmbedDistinct` call (ADR 0020).
+struct CacheUse
+{
+    /// Not owned. Null means no cache: nothing is hashed, read, or written.
+    nesso::core::EmbeddingCache *store = nullptr;
+    /// One flag per text. A nonzero flag means the text was read from stdin,
+    /// so it is neither looked up nor stored. Empty means none was.
+    std::span<const char> from_stdin;
+};
+
 /// Embeds the message of each line in `texts`, without its header
 /// (`parser::SplitLogLine`). `index` and `grep` both embed through here, so a
 /// line gets the same vector from either command. Queries do not pass here.
+/// With a cache, a message whose vector is stored is not embedded again, and
+/// the vectors of the others are stored. A text's vector depends only on the
+/// text (ADR 0016), so the result is the same either way.
 [[nodiscard]] auto EmbedDistinct(std::span<const std::string> texts, const nesso::embed::Embedder &embedder,
-                                 ProgressReporter &progress, const EmbedProgressSpan &span, const LineCounts &counts)
-    -> std::expected<std::vector<std::vector<float>>, Error>;
+                                 ProgressReporter &progress, const EmbedProgressSpan &span, const LineCounts &counts,
+                                 const CacheUse &cache = {}) -> std::expected<std::vector<std::vector<float>>, Error>;
+
+/// Indexing keys that do not depend on the loaded model. `search` uses these
+/// to warn on a policy drift before it decides whether to load the model.
+[[nodiscard]] auto IndexingPolicy() -> nesso::core::CorpusPolicy;
 
 [[nodiscard]] auto MakeCorpusPolicy(const nesso::embed::Embedder &embedder, const LineCounts &counts)
     -> std::expected<nesso::core::CorpusPolicy, Error>;
+
+/// The build and host facts of the cache namespace: version, source digest,
+/// ONNX Runtime version, architecture, and CPU class.
+[[nodiscard]] auto HostCacheIdentity() -> nesso::core::CacheIdentity;
+
+/// Opens the embedding cache for one `grep` or `index` when `config` asks for
+/// it. Nothing, after one warning line on `err`, when the identity or the
+/// policy cannot name a namespace or the directory cannot be used. Nothing,
+/// and no output, when the cache was not asked for.
+[[nodiscard]] auto OpenEmbeddingCache(const Config &config, const nesso::core::CacheIdentity &identity,
+                                      const nesso::core::CorpusPolicy &policy, std::FILE *err)
+    -> std::optional<nesso::core::EmbeddingCache>;
+
+/// `OpenEmbeddingCache` for the loaded model. It fingerprints the model
+/// (`identity()`) only when the cache was asked for.
+[[nodiscard]] auto OpenCacheFor(const Config &config, const nesso::embed::Embedder &embedder, const LineCounts &counts,
+                                std::FILE *err) -> std::optional<nesso::core::EmbeddingCache>;
 
 [[nodiscard]] auto EffectiveModeName(EffectiveMode mode) noexcept -> std::string_view;
 

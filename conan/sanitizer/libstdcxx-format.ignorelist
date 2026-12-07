@@ -7,9 +7,18 @@
 # inlined into the caller, so a fun: entry does not match the frame that is
 # emitted; the source location is still the <format> header.
 #
-# This list ignores only that check in that header. AddressSanitizer and every
-# other UndefinedBehaviorSanitizer check still instrument <format>, and
-# implicit-integer-sign-change still fires in every other file.
+# libstdc++ <string_view> converts a size_type length difference to
+# difference_type in _S_compare (GCC 15: libstdc++-v3/include/std/string_view).
+# Clang's implicit-integer-sign-change check reports that conversion when
+# std::set<std::string_view>::insert compares keys of different lengths.
+# _S_compare is inlined, so a fun: entry does not match; the source location
+# is still the <string_view> header.
+#
+# This list ignores only that check in those headers. AddressSanitizer and
+# every other UndefinedBehaviorSanitizer check still instrument <format> and
+# <string_view>, and implicit-integer-sign-change still fires in every other
+# file.
 
 [implicit-integer-sign-change]
 src:*/c++/*/format
+src:*/c++/*/string_view

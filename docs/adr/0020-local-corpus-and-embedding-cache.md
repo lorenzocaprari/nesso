@@ -287,3 +287,7 @@ On the profile log, `index` took 3.9 s and a `grep` for `connection timeout` too
 The build version was checked against `CMakeLists.txt` and `src/cli/include/cli/version.hpp`, and the options against `src/cli/cli_parser.cpp`, all at `76239f4`.
 
 This record builds on [ADR 0015](0015-index-migration-and-the-model-header.md) for the header keys, [ADR 0016](0016-embed-each-text-alone.md) for per-text exactness and the CPU caveat, [ADR 0017](0017-embed-the-log-message-without-its-header.md) for what is embedded, and [ADR 0005](0005-offline-local-data.md) and [ADR 0009](0009-command-line-contract-and-json-lines.md) for local data and the stable contract. It supersedes none of them. The implementation lands in a later release.
+
+## Amendment 2026-12-06
+
+The embedding cache stays opt-in, and `nesso mcp` still does not use it. An embedding `search`, including from `nesso mcp`, may write the model digest under the state directory in [ADR 0005](0005-offline-local-data.md). That file is not derived from log text. A directory another user owns, or that group or others can write, is not used.

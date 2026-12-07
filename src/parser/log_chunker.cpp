@@ -8,6 +8,7 @@
 #include <functional>
 #include <nlohmann/json_fwd.hpp>
 #include <parser/archive_source.hpp>
+#include <parser/gzip_path.hpp>
 #include <parser/gzip_reader.hpp>
 #include <parser/json_fields.hpp>
 #include <parser/log_chunker.hpp>

@@ -502,3 +502,26 @@ TEST_CASE("memory_limit_bytes follows the tightest cgroup memory headroom", "[se
     CHECK(with_cgroup.sessions < without_cgroup.sessions);
     CHECK(with_cgroup.memory_cap == (GIB / 2) / INT8_SESSION_BYTES);
 }
+
+TEST_CASE("search keeps one session at the indexing intra-op width", "[session-policy]")
+{
+    const MachineResources machine{.physical_cores = 8, .logical_threads = 16, .memory_limit_bytes = 32 * GIB};
+    const SessionPolicy indexing = nesso::embed::MakeSessionPolicy(true, 0, machine);
+    const SessionPolicy search = nesso::embed::ForOneQuery(indexing);
+    CHECK(indexing.sessions > 1);
+    CHECK(search.sessions == 1);
+    CHECK(search.intra_op_threads == indexing.intra_op_threads);
+    CHECK(search.shrink_arena == indexing.shrink_arena);
+    CHECK(search.quantized);
+    CHECK(search.memory_cap == indexing.memory_cap);
+
+    const SessionPolicy pinned = nesso::embed::MakeSessionPolicy(true, 2, machine);
+    const SessionPolicy pinned_search = nesso::embed::ForOneQuery(pinned);
+    CHECK(pinned_search.sessions == 1);
+    CHECK(pinned_search.intra_op_threads == pinned.intra_op_threads);
+    CHECK(pinned_search.shrink_arena == pinned.shrink_arena);
+
+    const SessionPolicy floating = nesso::embed::ForOneQuery(nesso::embed::MakeSessionPolicy(false, 4, machine));
+    CHECK(floating.sessions == 1);
+    CHECK(floating.intra_op_threads == 4);
+}

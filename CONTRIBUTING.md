@@ -42,7 +42,7 @@ Profiles in `conan/profiles/`:
 | `gcc-26-el9` | EL9 amd64 Release, GCC Toolset 16.2.1 (`-O3`, `-march=x86-64-v2`, LTO, explicit hardening) |
 | `gcc-26-el9-armv8` | EL9 arm64 Release, GCC Toolset 16.2.1 (`-O3`, `-march=armv8-a`, LTO, explicit hardening) |
 | `clang-26` | Clang 23.1.7 Release with libstdc++, no LTO (`-O3`, `-march=x86-64-v2`). Nightly jobs `build-clang-26-amd64` and `test-clang-26-amd64` run unit, integration, and functional |
-| `clang-26-asan` | Clang 23.1.7 Debug with ASan and UBSan (`-O1 -g`, `-fno-sanitize-recover=all`) and `_GLIBCXX_ASSERTIONS`. Nightly job `clang-26-asan-amd64` runs unit, integration, and functional. `conan/sanitizer/libstdcxx-format.ignorelist` ignores the libstdc++ `<format>` sign change |
+| `clang-26-asan` | Clang 23.1.7 Debug with ASan and UBSan (`-O1 -g`, `-fno-sanitize-recover=all`) and `_GLIBCXX_ASSERTIONS`. Nightly job `clang-26-asan-amd64` runs unit, integration, and functional. `conan/sanitizer/libstdcxx-format.ignorelist` ignores the libstdc++ `<format>` and `<string_view>` sign-change false positives |
 | `clang-26-tsan` | Clang 23.1.7 ThreadSanitizer. Pipeline job `clang-26-tsan-amd64` runs `ctest -L tsan` |
 | `code-coverage` | Debug plus `--coverage` and `_GLIBCXX_ASSERTIONS` |
 

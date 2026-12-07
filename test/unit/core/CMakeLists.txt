@@ -69,6 +69,21 @@ set_property(
   PROPERTY CXX_COMPILER_LAUNCHER
            "${CMAKE_SOURCE_DIR}/test/unit/nesso/strip-coverage-flags")
 
+add_executable(cache_namespace_test cache_namespace_test.cpp)
+add_test(NAME cache_namespace_test COMMAND cache_namespace_test)
+target_link_libraries(cache_namespace_test PRIVATE nesso_options nesso_core
+                                                   Catch2::Catch2WithMain)
+# Catch2 checks add uncoverable branches. cache_namespace.cpp stays in the
+# floor.
+add_executable(embedding_cache_test embedding_cache_test.cpp)
+add_test(NAME embedding_cache_test COMMAND embedding_cache_test)
+target_link_libraries(embedding_cache_test PRIVATE nesso_options nesso_core
+                                                   Catch2::Catch2WithMain)
+set_property(
+  TARGET cache_namespace_test embedding_cache_test
+  PROPERTY CXX_COMPILER_LAUNCHER
+           "${CMAKE_SOURCE_DIR}/test/unit/nesso/strip-coverage-flags")
+
 add_executable(embed_order_test embed_order_test.cpp)
 add_test(NAME embed_order_test COMMAND embed_order_test)
 target_link_libraries(embed_order_test PRIVATE nesso_options nesso_core
@@ -88,6 +103,8 @@ set_tests_properties(
   bm25_test
   query_class_test
   score_fusion_test
+  cache_namespace_test
+  embedding_cache_test
   PROPERTIES LABELS unit)
 # ctest -L tsan. Ranking threads only; no ONNX Runtime session.
 set_property(
