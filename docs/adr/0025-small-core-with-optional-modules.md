@@ -76,7 +76,7 @@ Chosen option: "E. Modules by kind", because the two kinds of feature touch dete
 These checks are what a module ADR must provide or extend. Only the determinism gate and the network-free check exist today.
 
 * The determinism gate (`scripts/check-determinism`) passes on the default build and on each module build.
-* A functional test per module runs the same input with the module on and off and compares stdout and exit status, for inputs both builds accept. None exists yet.
+* A functional test per module runs inputs the default build already accepts, with the module on and off, and compares stdout and exit status. None exists yet.
 * The CI build matrix covers the default build and each in-process module build. Today it covers no module option, because none exists.
 * `packaging/scripts/check-network-free` passes on the default release binary, with any exception named in the module ADR that needs it.
 * A front end uses only the documented CLI and JSON contract, and a change to that contract follows ADR 0009.
