@@ -100,7 +100,7 @@ The first run of this confirmation failed; see the [amendment of 2026-12-04](#am
 
 ## Amendment 2026-12-04
 
-The change as built (nesso 745a4e0, #423) was run through the confirmation above, and it failed. The record stays `proposed` until a confirmation run passes. This amendment changes the text rows, adds a footer, and raises the byte budget. The decision text above stays where it still holds.
+The change as built (nesso 745a4e0, #423) was run through the confirmation above, and it failed. This amendment changes the text rows, adds a footer, and raises the byte budget. The decision text above stays where it still holds. The amendment's code landed in #427 (c3de88b): [docs/usage.md](../usage.md), the MCP section of [ADR 0009](0009-command-line-contract-and-json-lines.md), `CHANGELOG.md`, and the budget rule in `AGENTS.md` already describe it. The record stays `proposed` until a confirmation run of that build passes.
 
 ### Confirmation run of the build
 
@@ -122,10 +122,10 @@ A diagnostic run of the same build with `format` forced to `json` on every `grep
 
 ### Decisions
 
-* **Score on each text row.** A row of MCP `grep` and `search` with `format: text` becomes `<line>:<score>:<text>`, then ` x<N>` as before. `<score>` is the `score` of the same row in `--json`: the hybrid fusion score, the dense dot product, or the BM25 score, by mode. It is printed with exactly two decimals, rounded half away from zero, with `-` for a negative value and no `+`, so the same inputs give the same bytes ([ADR 0003](0003-byte-identical-determinism.md)). `grep` has a score in every mode, the one `--json` prints, so both tools carry it. The header line and the escaping rules do not change, and a row still starts with digits and `:`.
-* **Low-confidence footer.** When a call ranked in hybrid mode (an explicit `mode: hybrid`, or `auto` resolving to hybrid) and the best row's score is below 5.00, the block ends with one more line: `Weak matches: best score <s> is under 5.00; try other words or overview.`, with `<s>` the best score at two decimals. There is no footer for dense or lexical results, for `No matches.`, or with `format: json`, whose rows already carry `score`. The constant 5.00 is defined in one place in the code, and a test covers it.
+* **Score on each text row.** A row of MCP `grep` and `search` with `format: text` becomes `<line>:<score>:<text>`, then ` x<N>` as before. `<score>` is the `score` of the same row in `--json`: the hybrid fusion score, the dense dot product, or the BM25 score, by mode. It is printed with exactly two decimals from the shortest round-trip digits that `--json` prints, rounded half away from zero, with `-` for a negative value, no `+`, and `0.00`, never `-0.00`, for a value that rounds to zero, and it does not read the locale, so the same inputs give the same bytes ([ADR 0003](0003-byte-identical-determinism.md)). `grep` has a score in every mode, the one `--json` prints, so both tools carry it. The header line and the escaping rules do not change, and a row still starts with digits and `:`.
+* **Low-confidence footer.** When a call ranked in hybrid mode (an explicit `mode: hybrid`, or `auto` resolving to hybrid) and the raw score of the best row, the first one, is below 5.00, the block ends with one more line: `Weak matches: best score <s> is under 5.00; try other words or overview.`, with `<s>` that score printed as in the rows. With `group`, the best group's score decides. The raw score is compared, not the printed one, so a best score of 4.995 prints as `5.00` and still gets the footer (`best score 5.00 is under 5.00`). There is no footer for dense or lexical results, for `No matches.`, or with `format: json`, whose rows already carry `score`. The constant 5.00 is defined in one place in the code, and a test covers it, including the raw-versus-printed case. The footer still appears when the raw score is 0.00, including when hybrid scoring has no deviation and every z-score is 0 (a one-line corpus is the usual case), because the rule compares the raw score and does not try to detect an uncalibrated ranking.
 * **Guidance.** The `search` description gets one sentence: "Results are ranked candidates; check they explain the report before concluding." Nothing else is added to the descriptions beyond a few words saying that rows carry a score, if the budget allows.
-* **Budget.** The `name`, `description`, and `inputSchema` of the three `tools/list` entries are at most **2,700 bytes** of compact JSON together, in place of 2,500. The list is 2,474 bytes. The guidance sentence is about 80 bytes and the mention of the score and the footer about 60, which leaves about 80 bytes of headroom. 2,700 is 72% below the 9,603 bytes before this ADR, so the list keeps most of its saving (about 6,900 bytes per request). The test that fixes the budget changes to 2,700.
+* **Budget.** The `name`, `description`, and `inputSchema` of the three `tools/list` entries are at most **2,700 bytes** of compact JSON together, in place of 2,500. As built in #427 the list is 2,578 bytes, or 2,581 under `--no-privacy`; a test pins both sizes. 2,700 is 72% below the 9,603 bytes before this ADR, so the list keeps most of its saving. The test that fixes the budget is 2,700.
 
 ### Where the threshold comes from
 
@@ -141,11 +141,11 @@ Youden's J is highest at 4.87 for the pooled calls (true-positive rate 0.74, tru
 ### Consequences
 
 * Good, because the agent sees how strong its best match was, and the footer names what to do when it is weak.
-* Good, because the list keeps about 97% of its saving (2,700 bytes against 9,603 before this ADR and 2,474 as built).
+* Good, because the list keeps about 97% of its saving (2,700 bytes against 9,603 before this ADR; 2,578 as built in #427, against 2,474 in #423).
 * Bad, because a row grows by 5 to 6 bytes (about 4% of a 146-byte row), and the footer adds one line to about 47% of the hybrid calls.
-* Bad, because the footer is a heuristic: it misses 39% of the misses on the replay and flags 31% of the hits.
-* Neutral, because the budget test changes to 2,700, and [docs/usage.md](../usage.md), ADR 0009, and the budget rule in `AGENTS.md` follow when the code lands.
+* Bad, because the footer is a heuristic: it misses 39% of the misses on the replay and flags 31% of the hits. It also flags a hybrid ranking whose raw score is 0.00, which includes a one-line corpus, where the score cannot distinguish match quality.
+* Neutral, because the budget test is 2,700, and [docs/usage.md](../usage.md), ADR 0009, `CHANGELOG.md`, and the budget rule in `AGENTS.md` already describe the scored rows, the footer, and that budget.
 
 ### Confirmation after the amendment
 
-After the code change, run the plain nesso arm of `scripts/eval-agent-llm` three times with Sonnet on the hard development split, with the harness that counts streamed usage for sessions cut off at the turn budget. Keep the change if the mean input tokens (incl. cache) are at most 854,472 and the found count is 28 of 28 in each repeat, or the mean is at least 27.5 with no repeat below 27. Otherwise revise again. Do not read the test split.
+After the code change, run the plain nesso arm of `scripts/eval-agent-llm` three times with Sonnet on the hard development split, with the harness that counts streamed usage for sessions cut off at the turn budget. Keep the change if the mean input tokens (incl. cache) are at most 854,472 and the found count is 28 of 28 in each repeat, or the mean is at least 27.5 with no repeat below 27. Otherwise revise again. Do not read the test split. A confirmation run of the #427 build has not been recorded in this repository.
