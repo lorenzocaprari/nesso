@@ -160,7 +160,7 @@ class BenchCompareTest(unittest.TestCase):
 
     def test_trace_stages_match_grep(self) -> None:
         bench = load_bench()
-        self.assertEqual(bench.TRACE_STAGES, ("parse", "query-embed", "embed"))
+        self.assertEqual(bench.TRACE_STAGES, ("parse", "query-embed", "embed", "lexical", "rank"))
         trace = {
             "peakRssBytes": 1,
             "stages": [{"name": name, "us": 1} for name in bench.TRACE_STAGES],
@@ -175,6 +175,7 @@ class BenchCompareTest(unittest.TestCase):
             ],
         }
         self.assertFalse(bench.trace_ok(old))
+        self.assertFalse(bench.trace_ok({"stages": [{"name": n, "us": 1} for n in ("parse", "query-embed", "embed")]}))
 
 
 if __name__ == "__main__":

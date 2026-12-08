@@ -72,6 +72,12 @@ target_link_libraries(
   grep_observer_test PRIVATE nesso_options nesso_lib nesso_embed nesso_core
                              Catch2::Catch2WithMain)
 
+add_executable(grep_trace_test grep_trace_test.cpp)
+add_test(NAME grep_trace_test COMMAND grep_trace_test)
+target_link_libraries(
+  grep_trace_test PRIVATE nesso_options nesso_lib nesso_embed nesso_core
+                          Catch2::Catch2WithMain)
+
 add_executable(nesso_group_test nesso_group_test.cpp)
 add_test(NAME nesso_group_test COMMAND nesso_group_test)
 target_link_libraries(
@@ -209,6 +215,7 @@ set_tests_properties(
   check_stdout_test
   live_view_test
   grep_observer_test
+  grep_trace_test
   scan_threads_test
   thread_count_test
   mcp_protocol_test
