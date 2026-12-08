@@ -112,7 +112,7 @@ The first-version proposal chose **A3, with B1 (and B3 as the fallback), C1, D2 
 ### Consequences
 
 * Good, because a warm query no longer pays the model load, the model hash or the corpus read in the resident process. The explicit client `nesso watch grep ...` still starts, so that path does not lose process start; `nesso mcp` is already a long-lived process. No resident-query latency has been measured yet; the target is a figure to be recorded by the benchmark below, not a promise.
-* Good, because a user, an agent client and the CLI share one warm index and one model in memory, instead of one model per MCP process.
+* Good, because a user and an agent client that run `nesso watch grep ...` share one warm index and one model in memory, instead of one model per standalone run.
 * Good, because `nesso watch grep ...` gives the same answer as a standalone `nesso grep`. `nesso grep` does not look for a socket, so scripts that call it need no edit; they also do not get faster on their own.
 * Good, because the cache of ADR 0020 makes rotation and restart cheap for inference without a new store.
 * Bad, because it is the first long-running nesso process and the first one that opens a socket. The socket belongs to the separate `nesso-watch` binary, so only that binary's release check may allow `socket`, `bind`, `listen`, `accept4` and `connect`, each with a reason in its allow file; the core release binary keeps `packaging/scripts/check-network-free` with an empty allow list. CI adds a source check that the only socket domain in `nesso-watch` is `AF_UNIX`. The docs that promise "no daemon, no port" are rewritten, with the same wording about no network.
