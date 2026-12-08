@@ -60,3 +60,4 @@ record.
 | 0023 | Retrieve by template and gate ranking changes on the weak query classes | proposed | 2026-12-05 |
 | 0024 | Add an opt-in watch mode with a resident index as an accelerator | deferred | 2026-12-07 |
 | 0025 | Keep a small core and add features as optional modules | proposed | 2026-12-08 |
+| 0026 | Keep prepared grep input in memory for the life of an MCP session | proposed | 2026-12-08 |

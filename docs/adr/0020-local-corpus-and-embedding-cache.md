@@ -291,3 +291,7 @@ This record builds on [ADR 0015](0015-index-migration-and-the-model-header.md) f
 ## Amendment 2026-12-06
 
 The embedding cache stays opt-in, and `nesso mcp` still does not use it. An embedding `search`, including from `nesso mcp`, may write the model digest under the state directory in [ADR 0005](0005-offline-local-data.md). That file is not derived from log text. A directory another user owns, or that group or others can write, is not used.
+
+## Amendment 2026-12-08
+
+[ADR 0026](0026-keep-prepared-grep-input-in-memory-for-the-life-of-an-mcp-session.md) (proposed) considers keeping prepared `grep` input in the memory of one `nesso mcp` process for the life of that process. That is not this cache: nothing is written, and the state goes away when the process exits. `nesso mcp` still does not use the embedding cache.
