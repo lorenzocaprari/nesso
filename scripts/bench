@@ -149,9 +149,9 @@ TEMPLATES = (
     "tls handshake failed with upstream",
     "query cancelled after deadline",
 )
-# grep records parse, then the query embedding, then the batched embed flush.
-# Ranking happens inside that flush, so the trace has no separate rank stage.
-TRACE_STAGES = ("parse", "query-embed", "embed")
+# A hybrid grep records parse, the query embedding, the batched embed flush, the
+# BM25 build and scoring (lexical), then the ranking and row building (rank).
+TRACE_STAGES = ("parse", "query-embed", "embed", "lexical", "rank")
 
 
 def git_sha() -> str:

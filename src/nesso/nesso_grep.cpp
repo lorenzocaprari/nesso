@@ -579,6 +579,8 @@ static auto DenseGrepResults(GrepEmbedState &state, TextResults results) -> Text
 static auto BuildGrepBm25Scores(const std::vector<GrepWaiting> &all_lines, const nesso::core::QueryTokens &query_tokens,
                                 EffectiveMode effective, nesso::core::QueryClass query_class) -> GrepBm25
 {
+    // "lexical" trace stage: BM25 index build over every line plus its scoring.
+    const ScopedStage stage{"lexical"};
     nesso::core::Bm25Index bm25;
     for (const GrepWaiting &item : all_lines)
     {
@@ -811,6 +813,8 @@ static auto FollowGrepTraces(GrepEmbedState &state, TextResults results) -> Text
 static auto RankFromBm25(const GrepEmbedState &state, const nesso::core::QueryTokens &query_tokens,
                          const GrepBm25 &lexical) -> TextResults
 {
+    // "rank" trace stage: fuse, build and sort hits, take top_k, materialise rows.
+    const ScopedStage stage{"rank"};
     std::vector<GrepHit> hits = lexical.effective == EffectiveMode::Lexical
                                     ? LexicalGrepHits(state.all_lines, lexical.scores, query_tokens)
                                     : HybridGrepHits(state.all_lines, state.scores, lexical);
