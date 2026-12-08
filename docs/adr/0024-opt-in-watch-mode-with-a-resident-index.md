@@ -92,7 +92,7 @@ Nesso is a log-specific local tool. It collapses lines into templates, deduplica
 
 Most of the benefit of a resident index is avoiding the per-query cost of loading the corpus and index. A memory-mapped immutable index removes most of that cost from a standalone run, so a long-lived process is the wrong next step.
 
-**Revisit when** that memory-mapped immutable index has shipped. Then re-evaluate a watch front end as an optional `nesso-<name>` executable, as [ADR 0025](https://github.com/lorenzocaprari/nesso/pull/436) describes for front ends, rather than as a subcommand in the core binary (C1 below).
+**Revisit when** that memory-mapped immutable index has shipped. Then re-evaluate a watch front end as an optional `nesso-<name>` executable, as [ADR 0025](0025-small-core-with-optional-modules.md) describes for front ends. If it is built, it is a separate `nesso-watch` front end with its own explicit client, `nesso watch grep ...`. The first-version proposal below chose a subcommand in the core binary (C1) and a transparent client in `nesso grep` (D2); as ADR 0025 records, neither is taken.
 
 Following a growing file or a pipe in one process, without a resident index or a socket, is a separate question and is not decided here.
 
