@@ -1,4 +1,4 @@
-# Clang 23.1.7 + libstdc++ (the GCC 15 ABI), C++26.
+# Clang 23.1.8 + libstdc++ (the GCC 15 ABI), C++26.
 #
 # settings.compiler stays gcc/15/libstdc++11 on purpose. nesso-build-env
 # bakes Release packages for that tuple; compiler=clang would change every
