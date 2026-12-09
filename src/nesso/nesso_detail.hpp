@@ -94,6 +94,11 @@ struct LineCounts
     size_t truncated = 0;
     size_t binary_entries = 0;
     std::string json_field = "message";
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    std::vector<std::string> present_fields{};
+    size_t field_sample_lines = 0;
+    bool selected_field_not_string = false;
+    bool present_fields_truncated = false;
 };
 
 inline auto NoKeptLines(const LineCounts &counts) -> bool { return counts.skipped == 0 && counts.binary_entries == 0; }

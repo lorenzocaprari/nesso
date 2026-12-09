@@ -195,6 +195,26 @@ auto RenderCompactRows(const TextResults &results, bool group, ValueDisplay valu
         {
             out.append(std::format(" x{}", match.occurrences));
         }
+        else if (match.repeats > 1)
+        {
+            out.append(std::format(" x{}", match.repeats));
+            if (!match.also_lines.empty())
+            {
+                out.append(" also ");
+                for (std::size_t index = 0; index < match.also_lines.size(); ++index)
+                {
+                    if (index != 0)
+                    {
+                        out.push_back(',');
+                    }
+                    out.append(std::format("{}", match.also_lines[index]));
+                }
+                if (match.also_lines.size() < static_cast<std::size_t>(match.repeats - 1))
+                {
+                    out.append(",...");
+                }
+            }
+        }
     }
     if (const std::string footer = WeakMatchFooter(results); !footer.empty())
     {

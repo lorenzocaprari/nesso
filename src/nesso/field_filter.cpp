@@ -36,7 +36,8 @@ auto FieldsOf(std::string_view text, const parser::JsonHeaderFields &json) noexc
     parser::ApplyJsonHeaderFields(fields, json);
     return {.host = fields.host,
             .level = level_from_text ? StripLevelWrapper(fields.level) : fields.level,
-            .service = fields.service};
+            .service = fields.service,
+            .trace_id = fields.trace_id};
 }
 
 static auto Fold(char character) noexcept -> char
@@ -67,7 +68,7 @@ static auto Passes(const std::vector<std::string> &wanted, std::string_view valu
 auto Matches(const FieldFilter &filter, const LineFields &fields) noexcept -> bool
 {
     return Passes(filter.host, fields.host, SameBytes) && Passes(filter.level, fields.level, SameIgnoringCase) &&
-           Passes(filter.service, fields.service, SameBytes);
+           Passes(filter.service, fields.service, SameBytes) && Passes(filter.trace, fields.trace_id, SameBytes);
 }
 
 static auto LinePhrase(size_t count) -> std::string

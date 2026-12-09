@@ -178,6 +178,47 @@ static void CountTruncation(ParseStats *stats)
     }
 }
 
+// How many missing-field objects are sampled, and how many of their string keys
+// are named in the error. The first objects, in input order, so the list is stable.
+constexpr std::size_t FIELD_SAMPLE_LINES = 8;
+constexpr std::size_t FIELD_NAME_CAP = 12;
+
+static void NoteMissingField(ParseStats *stats, const nlohmann::json &document, std::string_view field)
+{
+    if (stats == nullptr || !document.is_object())
+    {
+        return;
+    }
+    const auto selected = document.find(field);
+    const bool selected_not_string = selected != document.end() && !selected->is_string();
+    if (selected_not_string)
+    {
+        stats->selected_field_not_string = true;
+    }
+    if (stats->field_sample_lines >= FIELD_SAMPLE_LINES)
+    {
+        return;
+    }
+    ++stats->field_sample_lines;
+    for (const auto &item : document.items())
+    {
+        if (!item.value().is_string())
+        {
+            continue;
+        }
+        if (std::ranges::find(stats->present_fields, item.key()) != stats->present_fields.end())
+        {
+            continue;
+        }
+        if (stats->present_fields.size() >= FIELD_NAME_CAP)
+        {
+            stats->present_fields_truncated = true;
+            return;
+        }
+        stats->present_fields.push_back(item.key());
+    }
+}
+
 // Bytes in the code point at `index`. A lead byte with its continuation bytes
 // counts as one code point. Any other byte counts on its own, as the tokenizer
 // replaces it with U+FFFD.
@@ -417,6 +458,7 @@ static void AppendJsonField(const nlohmann::json &document, const JsonSelect &se
         {
             return;
         }
+        NoteMissingField(stats, document, field);
         ConsumeSkipped(stats, SkipReason::MissingField, std::move(loc), consume);
         return;
     }

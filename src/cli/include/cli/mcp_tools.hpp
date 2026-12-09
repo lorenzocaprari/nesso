@@ -40,8 +40,10 @@ inline constexpr std::size_t MAX_OVERVIEW_MAX_BYTES = 65536;
 ///
 /// Argument names are the flag names with `_` for `-`. A bad argument is an
 /// error outcome, not a throw, and so is any key a tool does not list, such as
-/// `trace`, `host`, `level`, `service`, or `reveal_values`, which only the
-/// commands take. The `-` input of the commands is refused, because stdin
+/// `host` or `reveal_values`, which only the commands take. `grep` and `search`
+/// take `trace`, `service`, and `level` as one value each, the same slots as
+/// the command filters. Identical message text is one row unless `group` is
+/// set. The `-` input of the commands is refused, because stdin
 /// carries the protocol.
 ///
 /// Each tool also takes `privacy` (default: the host's `privacy_default`).

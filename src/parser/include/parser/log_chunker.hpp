@@ -92,6 +92,14 @@ struct ParseStats
     size_t archive_other_skipped = 0;
     // NOLINTNEXTLINE(readability-redundant-member-init)
     std::string encrypted_entry{};
+    /// Top-level string keys seen on the first missing-field JSON objects.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    std::vector<std::string> present_fields{};
+    size_t field_sample_lines = 0;
+    /// The selected field was present on a sampled line but was not a string.
+    bool selected_field_not_string = false;
+    /// `present_fields` stopped at its cap while more names were seen.
+    bool present_fields_truncated = false;
 };
 
 class Chunker

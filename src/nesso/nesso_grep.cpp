@@ -29,6 +29,7 @@
 #include <bit>
 #include <cstdio>
 #include <expected>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -102,6 +103,9 @@ struct GrepHit
     uint64_t line = 0;
     bool array_element = false;
     std::string text;
+    uint32_t repeats = 1;
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    std::vector<uint64_t> also_lines{};
 };
 } // namespace
 
@@ -130,8 +134,9 @@ struct GrepEmbedState
     std::uint32_t distinct_count = 0;
     std::vector<float> scores;
     // Hybrid and lexical keep every line. Dense keeps a line only while its id
-    // has occurred at most `top_k` times (once with --group): a later line ties
-    // an earlier one on score and loses on ordinal.
+    // has occurred at most `top_k` times (once with --group, every copy when
+    // collapsing identical text): a later line ties an earlier one on score
+    // and loses on ordinal.
     std::vector<GrepWaiting> all_lines;
     std::vector<GrepWaiting> dense_lines;
     // Per window of `batch` distinct ids: its promise, its input lines, and,
@@ -416,7 +421,10 @@ static void IngestGrepChunk(GrepEmbedState &state, GrepSourceCursor &cursor, nes
     UpdatePromise(state, state.promise[window], chunk.text, nesso::parser::LexicalInput(chunk));
 
     const std::uint32_t occurrence = state.distinct.Occurrences(entry_id);
-    const bool dense_candidate = state.request->group ? occurrence == 1 : occurrence <= state.request->top_k;
+    // Collapse needs every copy so top_k counts distinct texts, not repeats.
+    const bool dense_candidate = state.request->group      ? occurrence == 1
+                                 : state.request->collapse ? true
+                                                           : occurrence <= state.request->top_k;
     GrepWaiting item{.ordinal = state.ordinal++,
                      .distinct_id = entry_id,
                      .source = cursor.source_id,
@@ -561,8 +569,64 @@ static auto EmbedGrepWindows(GrepEmbedState &state) -> std::expected<void, Error
     return {};
 }
 
+static auto CollapseDenseCandidates(std::vector<GrepCandidate> ranked, size_t top_k) -> std::vector<TextMatch>
+{
+    std::vector<TextMatch> kept;
+    std::vector<std::pair<std::string, std::size_t>> seen;
+    for (GrepCandidate &candidate : ranked)
+    {
+        const auto found = std::ranges::find(seen, candidate.match.text, &std::pair<std::string, std::size_t>::first);
+        if (found == seen.end())
+        {
+            if (kept.size() >= top_k)
+            {
+                continue;
+            }
+            seen.emplace_back(candidate.match.text, kept.size());
+            candidate.match.repeats = 1;
+            kept.push_back(std::move(candidate.match));
+            continue;
+        }
+        TextMatch &row = kept[found->second];
+        if (row.repeats < std::numeric_limits<std::uint32_t>::max())
+        {
+            ++row.repeats;
+        }
+        if (row.also_lines.size() < MAX_COLLAPSED_LINES)
+        {
+            row.also_lines.push_back(candidate.match.line);
+        }
+    }
+    return kept;
+}
+
 static auto DenseGrepResults(GrepEmbedState &state, TextResults results) -> TextResults
 {
+    if (state.request->collapse && !state.request->group)
+    {
+        std::vector<GrepCandidate> ranked;
+        ranked.reserve(state.dense_lines.size());
+        for (const GrepWaiting &item : state.dense_lines)
+        {
+            TextMatch match{.source = state.sources[item.source],
+                            .line = item.line,
+                            .score = state.scores[item.distinct_id],
+                            .text = std::string{LineText(state, item)},
+                            .array_element = item.array_element,
+                            .occurrences = state.distinct.Occurrences(item.distinct_id),
+                            .mode = "dense",
+                            .dense = state.scores[item.distinct_id],
+                            .lexical = std::nullopt};
+            Annotate(state, match, item.ordinal);
+            ranked.push_back(GrepCandidate{.index = item.ordinal,
+                                           .score = match.score,
+                                           .distinct_id = item.distinct_id,
+                                           .match = std::move(match)});
+        }
+        std::ranges::sort(ranked, BetterGrepCandidate);
+        results.matches = CollapseDenseCandidates(std::move(ranked), state.request->top_k);
+        return results;
+    }
     std::ranges::sort(state.best, BetterGrepCandidate);
     results.matches.reserve(state.best.size());
     for (GrepCandidate &candidate : state.best)
@@ -766,6 +830,8 @@ static auto MaterializeGrepHits(const GrepEmbedState &state, std::span<const Gre
                         .text = hit.text,
                         .array_element = hit.array_element,
                         .occurrences = state.distinct.Occurrences(hit.distinct_id),
+                        .repeats = hit.repeats,
+                        .also_lines = hit.also_lines,
                         .mode = mode_label,
                         .dense = std::nullopt,
                         .lexical = std::nullopt};
@@ -810,6 +876,41 @@ static auto FollowGrepTraces(GrepEmbedState &state, TextResults results) -> Text
     return results;
 }
 
+// One row per identical message, in the order of the best copy. Later copies
+// of a kept text still count after `top_k` distinct texts are filled.
+static auto CollapseGrepHits(std::vector<GrepHit> hits, size_t top_k) -> std::vector<GrepHit>
+{
+    std::vector<GrepHit> kept;
+    std::vector<std::pair<std::string, std::size_t>> seen;
+    kept.reserve(std::min(top_k, hits.size()));
+    seen.reserve(std::min(top_k, hits.size()));
+    for (GrepHit &hit : hits)
+    {
+        const auto found = std::ranges::find(seen, hit.text, &std::pair<std::string, std::size_t>::first);
+        if (found == seen.end())
+        {
+            if (kept.size() >= top_k)
+            {
+                continue;
+            }
+            seen.emplace_back(hit.text, kept.size());
+            hit.repeats = 1;
+            kept.push_back(std::move(hit));
+            continue;
+        }
+        GrepHit &row = kept[found->second];
+        if (row.repeats < std::numeric_limits<std::uint32_t>::max())
+        {
+            ++row.repeats;
+        }
+        if (row.also_lines.size() < MAX_COLLAPSED_LINES)
+        {
+            row.also_lines.push_back(hit.line);
+        }
+    }
+    return kept;
+}
+
 static auto RankFromBm25(const GrepEmbedState &state, const nesso::core::QueryTokens &query_tokens,
                          const GrepBm25 &lexical) -> TextResults
 {
@@ -821,6 +922,10 @@ static auto RankFromBm25(const GrepEmbedState &state, const nesso::core::QueryTo
     if (state.request->group)
     {
         hits = GroupGrepHits(hits, state.all_lines, state.distinct_count, lexical.effective, state.request->top_k);
+    }
+    else if (state.request->collapse)
+    {
+        hits = CollapseGrepHits(std::move(hits), state.request->top_k);
     }
     else if (hits.size() > state.request->top_k)
     {
@@ -890,7 +995,9 @@ static auto EmptyGrepInputError(const GrepRequest &request, const Scan &scanned)
 {
     const ErrorCause cause = NoKeptLines(scanned.counts) ? ErrorCause::EmptyFile : ErrorCause::NothingIndexable;
     const std::filesystem::path path = request.files.size() == 1 ? request.files.front() : std::filesystem::path{};
-    return MakeError(ErrorKind::EmptyInput, cause, path, scanned.counts, scanned.bundle_skips);
+    Error error = MakeError(ErrorKind::EmptyInput, cause, path, scanned.counts, scanned.bundle_skips);
+    error.json_field_explicit = request.json_field_explicit;
+    return error;
 }
 
 static auto EmbedGrepQuery(const nesso::embed::Embedder &model, std::string_view query)

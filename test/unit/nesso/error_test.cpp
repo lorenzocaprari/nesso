@@ -186,6 +186,26 @@ TEST_CASE("an input with no indexable line names the missing JSON field", "[ness
     custom.json_field = "body";
     REQUIRE(nesso::Message(custom).contains("2 lines have no \"body\" field"));
 
+    nesso::Error sampled = custom;
+    sampled.json_field = "traceId";
+    sampled.json_field_explicit = true;
+    sampled.field_sample_lines = 2;
+    sampled.present_fields = {"body", "trace_id", "severity"};
+    const std::string sampled_text = nesso::Message(sampled, "json_field");
+    REQUIRE(sampled_text.contains("no \"traceId\" field"));
+    REQUIRE(sampled_text.contains("top-level string fields: body, trace_id, severity"));
+    REQUIRE_FALSE(sampled_text.contains("set json_field"));
+
+    sampled.selected_field_not_string = true;
+    REQUIRE(nesso::Message(sampled, "json_field").contains("\"traceId\" is present but not a string"));
+
+    sampled.json_field_explicit = false;
+    sampled.selected_field_not_string = false;
+    sampled.present_fields_truncated = true;
+    const std::string with_hint = nesso::Message(sampled, "json_field");
+    REQUIRE(with_hint.contains("(set json_field)"));
+    REQUIRE(with_hint.contains(", ..."));
+
     const std::string_view index_note = "check the input path or --json-field";
     REQUIRE(nesso::Message(make(nesso::ErrorCause::NothingIndexable, "rows.jsonl", 3, std::string{index_note})) ==
             "no indexable lines in 'rows.jsonl'; 3 lines have no \"message\" field (set --json-field)");

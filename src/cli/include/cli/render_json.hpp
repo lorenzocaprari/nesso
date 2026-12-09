@@ -17,11 +17,14 @@ namespace nesso::cli
 
 /// One JSON Lines object. Keys, in order: schema_version, rank, source, kind,
 /// line, score, text, occurrences, mode, dense, lexical, then `trace_id` and
+/// `span_id` when present, then `repeats` and `also_lines` when identical text
+/// was collapsed (`repeats` > 1). `also_lines` is capped.
 /// `span_id` only when the line has them. `schema_version` is 2.
 /// `score` is the shortest round-trip form of the float, independent of locale.
 /// `dense` and `lexical` are null when not computed. Invalid UTF-8 in `source`
 /// and `text` becomes U+FFFD. `Masked` prints `PrivacyMask` of `text` and
-/// leaves out `trace_id` and `span_id`; no key is added.
+/// leaves out `trace_id` and `span_id`. `repeats` and `also_lines` are still
+/// added when `repeats` > 1.
 [[nodiscard]] auto RenderMatchJson(const TextMatch &match, std::size_t rank, ValueDisplay values = ValueDisplay::Shown)
     -> std::string;
 

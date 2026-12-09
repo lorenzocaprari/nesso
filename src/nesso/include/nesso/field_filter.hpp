@@ -14,23 +14,24 @@
 namespace nesso
 {
 
-/// Experimental `--host`, `--level`, and `--service` filters. Values of one
-/// field are alternatives (OR); the fields combine with AND. A field with no
-/// value is not filtered. A line that has no value for a filtered field is
-/// excluded.
+/// Experimental `--host`, `--level`, and `--service` filters, plus a trace-id
+/// filter the MCP tools pass. Values of one field are alternatives (OR); the
+/// fields combine with AND. A field with no value is not filtered. A line that
+/// has no value for a filtered field is excluded.
 struct FieldFilter
 {
     // NOLINTBEGIN(readability-redundant-member-init)
     std::vector<std::string> host{};
     std::vector<std::string> level{};
     std::vector<std::string> service{};
+    std::vector<std::string> trace{};
     // NOLINTEND(readability-redundant-member-init)
 };
 
-/// True when at least one of the three fields has a value.
+/// True when at least one field has a value.
 [[nodiscard]] inline auto IsActive(const FieldFilter &filter) noexcept -> bool
 {
-    return !filter.host.empty() || !filter.level.empty() || !filter.service.empty();
+    return !filter.host.empty() || !filter.level.empty() || !filter.service.empty() || !filter.trace.empty();
 }
 
 /// The slots of one line. Every view is empty or points into the text and the
@@ -40,6 +41,7 @@ struct LineFields
     std::string_view host;
     std::string_view level;
     std::string_view service;
+    std::string_view trace_id;
 };
 
 /// A slot is the record's own non-empty string (`json`), else the plain-line
@@ -47,8 +49,8 @@ struct LineFields
 /// empty. A level read from the text loses its `[x]`, `<x>`, or `x:` wrapper.
 [[nodiscard]] auto FieldsOf(std::string_view text, const parser::JsonHeaderFields &json) noexcept -> LineFields;
 
-/// True when `fields` passes every filtered field. host and service match
-/// byte for byte. level matches ignoring ASCII case, with no aliases.
+/// True when `fields` passes every filtered field. host, service, and trace id
+/// match byte for byte. level matches ignoring ASCII case, with no aliases.
 [[nodiscard]] auto Matches(const FieldFilter &filter, const LineFields &fields) noexcept -> bool;
 
 /// What a filter did to the lines it saw. `active` is false when no filter was
