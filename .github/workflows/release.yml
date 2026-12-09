@@ -1241,7 +1241,7 @@ jobs:
 
       - name: GitHub Release
         # zizmor: ignore[superfluous-actions] tag publish keeps generate_release_notes and the fixed asset list
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           files: |
             nesso_${{ needs.subjects.outputs.ver }}_amd64.deb
