@@ -1284,6 +1284,7 @@ TEST_CASE("search and grep filter by trace, service, and level on flat JSON", "[
     CHECK(followed->trace->traces[0].trace_id == "4bf92f3577b34da6a3ce929d0e0e4736");
     CHECK(followed->trace->unfollowed.empty());
     CHECK(followed->trace->traces[0].rows.size() == 4);
+    CHECK(followed->trace->traces[0].rows.front().text == "payment timeout waiting for the bank");
 
     const auto camel = fixture.app.Search(nesso::SearchRequest{
         .query = "inventory", .index = corpus, .top_k = 1, .mode = nesso::SearchMode::Lexical, .trace = 1});

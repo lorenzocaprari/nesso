@@ -10,6 +10,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <format>
 #include <memory>
 #include <ranges>
@@ -175,6 +176,34 @@ auto WeakMatchFooter(const TextResults &results) -> std::string
                        FormatRowScore(best.score), FormatRowScore(WEAK_MATCH_SCORE));
 }
 
+static void AppendRepeatMark(std::string &out, const TextMatch &match)
+{
+    if (match.repeats <= 1)
+    {
+        return;
+    }
+    out.append(std::format(" x{}", match.repeats));
+    if (match.also_lines.empty())
+    {
+        return;
+    }
+    out.append(" also ");
+    bool first = true;
+    for (const std::uint64_t line : match.also_lines)
+    {
+        if (!first)
+        {
+            out.push_back(',');
+        }
+        first = false;
+        out.append(std::format("{}", line));
+    }
+    if (match.also_lines.size() < static_cast<std::size_t>(match.repeats - 1))
+    {
+        out.append(",...");
+    }
+}
+
 auto RenderCompactRows(const TextResults &results, bool group, ValueDisplay values) -> std::string
 {
     std::string out;
@@ -195,25 +224,9 @@ auto RenderCompactRows(const TextResults &results, bool group, ValueDisplay valu
         {
             out.append(std::format(" x{}", match.occurrences));
         }
-        else if (match.repeats > 1)
+        else
         {
-            out.append(std::format(" x{}", match.repeats));
-            if (!match.also_lines.empty())
-            {
-                out.append(" also ");
-                for (std::size_t index = 0; index < match.also_lines.size(); ++index)
-                {
-                    if (index != 0)
-                    {
-                        out.push_back(',');
-                    }
-                    out.append(std::format("{}", match.also_lines[index]));
-                }
-                if (match.also_lines.size() < static_cast<std::size_t>(match.repeats - 1))
-                {
-                    out.append(",...");
-                }
-            }
+            AppendRepeatMark(out, match);
         }
     }
     if (const std::string footer = WeakMatchFooter(results); !footer.empty())

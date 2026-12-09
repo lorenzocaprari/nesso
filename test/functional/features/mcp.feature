@@ -92,9 +92,8 @@ Feature: MCP server over stdio (experimental)
     And stdout does not contain "\"additionalProperties\""
     And stdout does not contain "\"minimum\""
     And stdout does not contain "\"maximum\""
-    And stdout does not contain "\"trace\""
     And stdout does not contain "\"reveal_values\""
-    And stdout does not contain "\"level\""
+    And stdout does not contain "\"host\""
 
   Scenario: overview runs as a tool without a model
     Given a directory "empty-models"

@@ -1109,6 +1109,53 @@ static auto LexicalGate(const nesso::core::MappedCorpus &corpus, SearchMode mode
     return {};
 }
 
+// What `RankSearchHits` reads. One argument keeps the function under the parameter cap.
+struct SearchHitInput
+{
+    const nesso::core::MappedCorpus *corpus = nullptr;
+    const std::vector<float> *dense_scores = nullptr;
+    const nesso::core::Bm25Result *bm25 = nullptr;
+    const nesso::core::QueryTokens *query_tokens = nullptr;
+    const SearchRequest *request = nullptr;
+    EffectiveMode effective = EffectiveMode::Dense;
+    size_t threads = 0;
+    std::span<const char> allowed;
+    std::span<const StaleSource> warnings;
+};
+
+// Identical lines share a score, so a short window holds them. A window that is
+// still one text is ranked in full, which is what fills `top_k` distinct rows.
+static auto RankSearchHits(const SearchHitInput &input) -> std::vector<RankedLine>
+{
+    const SearchRequest &request = *input.request;
+    const size_t asked = request.trace != 0 ? request.trace : request.top_k;
+    const bool collapse = request.collapse && !request.group && request.trace == 0;
+    const size_t line_count = input.corpus->Lines().size();
+    constexpr size_t COLLAPSE_FACTOR = 32;
+    constexpr size_t COLLAPSE_FLOOR = 256;
+    const size_t window = collapse ? std::min(line_count, std::max(asked * COLLAPSE_FACTOR, COLLAPSE_FLOOR)) : asked;
+    const SearchRankOptions options{.effective = input.effective,
+                                    .top_k = window,
+                                    .threads = input.threads,
+                                    .group = request.group,
+                                    .allowed = input.allowed};
+    std::vector<RankedLine> ranked =
+        SelectSearchRanked(*input.corpus, *input.dense_scores, *input.bm25, *input.query_tokens, options);
+    if (!collapse)
+    {
+        return ranked;
+    }
+    std::vector<RankedLine> collapsed = CollapseIdentical(*input.corpus, ranked, asked, input.warnings);
+    if (collapsed.size() < asked && ranked.size() == window && window < line_count)
+    {
+        SearchRankOptions full = options;
+        full.top_k = line_count;
+        ranked = SelectSearchRanked(*input.corpus, *input.dense_scores, *input.bm25, *input.query_tokens, full);
+        collapsed = CollapseIdentical(*input.corpus, ranked, asked, input.warnings);
+    }
+    return collapsed;
+}
+
 auto Nesso::Search(const SearchRequest &request) const -> std::expected<TextResults, Error>
 {
     const TraceSession session;
@@ -1184,32 +1231,15 @@ auto Nesso::Search(const SearchRequest &request) const -> std::expected<TextResu
 
     const SearchLineMeta line_meta = TallySearchLineMeta(*corpus, allowed);
     const ScopedStage stage{"rank"};
-    const size_t asked = request.trace != 0 ? request.trace : request.top_k;
-    const bool collapse = request.collapse && !request.group && request.trace == 0;
-    const size_t line_count = corpus->Lines().size();
-    // A short window first. Identical lines share a score, so they sit together
-    // at the front; a window that is still one text is ranked in full.
-    constexpr size_t collapse_factor = 32;
-    constexpr size_t collapse_floor = 256;
-    const size_t window = collapse ? std::min(line_count, std::max(asked * collapse_factor, collapse_floor)) : asked;
-    std::vector<RankedLine> ranked = SelectSearchRanked(
-        *corpus, dense_scores, bm25, query_tokens,
-        {.effective = effective, .top_k = window, .threads = threads, .group = request.group, .allowed = allowed});
-    if (collapse)
-    {
-        std::vector<RankedLine> collapsed = CollapseIdentical(*corpus, ranked, asked, source_warnings);
-        if (collapsed.size() < asked && ranked.size() == window && window < line_count)
-        {
-            ranked = SelectSearchRanked(*corpus, dense_scores, bm25, query_tokens,
-                                        {.effective = effective,
-                                         .top_k = line_count,
-                                         .threads = threads,
-                                         .group = request.group,
-                                         .allowed = allowed});
-            collapsed = CollapseIdentical(*corpus, ranked, asked, source_warnings);
-        }
-        ranked = std::move(collapsed);
-    }
+    const std::vector<RankedLine> ranked = RankSearchHits({.corpus = &*corpus,
+                                                           .dense_scores = &dense_scores,
+                                                           .bm25 = &bm25,
+                                                           .query_tokens = &query_tokens,
+                                                           .request = &request,
+                                                           .effective = effective,
+                                                           .threads = threads,
+                                                           .allowed = allowed,
+                                                           .warnings = source_warnings});
     if (ranked.empty())
     {
         auto failure = with_context(MakeError(ErrorKind::NoMatches, ErrorCause::None, {}, {}));

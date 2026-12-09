@@ -434,7 +434,7 @@ static auto AddGrepSubcommand(CLI::App &app, TextOptions &text) -> TextSubcomman
     cmd->add_option("files", text.files, TEXT_FILES_HELP)->required()->expected(1, -1)->check(InputFile());
     cmd->add_option("--json-field", text.json_field, "JSON object field to read")
         ->default_val("message")
-        ->each([&text](const std::string &) { text.json_field_explicit = true; });
+        ->each([&text](const std::string &) -> void { text.json_field_explicit = true; });
     auto *top_k =
         cmd->add_option("-k,--top-k", text.top_k, "Maximum number of matches to return, or groups with --group")
             ->default_val(5)
@@ -465,7 +465,7 @@ static auto AddIndexSubcommand(CLI::App &app, TextOptions &text) -> TextSubcomma
     cmd->add_option("files", text.files, TEXT_FILES_HELP)->required()->expected(1, -1)->check(InputFile());
     cmd->add_option("--json-field", text.json_field, "JSON object field to read")
         ->default_val("message")
-        ->each([&text](const std::string &) { text.json_field_explicit = true; });
+        ->each([&text](const std::string &) -> void { text.json_field_explicit = true; });
     cmd->add_flag("--quiet", text.quiet, "Suppress interactive progress output");
     AddArchiveLimits(cmd, text.index_archive_limits);
     return TextSubcommand{
@@ -505,7 +505,7 @@ static auto AddOverviewSubcommand(CLI::App &app, TextOptions &text) -> CLI::App 
     cmd->add_option("files", text.files, TEXT_FILES_HELP)->required()->expected(1, -1)->check(InputFile());
     cmd->add_option("--json-field", text.json_field, "JSON object field to read")
         ->default_val("message")
-        ->each([&text](const std::string &) { text.json_field_explicit = true; });
+        ->each([&text](const std::string &) -> void { text.json_field_explicit = true; });
     cmd->add_option("-k,--top-k", text.overview_top_k, "Maximum number of event types to list")
         ->default_val(DEFAULT_OVERVIEW_TOP_K)
         ->check(PositiveCount());

@@ -365,6 +365,21 @@ static void NoteTraceLine(GrepEmbedState &state, const GrepSourceCursor &cursor,
     state.traced.push_back(std::move(traced));
 }
 
+// Collapse keeps every copy. A group keeps the first. Otherwise dense keeps
+// `top_k` copies of each text, which is enough for the uncollapsed top-k.
+static auto KeepDenseLine(const GrepRequest &request, std::uint32_t occurrence) -> bool
+{
+    if (request.group)
+    {
+        return occurrence == 1;
+    }
+    if (request.collapse)
+    {
+        return true;
+    }
+    return occurrence <= request.top_k;
+}
+
 static void IngestGrepChunk(GrepEmbedState &state, GrepSourceCursor &cursor, nesso::parser::ParsedChunk chunk)
 {
     if (cursor.archive && (cursor.source.empty() || chunk.entry_start || chunk.source != cursor.source))
@@ -421,10 +436,7 @@ static void IngestGrepChunk(GrepEmbedState &state, GrepSourceCursor &cursor, nes
     UpdatePromise(state, state.promise[window], chunk.text, nesso::parser::LexicalInput(chunk));
 
     const std::uint32_t occurrence = state.distinct.Occurrences(entry_id);
-    // Collapse needs every copy so top_k counts distinct texts, not repeats.
-    const bool dense_candidate = state.request->group      ? occurrence == 1
-                                 : state.request->collapse ? true
-                                                           : occurrence <= state.request->top_k;
+    const bool dense_candidate = KeepDenseLine(*state.request, occurrence);
     GrepWaiting item{.ordinal = state.ordinal++,
                      .distinct_id = entry_id,
                      .source = cursor.source_id,

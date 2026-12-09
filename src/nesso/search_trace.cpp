@@ -70,6 +70,8 @@ struct LineIds
     std::string trace_id;
     std::string span_id;
     std::optional<uint64_t> time;
+    // The re-read message. Empty only when the record itself has no text.
+    std::string text;
 };
 
 // Corpus line ordinal to what a fresh parse of its source says.
@@ -134,7 +136,8 @@ static void VerifySource(const nesso::core::MappedCorpus &corpus, const nesso::c
                                               }
                                               found[ordinal] = {.trace_id = trace_id,
                                                                 .span_id = chunk.json_headers.span_id,
-                                                                .time = ParseTraceTime(chunk.json_headers.time)};
+                                                                .time = ParseTraceTime(chunk.json_headers.time),
+                                                                .text = chunk.text};
                                           });
     if (read)
     {
@@ -242,6 +245,11 @@ auto FollowCorpusTraces(const nesso::core::MappedCorpus &corpus, std::span<const
         line.trace_id = found->second.trace_id;
         line.span_id = found->second.span_id;
         line.time = found->second.time;
+        // A plain JSON line is not stored, so the message comes from the re-read.
+        if (!found->second.text.empty())
+        {
+            line.text = found->second.text;
+        }
         lines.push_back(std::move(line));
     }
     // An unverified line joins each followed trace whose id is among its terms.
