@@ -51,13 +51,15 @@ static auto LineHasTerms(const nesso::core::MappedCorpus &corpus, size_t ordinal
         });
 }
 
-// A line can name a trace id only if it is a stored export message whose BM25
-// terms hold the pieces of `trace_id` (or, before that name, of `traceId`).
+// A line can name a trace id when its BM25 terms hold the pieces of `trace_id`
+// (or `traceId` / `traceID`) and the source can be read again: a stored export
+// message, or any other record with a byte range. Flat JSON lines are not
+// stored, but a sibling `trace_id` is still in their terms.
 static auto MayHaveTraceId(const nesso::core::MappedCorpus &corpus, size_t ordinal) -> bool
 {
     static const std::vector<std::string> MARKER{"trace", "id"};
     const nesso::core::CorpusLine &line = corpus.Lines()[ordinal];
-    return line.distinct_id != nesso::core::NO_DISTINCT && line.stored_text.has_value() &&
+    return line.distinct_id != nesso::core::NO_DISTINCT && (line.stored_text.has_value() || line.byte_length != 0) &&
            LineHasTerms(corpus, ordinal, MARKER);
 }
 

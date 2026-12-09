@@ -103,6 +103,29 @@ Feature: OpenTelemetry fields and traces
     And stdout is empty
     And stderr contains "Hit at rank 1 has no trace_id."
 
+  Scenario: search follows a trace id on a flat JSON line indexed by body
+    Given a file "flat.jsonl" with:
+      """
+      {"body":"payment timeout waiting for the bank","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"00f067aa0ba902b7","severity":"ERROR","service":"checkout"}
+      {"body":"gateway received charge","traceId":"4bf92f3577b34da6a3ce929d0e0e4736","severity":"INFO","service":"gateway"}
+      {"body":"inventory reserved","trace_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","severity":"INFO","service":"inventory"}
+      {"body":"heartbeat ok","severity":"INFO","service":"checkout"}
+      """
+    When I run nesso with arguments index -o {dir}/flat.nesso --json-field body {dir}/flat.jsonl
+    Then the exit code is 0
+    When I run nesso with arguments search "payment timeout" -i {dir}/flat.nesso --mode lexical --trace
+    Then the exit code is 0
+    And stdout contains "payment timeout waiting for the bank"
+    And stdout contains "gateway received charge"
+    And stdout does not contain "inventory reserved"
+    And stdout does not contain "heartbeat ok"
+    And stderr contains "Followed trace 4bf92f3577b34da6a3ce929d0e0e4736"
+    And stderr does not contain "has no trace_id"
+    When I run nesso with arguments grep "payment timeout" {dir}/flat.jsonl --json-field body --mode lexical --service checkout --level error
+    Then the exit code is 0
+    And stdout contains "payment timeout waiting for the bank"
+    And stdout does not contain "gateway received charge"
+
   Scenario: plain lines have no ids and no trace
     Given a file "app.log" with:
       """

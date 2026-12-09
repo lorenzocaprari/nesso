@@ -47,8 +47,16 @@ struct JsonHeaderFields
 [[nodiscard]] auto FlattenJsonLexicalText(const nlohmann::json &document, std::string_view json_field,
                                           std::string_view field_text) -> std::string;
 
-/// Copies non-empty top-level strings named `time`, `host`, `level`, and
-/// `process`. Other keys and non-strings stay empty.
+/// Copies header slots from a JSON object that is not an export record.
+///
+/// `time`, `host`, `level`, and `process` are the top-level strings of those
+/// names. `level` also accepts `severity` and `severityText`. `service` accepts
+/// `service`, `service.name`, and `serviceName`, then the same name in
+/// `attributes` or `resource.attributes` (a string map or an OpenTelemetry
+/// key/value array). `trace_id` and `span_id` accept those names and
+/// `traceId`/`traceID` and `spanId`/`spanID`, including under `attributes`.
+/// An empty string or an all-zero id fills nothing. Nested keys other than
+/// those, numbers, booleans, null, and arrays do not fill a slot.
 [[nodiscard]] auto ReadJsonHeaderFields(const nlohmann::json &document) -> JsonHeaderFields;
 
 /// Replaces each `HeaderFields` view whose JSON string is non-empty.
