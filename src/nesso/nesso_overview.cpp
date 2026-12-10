@@ -155,7 +155,9 @@ auto Overview(const OverviewRequest &request) -> std::expected<OverviewResults, 
     // Without a filter every kept line is tallied, so `seen` is `tally.Lines()`.
     if (tally.Lines() == 0)
     {
-        return std::unexpected(NothingCounted(files, std::move(counts), std::move(scan.bundle_skips), seen));
+        Error error = NothingCounted(files, std::move(counts), std::move(scan.bundle_skips), seen);
+        error.json_field_explicit = request.json_field_explicit;
+        return std::unexpected(std::move(error));
     }
     return MakeResults(tally, request, std::move(counts), std::move(scan.bundle_skips));
 }

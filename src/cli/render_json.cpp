@@ -48,6 +48,26 @@ static auto DumpText(std::string_view text, ValueDisplay values) -> std::string
     return DumpString(values == ValueDisplay::Masked ? nesso::parser::PrivacyMask(text) : std::string{text});
 }
 
+static void AppendRepeats(std::string &out, const TextMatch &match)
+{
+    if (match.repeats <= 1)
+    {
+        return;
+    }
+    out.append(",\"repeats\":");
+    out.append(std::format("{}", match.repeats));
+    out.append(",\"also_lines\":[");
+    for (std::size_t index = 0; index < match.also_lines.size(); ++index)
+    {
+        if (index != 0)
+        {
+            out.push_back(',');
+        }
+        out.append(std::format("{}", match.also_lines[index]));
+    }
+    out.push_back(']');
+}
+
 static void AppendOptionalFloat(std::string &out, std::optional<float> value)
 {
     if (!value)
@@ -86,6 +106,7 @@ auto RenderMatchJson(const TextMatch &match, std::size_t rank, ValueDisplay valu
     AppendOptionalFloat(out, match.lexical);
     if (values == ValueDisplay::Masked)
     {
+        AppendRepeats(out, match);
         out.push_back('}');
         return out;
     }
@@ -99,6 +120,7 @@ auto RenderMatchJson(const TextMatch &match, std::size_t rank, ValueDisplay valu
         out.append(",\"span_id\":");
         out.append(DumpString(match.span_id));
     }
+    AppendRepeats(out, match);
     out.push_back('}');
     return out;
 }

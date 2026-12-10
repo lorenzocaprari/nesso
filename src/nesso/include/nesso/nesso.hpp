@@ -133,6 +133,14 @@ struct Error
     size_t truncated_lines = 0;
     size_t binary_entries = 0;
     std::string json_field = "message";
+    /// The caller passed the JSON field, so the hint must not say to set it.
+    bool json_field_explicit = false;
+    /// Top-level string keys from the first JSON objects that lacked the field.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    std::vector<std::string> present_fields{};
+    size_t field_sample_lines = 0;
+    bool selected_field_not_string = false;
+    bool present_fields_truncated = false;
     std::string note;
     std::vector<StaleSource> stale_sources;
     std::vector<BundleSkipSummary> bundle_skips;
@@ -153,10 +161,15 @@ struct Error
 /// `EmptyInput` is a reason, without an "Error:" prefix. A non-empty `note` on
 /// `EmptyInput` is the zero-chunk `index` line. When no line is indexable
 /// because lines lack the JSON field, the message names the field and says to
-/// set `field_option` (the flag or argument that selects it).
+/// set `field_option` (the flag or argument that selects it), unless
+/// `json_field_explicit` is set. A sample of the objects lists their top-level
+/// string fields.
 [[nodiscard]] auto Message(const Error &error, std::string_view field_option = "--json-field") -> std::string;
 
 inline constexpr size_t DEFAULT_TEXT_TOP_K = 5;
+
+/// Other line numbers kept on a collapsed row, after the best line.
+inline constexpr std::size_t MAX_COLLAPSED_LINES = 8;
 
 struct TextResults;
 
@@ -192,11 +205,16 @@ struct GrepRequest
     std::vector<std::filesystem::path> files;
     size_t top_k = DEFAULT_TEXT_TOP_K;
     std::string json_field = "message";
+    /// The caller passed `json_field`, so a missing-field error does not say to set it.
+    bool json_field_explicit = false;
     bool progress = false;
     bool json = false;
     SearchMode mode = SearchMode::Auto;
     /// One row per masked dedup key. `-k` then counts groups.
     bool group = false;
+    /// One row per identical message text. `top_k` then counts those rows.
+    /// The command line leaves this off.
+    bool collapse = false;
     /// 0 lists matches. N follows the traces of the top N hits instead, and
     /// `top_k` is then N.
     size_t trace = 0;
@@ -216,6 +234,8 @@ struct IndexRequest
     std::vector<std::filesystem::path> files;
     std::filesystem::path output;
     std::string json_field = "message";
+    /// The caller passed `json_field`, so a missing-field error does not say to set it.
+    bool json_field_explicit = false;
     bool progress = false;
     /// Caps for tar and zip bundles. Plain files ignore them.
     nesso::parser::ArchiveLimits archive_limits{};
@@ -230,6 +250,9 @@ struct SearchRequest
     SearchMode mode = SearchMode::Auto;
     /// One row per masked dedup key. `-k` then counts groups.
     bool group = false;
+    /// One row per identical message text. `top_k` then counts those rows.
+    /// The command line leaves this off.
+    bool collapse = false;
     /// 0 lists matches. N follows the traces of the top N hits instead, and
     /// `top_k` is then N.
     size_t trace = 0;
@@ -247,6 +270,11 @@ struct TextMatch
     std::string text;
     bool array_element = false;
     uint32_t occurrences = 1;
+    /// Identical-text copies collapsed into this row, including this line.
+    /// 1 when collapse is off. Other line numbers are `also_lines`, capped.
+    uint32_t repeats = 1;
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    std::vector<uint64_t> also_lines{};
     /// Effective mode after routing: `dense`, `hybrid`, or `lexical`.
     std::string mode = "dense";
     std::optional<float> dense;

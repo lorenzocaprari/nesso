@@ -123,3 +123,40 @@ TEST_CASE("service and trace slots come only from a record's own fields", "[json
     CHECK(fields.span_id == "def");
     CHECK(fields.level == "ERROR");
 }
+
+TEST_CASE("flat JSON reads trace, span, service, and level aliases", "[json_fields][parser][Unit]")
+{
+    const JsonHeaderFields snake = ReadJsonHeaderFields(nlohmann::json::parse(
+        R"({"body":"payment timeout","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"00f067aa0ba902b7","severity":"ERROR","service":"checkout"})"));
+    CHECK(snake.trace_id == "4bf92f3577b34da6a3ce929d0e0e4736");
+    CHECK(snake.span_id == "00f067aa0ba902b7");
+    CHECK(snake.level == "ERROR");
+    CHECK(snake.service == "checkout");
+
+    const JsonHeaderFields camel = ReadJsonHeaderFields(nlohmann::json::parse(
+        R"({"body":"x","traceId":"abc","spanId":"def","severityText":"WARN","service.name":"gateway"})"));
+    CHECK(camel.trace_id == "abc");
+    CHECK(camel.span_id == "def");
+    CHECK(camel.level == "WARN");
+    CHECK(camel.service == "gateway");
+
+    const JsonHeaderFields caps =
+        ReadJsonHeaderFields(nlohmann::json::parse(R"({"traceID":"abc","spanID":"def","serviceName":"pay"})"));
+    CHECK(caps.trace_id == "abc");
+    CHECK(caps.span_id == "def");
+    CHECK(caps.service == "pay");
+
+    const JsonHeaderFields zeros =
+        ReadJsonHeaderFields(nlohmann::json::parse(R"({"trace_id":"0000","traceId":"abc"})"));
+    CHECK(zeros.trace_id == "abc");
+
+    const JsonHeaderFields nested = ReadJsonHeaderFields(nlohmann::json::parse(
+        R"({"body":"x","attributes":[{"key":"trace_id","value":{"stringValue":"nested"}},{"key":"service.name","value":{"stringValue":"payments"}}]})"));
+    CHECK(nested.trace_id == "nested");
+    CHECK(nested.service == "payments");
+
+    const JsonHeaderFields resource = ReadJsonHeaderFields(nlohmann::json::parse(
+        R"({"body":"x","resource":{"attributes":[{"key":"service.name","value":{"stringValue":"frontend"}}]}})"));
+    CHECK(resource.service == "frontend");
+    CHECK(resource.trace_id.empty());
+}

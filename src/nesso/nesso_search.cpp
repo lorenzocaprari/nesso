@@ -259,6 +259,9 @@ struct RankedLine
     float lexical = 0.0F;
     bool has_dense = false;
     bool has_lexical = false;
+    uint32_t repeats = 1;
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    std::vector<uint64_t> also_lines{};
 };
 } // namespace
 
@@ -755,6 +758,82 @@ static auto ResolveSearchMatchText(const nesso::core::MappedCorpus &corpus, cons
     return std::move(*reread);
 }
 
+static auto IndexedText(const nesso::core::MappedCorpus &corpus, std::size_t ordinal, bool first_of_key) -> std::string;
+static auto FirstOrdinals(const nesso::core::MappedCorpus &corpus) -> std::vector<std::uint64_t>;
+
+// The text a row will print, without recording a warning. A stale line that is
+// not the first of its key prints the masked template, matching materialize.
+static auto LineMessage(const nesso::core::MappedCorpus &corpus, size_t ordinal, std::span<const StaleSource> warnings,
+                        const std::vector<std::uint64_t> &first) -> std::string
+{
+    const nesso::core::CorpusLine &line = corpus.Lines()[ordinal];
+    const nesso::core::SourceInfo &source = corpus.Sources()[line.source_index];
+    if (!line.stored_text.has_value() && SourcePathIsStale(warnings, source.path))
+    {
+        const bool first_of_key = line.distinct_id < first.size() && first[line.distinct_id] == ordinal;
+        return IndexedText(corpus, ordinal, first_of_key);
+    }
+    if (line.stored_text.has_value())
+    {
+        return std::string{*line.stored_text};
+    }
+    auto reread = nesso::parser::Chunker::ReadRecord(source.location,
+                                                     {.text = {},
+                                                      .line_number = line.line_number,
+                                                      .byte_offset = line.byte_offset,
+                                                      .array_element = line.array_element,
+                                                      .byte_length = line.byte_length},
+                                                     source.json_field, MAX_LINE_LENGTH);
+    if (!reread)
+    {
+        return std::string{corpus.Texts()[line.distinct_id]};
+    }
+    const auto after = nesso::core::SourceInfoFor(source.location, source.json_field);
+    if (!after || !SameSource(source, *after))
+    {
+        return std::string{corpus.Texts()[line.distinct_id]};
+    }
+    return std::move(*reread);
+}
+
+// One row per identical message. `ranked` is in rank order. Copies of a kept
+// text that sit after `top_k` distinct texts still count.
+static auto CollapseIdentical(const nesso::core::MappedCorpus &corpus, const std::vector<RankedLine> &ranked,
+                              size_t top_k, std::span<const StaleSource> warnings) -> std::vector<RankedLine>
+{
+    std::vector<RankedLine> kept;
+    std::vector<std::pair<std::string, std::size_t>> seen;
+    const std::vector<std::uint64_t> first = FirstOrdinals(corpus);
+    kept.reserve(std::min(top_k, ranked.size()));
+    for (const RankedLine &hit : ranked)
+    {
+        std::string text = LineMessage(corpus, static_cast<size_t>(hit.ordinal), warnings, first);
+        const auto found = std::ranges::find(seen, text, &std::pair<std::string, std::size_t>::first);
+        if (found == seen.end())
+        {
+            if (kept.size() >= top_k)
+            {
+                continue;
+            }
+            seen.emplace_back(std::move(text), kept.size());
+            RankedLine row = hit;
+            row.repeats = 1;
+            kept.push_back(std::move(row));
+            continue;
+        }
+        RankedLine &row = kept[found->second];
+        if (row.repeats < std::numeric_limits<std::uint32_t>::max())
+        {
+            ++row.repeats;
+        }
+        if (row.also_lines.size() < MAX_COLLAPSED_LINES)
+        {
+            row.also_lines.push_back(corpus.Lines()[static_cast<size_t>(hit.ordinal)].line_number);
+        }
+    }
+    return kept;
+}
+
 static auto MakeSearchMatch(const nesso::core::MappedCorpus &corpus, const RankedLine &hit,
                             const std::vector<std::uint32_t> &occurrences, std::string_view mode_label,
                             std::string text) -> TextMatch
@@ -767,6 +846,8 @@ static auto MakeSearchMatch(const nesso::core::MappedCorpus &corpus, const Ranke
                     .text = std::move(text),
                     .array_element = line.array_element,
                     .occurrences = occurrences[line.distinct_id],
+                    .repeats = hit.repeats,
+                    .also_lines = hit.also_lines,
                     .mode = std::string{mode_label},
                     .dense = std::nullopt,
                     .lexical = std::nullopt};
@@ -1028,6 +1109,56 @@ static auto LexicalGate(const nesso::core::MappedCorpus &corpus, SearchMode mode
     return {};
 }
 
+// What `RankSearchHits` reads. One argument keeps the function under the parameter cap.
+namespace
+{
+struct SearchHitInput
+{
+    const nesso::core::MappedCorpus *corpus = nullptr;
+    const std::vector<float> *dense_scores = nullptr;
+    const nesso::core::Bm25Result *bm25 = nullptr;
+    const nesso::core::QueryTokens *query_tokens = nullptr;
+    const SearchRequest *request = nullptr;
+    EffectiveMode effective = EffectiveMode::Dense;
+    size_t threads = 0;
+    std::span<const char> allowed;
+    std::span<const StaleSource> warnings;
+};
+} // namespace
+
+// Identical lines share a score, so a short window holds them. A window that is
+// still one text is ranked in full, which is what fills `top_k` distinct rows.
+static auto RankSearchHits(const SearchHitInput &input) -> std::vector<RankedLine>
+{
+    const SearchRequest &request = *input.request;
+    const size_t asked = request.trace != 0 ? request.trace : request.top_k;
+    const bool collapse = request.collapse && !request.group && request.trace == 0;
+    const size_t line_count = input.corpus->Lines().size();
+    constexpr size_t collapse_factor = 32;
+    constexpr size_t collapse_floor = 256;
+    const size_t window = collapse ? std::min(line_count, std::max(asked * collapse_factor, collapse_floor)) : asked;
+    const SearchRankOptions options{.effective = input.effective,
+                                    .top_k = window,
+                                    .threads = input.threads,
+                                    .group = request.group,
+                                    .allowed = input.allowed};
+    std::vector<RankedLine> ranked =
+        SelectSearchRanked(*input.corpus, *input.dense_scores, *input.bm25, *input.query_tokens, options);
+    if (!collapse)
+    {
+        return ranked;
+    }
+    std::vector<RankedLine> collapsed = CollapseIdentical(*input.corpus, ranked, asked, input.warnings);
+    if (collapsed.size() < asked && ranked.size() == window && window < line_count)
+    {
+        SearchRankOptions full = options;
+        full.top_k = line_count;
+        ranked = SelectSearchRanked(*input.corpus, *input.dense_scores, *input.bm25, *input.query_tokens, full);
+        collapsed = CollapseIdentical(*input.corpus, ranked, asked, input.warnings);
+    }
+    return collapsed;
+}
+
 auto Nesso::Search(const SearchRequest &request) const -> std::expected<TextResults, Error>
 {
     const TraceSession session;
@@ -1103,13 +1234,15 @@ auto Nesso::Search(const SearchRequest &request) const -> std::expected<TextResu
 
     const SearchLineMeta line_meta = TallySearchLineMeta(*corpus, allowed);
     const ScopedStage stage{"rank"};
-    const std::vector<RankedLine> ranked =
-        SelectSearchRanked(*corpus, dense_scores, bm25, query_tokens,
-                           {.effective = effective,
-                            .top_k = request.trace != 0 ? request.trace : request.top_k,
-                            .threads = threads,
-                            .group = request.group,
-                            .allowed = allowed});
+    const std::vector<RankedLine> ranked = RankSearchHits({.corpus = &*corpus,
+                                                           .dense_scores = &dense_scores,
+                                                           .bm25 = &bm25,
+                                                           .query_tokens = &query_tokens,
+                                                           .request = &request,
+                                                           .effective = effective,
+                                                           .threads = threads,
+                                                           .allowed = allowed,
+                                                           .warnings = source_warnings});
     if (ranked.empty())
     {
         auto failure = with_context(MakeError(ErrorKind::NoMatches, ErrorCause::None, {}, {}));

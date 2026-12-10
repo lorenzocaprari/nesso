@@ -149,3 +149,11 @@ Youden's J is highest at 4.87 for the pooled calls (true-positive rate 0.74, tru
 ### Confirmation after the amendment
 
 After the code change, run the plain nesso arm of `scripts/eval-agent-llm` three times with Sonnet on the hard development split, with the harness that counts streamed usage for sessions cut off at the turn budget. Keep the change if the mean input tokens (incl. cache) are at most 854,472 and the found count is 28 of 28 in each repeat, or the mean is at least 27.5 with no repeat below 27. Otherwise revise again. Do not read the test split. A confirmation run of the #427 build has not been recorded in this repository.
+
+## Amendment 2026-12-09
+
+Agents looking up one trace id, or reading a top-k full of copies of one message, stopped after a single `search`. `trace`, `service`, and `level` go back on MCP `grep` and `search` as one string each, wired to the same slot filter as `--service` and `--level`. `trace` is the trace id of the line. It is not `nesso grep --trace`, which still follows the trace of a hit and stays a command-line flag. `host` and `reveal_values` stay off the tool list. `overview` does not take the three filters.
+
+Identical message text in an MCP `grep` or `search` result is one row unless `group` is set. `top_k` counts those rows. The row keeps the best line's number, a repeat count, and the other line numbers, capped at 8. Text rows append ` xN also <lines>`. `format: json` adds `repeats` and `also_lines` and does not rename or drop a key. `group` stays opt-in and still collapses masked templates.
+
+The tool-list budget stays 2,700 bytes. Descriptions say to raise `top_k` or pass `trace` for an id or an exact string, and that `group` collapses repeats. Flat JSON lines fill the trace, service, and level slots from `trace_id` / `traceId` / `traceID` and the service and severity names in [docs/usage.md](../usage.md), so `--trace` can follow an id that was never stored in the corpus. The record stays `proposed`.

@@ -35,6 +35,8 @@ struct OverviewRequest
     std::vector<std::filesystem::path> files;
     size_t top_k = DEFAULT_OVERVIEW_TOP_K;
     std::string json_field = "message";
+    /// The caller passed `json_field`, so a missing-field error does not say to set it.
+    bool json_field_explicit = false;
     EventOrder order = EventOrder::Rare;
     /// Caps for tar and zip bundles. Plain files ignore them.
     nesso::parser::ArchiveLimits archive_limits{};

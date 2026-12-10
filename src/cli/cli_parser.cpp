@@ -315,6 +315,7 @@ struct TextOptions
     size_t top_k = DEFAULT_TEXT_TOP_K;
     std::string model_dir;
     std::string json_field = "message";
+    bool json_field_explicit = false;
     bool quiet = false;
     bool json = false;
     bool group = false;
@@ -431,7 +432,9 @@ static auto AddGrepSubcommand(CLI::App &app, TextOptions &text) -> TextSubcomman
     auto *cmd = app.add_subcommand("grep", "Semantic search of text files. See docs/usage.md.");
     cmd->add_option("query", text.query, "Natural-language query")->required();
     cmd->add_option("files", text.files, TEXT_FILES_HELP)->required()->expected(1, -1)->check(InputFile());
-    cmd->add_option("--json-field", text.json_field, "JSON object field to read")->default_val("message");
+    cmd->add_option("--json-field", text.json_field, "JSON object field to read")
+        ->default_val("message")
+        ->each([&text](const std::string &) -> void { text.json_field_explicit = true; });
     auto *top_k =
         cmd->add_option("-k,--top-k", text.top_k, "Maximum number of matches to return, or groups with --group")
             ->default_val(5)
@@ -460,7 +463,9 @@ static auto AddIndexSubcommand(CLI::App &app, TextOptions &text) -> TextSubcomma
     auto *cmd = app.add_subcommand("index", "Embed text into a corpus file. See docs/usage.md.");
     cmd->add_option("-o,--output", text.output, "Corpus file to write")->required();
     cmd->add_option("files", text.files, TEXT_FILES_HELP)->required()->expected(1, -1)->check(InputFile());
-    cmd->add_option("--json-field", text.json_field, "JSON object field to read")->default_val("message");
+    cmd->add_option("--json-field", text.json_field, "JSON object field to read")
+        ->default_val("message")
+        ->each([&text](const std::string &) -> void { text.json_field_explicit = true; });
     cmd->add_flag("--quiet", text.quiet, "Suppress interactive progress output");
     AddArchiveLimits(cmd, text.index_archive_limits);
     return TextSubcommand{
@@ -498,7 +503,9 @@ static auto AddOverviewSubcommand(CLI::App &app, TextOptions &text) -> CLI::App 
 {
     auto *cmd = app.add_subcommand("overview", "List rare or new event types of text files. No model is loaded.");
     cmd->add_option("files", text.files, TEXT_FILES_HELP)->required()->expected(1, -1)->check(InputFile());
-    cmd->add_option("--json-field", text.json_field, "JSON object field to read")->default_val("message");
+    cmd->add_option("--json-field", text.json_field, "JSON object field to read")
+        ->default_val("message")
+        ->each([&text](const std::string &) -> void { text.json_field_explicit = true; });
     cmd->add_option("-k,--top-k", text.overview_top_k, "Maximum number of event types to list")
         ->default_val(DEFAULT_OVERVIEW_TOP_K)
         ->check(PositiveCount());
@@ -530,6 +537,7 @@ static auto MakeOverviewCommand(const TextOptions &text) -> ParsedCommand
                              OverviewCommand{.request = OverviewRequest{.files = ToPaths(text.files),
                                                                         .top_k = text.overview_top_k,
                                                                         .json_field = text.json_field,
+                                                                        .json_field_explicit = text.json_field_explicit,
                                                                         .order = text.order == "new" ? EventOrder::New
                                                                                                      : EventOrder::Rare,
                                                                         .archive_limits = text.overview_archive_limits,
@@ -565,20 +573,22 @@ static auto MakeParsedCommand(const CLI::App &grep_cmd, const CLI::App &index_cm
             provisional = text.provisional;
         }
         return ParsedCommand{.config = ConfigFrom(model_dir_opt, text, threads, cache),
-                             .request = GrepCommand{.request = GrepRequest{.query = text.query,
-                                                                           .files = ToPaths(text.files),
-                                                                           .top_k = text.top_k,
-                                                                           .json_field = text.json_field,
-                                                                           .progress = !text.quiet,
-                                                                           .json = text.json,
-                                                                           .mode = ParseSearchMode(text.mode),
-                                                                           .group = text.group,
-                                                                           .trace = text.trace,
-                                                                           .archive_limits = text.grep_archive_limits,
-                                                                           .observer = nullptr,
-                                                                           .filter = text.filter},
-                                                    .provisional = provisional,
-                                                    .values = ValueDisplayFor(text.privacy, text.reveal_values)}};
+                             .request =
+                                 GrepCommand{.request = GrepRequest{.query = text.query,
+                                                                    .files = ToPaths(text.files),
+                                                                    .top_k = text.top_k,
+                                                                    .json_field = text.json_field,
+                                                                    .json_field_explicit = text.json_field_explicit,
+                                                                    .progress = !text.quiet,
+                                                                    .json = text.json,
+                                                                    .mode = ParseSearchMode(text.mode),
+                                                                    .group = text.group,
+                                                                    .trace = text.trace,
+                                                                    .archive_limits = text.grep_archive_limits,
+                                                                    .observer = nullptr,
+                                                                    .filter = text.filter},
+                                             .provisional = provisional,
+                                             .values = ValueDisplayFor(text.privacy, text.reveal_values)}};
     }
     if (index_cmd.parsed())
     {
@@ -586,6 +596,7 @@ static auto MakeParsedCommand(const CLI::App &grep_cmd, const CLI::App &index_cm
                              .request = IndexRequest{.files = ToPaths(text.files),
                                                      .output = text.output,
                                                      .json_field = text.json_field,
+                                                     .json_field_explicit = text.json_field_explicit,
                                                      .progress = !text.quiet,
                                                      .archive_limits = text.index_archive_limits}};
     }

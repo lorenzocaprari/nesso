@@ -204,6 +204,25 @@ TEST_CASE("level ignores ASCII case and has no aliases", "[field_filter]")
     CHECK_FALSE(Matches(FilterOf({}, {"err"}, {}), error));
 }
 
+TEST_CASE("a trace id matches byte for byte and an empty id does not pass", "[field_filter]")
+{
+    nesso::parser::JsonHeaderFields json;
+    json.trace_id = "abc";
+    const nesso::LineFields fields = FieldsOf("payment timeout", json);
+    FieldFilter filter;
+    filter.trace = {"abc"};
+    CHECK(nesso::IsActive(filter));
+    CHECK(Matches(filter, fields));
+    filter.trace = {"ABC"};
+    CHECK_FALSE(Matches(filter, fields));
+    filter.trace = {"abc"};
+    filter.service = {"checkout"};
+    CHECK_FALSE(Matches(filter, fields));
+    json.service = "checkout";
+    CHECK(Matches(filter, FieldsOf("payment timeout", json)));
+    CHECK_FALSE(Matches(filter, FieldsOf("plain line", NO_JSON)));
+}
+
 TEST_CASE("host and service match byte for byte", "[field_filter]")
 {
     const nesso::parser::JsonHeaderFields json{.host = "Web-1", .service = "checkout"};

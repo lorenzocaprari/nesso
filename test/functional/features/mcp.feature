@@ -92,9 +92,8 @@ Feature: MCP server over stdio (experimental)
     And stdout does not contain "\"additionalProperties\""
     And stdout does not contain "\"minimum\""
     And stdout does not contain "\"maximum\""
-    And stdout does not contain "\"trace\""
     And stdout does not contain "\"reveal_values\""
-    And stdout does not contain "\"level\""
+    And stdout does not contain "\"host\""
 
   Scenario: overview runs as a tool without a model
     Given a directory "empty-models"
@@ -297,10 +296,37 @@ Feature: MCP server over stdio (experimental)
     Then the exit code is 0
     And every stdout line is a JSON-RPC message
     And stdout line 2 has "result.isError" equal to "true"
-    And stdout line 2 has "result.content.0.text" equal to "nothing to search in 'rows.jsonl': no indexable lines; 2 lines have no \"message\" field (set json_field)"
+    And stdout line 2 has "result.content.0.text" equal to "nothing to search in 'rows.jsonl': no indexable lines; 2 lines have no \"message\" field (set json_field); top-level string fields: body"
     And stdout line 3 has "result.isError" equal to "false"
     And stdout line 3 has 1 content blocks
     And stdout line 3 content block 1 contains "\"lines\":2,\"types\":2,"
+
+  Scenario: a wrong json_field lists the string fields and identical lines collapse
+    Given a file "rows.jsonl" with:
+      """
+      {"body":"event 4bf92f3577b34da6a3ce929d0e0e4736","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","severity":"ERROR","service":"checkout"}
+      {"body":"event 4bf92f3577b34da6a3ce929d0e0e4736","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","severity":"ERROR","service":"checkout"}
+      {"body":"inventory 4bf92f3577b34da6a3ce929d0e0e4736","trace_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","severity":"INFO","service":"inventory"}
+      """
+    And stdin is:
+      """
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"overview","arguments":{"files":["rows.jsonl"],"json_field":"traceId"}}}
+      {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"grep","arguments":{"query":"4bf92f3577b34da6a3ce929d0e0e4736","files":["rows.jsonl"],"json_field":"body","privacy":false,"top_k":5,"trace":"4bf92f3577b34da6a3ce929d0e0e4736"}}}
+      {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"grep","arguments":{"query":"4bf92f3577b34da6a3ce929d0e0e4736","files":["rows.jsonl"],"json_field":"body","privacy":false,"service":"inventory","level":"info"}}}
+      """
+    When I run nesso with arguments mcp
+    Then the exit code is 0
+    And every stdout line is a JSON-RPC message
+    And stdout line 2 has "result.isError" equal to "true"
+    And stdout line 2 has "result.content.0.text" equal to "nothing to search in 'rows.jsonl': no indexable lines; 3 lines have no \"traceId\" field; top-level string fields: body, service, severity, trace_id"
+    And stdout line 2 content block 1 does not contain "set json_field"
+    And stdout line 3 has "result.isError" equal to "false"
+    And stdout line 3 content block 1 contains "event 4bf92f3577b34da6a3ce929d0e0e4736 x2 also 2"
+    And stdout line 3 content block 1 does not contain "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    And stdout line 4 has "result.isError" equal to "false"
+    And stdout line 4 content block 1 contains "inventory 4bf92f3577b34da6a3ce929d0e0e4736"
+    And stdout line 4 content block 1 does not contain "x2"
 
   Scenario: top_k over the cap is an error result that names the range, and the cap itself is accepted
     Given a file "app.log" with:

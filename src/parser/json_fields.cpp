@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -116,6 +117,118 @@ static auto HeaderString(const nlohmann::json &document, const char *key) -> std
     return text;
 }
 
+// W3C trace and span ids of all zeros are the invalid id, so they are absent.
+static auto ZeroId(std::string_view value) noexcept -> bool
+{
+    return value.find_first_not_of('0') == std::string_view::npos;
+}
+
+static auto FirstString(const nlohmann::json &object, std::initializer_list<const char *> keys) -> std::string
+{
+    for (const char *key : keys)
+    {
+        std::string text = HeaderString(object, key);
+        if (!text.empty())
+        {
+            return text;
+        }
+    }
+    return {};
+}
+
+static auto FirstId(const nlohmann::json &object, std::initializer_list<const char *> keys) -> std::string
+{
+    for (const char *key : keys)
+    {
+        std::string text = HeaderString(object, key);
+        if (!text.empty() && !ZeroId(text))
+        {
+            return text;
+        }
+    }
+    return {};
+}
+
+// A string under `attributes`, either a map or an OpenTelemetry key/value list.
+static auto AttributeString(const nlohmann::json &owner, std::string_view name) -> std::string
+{
+    if (!owner.is_object())
+    {
+        return {};
+    }
+    const auto attributes = owner.find("attributes");
+    if (attributes == owner.end())
+    {
+        return {};
+    }
+    if (attributes->is_object())
+    {
+        const auto found = attributes->find(name);
+        if (found != attributes->end() && found->is_string())
+        {
+            std::string text = found->get_ref<const std::string &>();
+            if (!text.empty())
+            {
+                return text;
+            }
+        }
+        return {};
+    }
+    if (!attributes->is_array())
+    {
+        return {};
+    }
+    for (const nlohmann::json &entry : *attributes)
+    {
+        if (!entry.is_object() || HeaderString(entry, "key") != name)
+        {
+            continue;
+        }
+        const auto value = entry.find("value");
+        if (value == entry.end())
+        {
+            continue;
+        }
+        std::string text = HeaderString(*value, "stringValue");
+        if (text.empty() && value->is_string())
+        {
+            text = value->get_ref<const std::string &>();
+        }
+        if (!text.empty())
+        {
+            return text;
+        }
+    }
+    return {};
+}
+
+static auto FirstIdFromAttributes(const nlohmann::json &owner, std::initializer_list<const char *> keys) -> std::string
+{
+    for (const char *key : keys)
+    {
+        std::string text = AttributeString(owner, key);
+        if (!text.empty() && !ZeroId(text))
+        {
+            return text;
+        }
+    }
+    return {};
+}
+
+static auto ChildObject(const nlohmann::json &document, const char *key) -> const nlohmann::json *
+{
+    if (!document.is_object())
+    {
+        return nullptr;
+    }
+    const auto found = document.find(key);
+    if (found == document.end() || !found->is_object())
+    {
+        return nullptr;
+    }
+    return &*found;
+}
+
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): field name, then the kept field text.
 auto FlattenJsonLexicalText(const nlohmann::json &document, std::string_view json_field, std::string_view field_text)
     -> std::string
@@ -146,10 +259,44 @@ auto FlattenJsonLexicalText(const nlohmann::json &document, std::string_view jso
 
 auto ReadJsonHeaderFields(const nlohmann::json &document) -> JsonHeaderFields
 {
-    return {.time = HeaderString(document, "time"),
-            .host = HeaderString(document, "host"),
-            .level = HeaderString(document, "level"),
-            .process = HeaderString(document, "process")};
+    JsonHeaderFields headers{.time = HeaderString(document, "time"),
+                             .host = HeaderString(document, "host"),
+                             .level = FirstString(document, {"level", "severity", "severityText"}),
+                             .process = HeaderString(document, "process")};
+    headers.service = FirstString(document, {"service", "service.name", "serviceName"});
+    if (headers.service.empty())
+    {
+        if (const nlohmann::json *service = ChildObject(document, "service"); service != nullptr)
+        {
+            headers.service = HeaderString(*service, "name");
+        }
+    }
+    if (headers.service.empty())
+    {
+        headers.service = AttributeString(document, "service.name");
+    }
+    if (headers.service.empty())
+    {
+        if (const nlohmann::json *resource = ChildObject(document, "resource"); resource != nullptr)
+        {
+            headers.service = FirstString(*resource, {"service.name", "serviceName"});
+            if (headers.service.empty())
+            {
+                headers.service = AttributeString(*resource, "service.name");
+            }
+        }
+    }
+    headers.trace_id = FirstId(document, {"trace_id", "traceId", "traceID"});
+    headers.span_id = FirstId(document, {"span_id", "spanId", "spanID"});
+    if (headers.trace_id.empty())
+    {
+        headers.trace_id = FirstIdFromAttributes(document, {"trace_id", "traceId", "traceID"});
+    }
+    if (headers.span_id.empty())
+    {
+        headers.span_id = FirstIdFromAttributes(document, {"span_id", "spanId", "spanID"});
+    }
+    return headers;
 }
 
 void ApplyJsonHeaderFields(HeaderFields &fields, const JsonHeaderFields &json) noexcept

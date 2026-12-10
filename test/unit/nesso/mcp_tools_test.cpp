@@ -112,17 +112,10 @@ auto Quoted(const std::string &text) -> std::string { return Json(text).dump(); 
 // The tools/list array of a server whose privacy default is true: name,
 // description, and inputSchema of each tool. A wording change edits it on purpose.
 constexpr std::string_view LISTED_TOOLS =
-    R"([)"
-    R"({"name":"overview","description":"List the event types of log files, rarest or newest first, with count, first and last position, and an example line. One JSON object of at most max_bytes. No model.","inputSchema":{"type":"object","properties":{"files":{"type":"array","items":{"type":"string"},"description":"Log files, directories, or archives."},"top_k":{"type":"integer","default":10,"description":"Maximum event types."},"by":{"type":"string","enum":["rare","new"]},"max_bytes":{"type":"integer","default":8192,"description":"Size cap, 512 to 65536."},"json_field":{"type":"string","description":"JSON Lines field (default message)."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."}},"required":["files"]}},)"
-    R"({"name":"grep","description":"Rank log lines against a query, by meaning and words. Embeds the files on every call; use search to repeat queries. Rows: line:score:text, best first.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Natural-language query or identifier."},"files":{"type":"array","items":{"type":"string"},"description":"Log files, directories, or archives."},"top_k":{"type":"integer","default":5,"description":"Maximum matches."},"mode":{"type":"string","enum":["auto","hybrid","dense","lexical"]},"group":{"type":"boolean","description":"One row per dedup group, with its count."},"json_field":{"type":"string","description":"JSON Lines field (default message)."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."},"format":{"type":"string","enum":["text","json"],"description":"text (default): line:score:text rows. json: JSON rows."}},"required":["query","files"]}},)"
-    R"({"name":"search","description":"Rank the lines of a corpus written by nesso index, by meaning and words. Rows: line:score:text, best first. Results are ranked candidates; check they explain the report before concluding.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Natural-language query or identifier."},"index":{"type":"string","description":"Corpus written by nesso index."},"top_k":{"type":"integer","default":5,"description":"Maximum matches."},"mode":{"type":"string","enum":["auto","hybrid","dense","lexical"]},"group":{"type":"boolean","description":"One row per dedup group, with its count."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."},"format":{"type":"string","enum":["text","json"],"description":"text (default): line:score:text rows. json: JSON rows."}},"required":["query","index"]}}])";
+    R"([{"name":"overview","description":"List the event types of log files, rarest or newest first, with count, first and last position, and an example line. One JSON object of at most max_bytes. No model.","inputSchema":{"type":"object","properties":{"files":{"type":"array","items":{"type":"string"},"description":"Log paths."},"top_k":{"type":"integer","default":10,"description":"Maximum event types."},"by":{"type":"string","enum":["rare","new"]},"max_bytes":{"type":"integer","default":8192,"description":"Size cap, 512 to 65536."},"json_field":{"type":"string","description":"JSON field. Default message."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."}},"required":["files"]}},{"name":"grep","description":"Rank log lines by meaning and words. For an id or exact string, raise top_k or pass trace. group collapses repeats. Use search to repeat.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Query or id."},"files":{"type":"array","items":{"type":"string"},"description":"Log paths."},"top_k":{"type":"integer","default":5,"description":"Maximum matches."},"mode":{"type":"string","enum":["auto","hybrid","dense","lexical"]},"group":{"type":"boolean","description":"Collapse templates."},"trace":{"type":"string","description":"Trace id."},"service":{"type":"string","description":"Service."},"level":{"type":"string","description":"Level."},"json_field":{"type":"string","description":"JSON field. Default message."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."},"format":{"type":"string","enum":["text","json"],"description":"text or json."}},"required":["query","files"]}},{"name":"search","description":"Rank indexed lines by meaning and words. For an id or exact string, raise top_k or pass trace. group collapses repeats. Identical text is one row.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Query or id."},"index":{"type":"string","description":"Index file."},"top_k":{"type":"integer","default":5,"description":"Maximum matches."},"mode":{"type":"string","enum":["auto","hybrid","dense","lexical"]},"group":{"type":"boolean","description":"Collapse templates."},"trace":{"type":"string","description":"Trace id."},"service":{"type":"string","description":"Service."},"level":{"type":"string","description":"Level."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."},"format":{"type":"string","enum":["text","json"],"description":"text or json."}},"required":["query","index"]}}])";
 
-// The whole tools/list response line, annotations included.
 constexpr std::string_view TOOLS_LIST_LINE =
-    R"({"jsonrpc":"2.0","id":2,"result":{"tools":[)"
-    R"({"name":"overview","description":"List the event types of log files, rarest or newest first, with count, first and last position, and an example line. One JSON object of at most max_bytes. No model.","inputSchema":{"type":"object","properties":{"files":{"type":"array","items":{"type":"string"},"description":"Log files, directories, or archives."},"top_k":{"type":"integer","default":10,"description":"Maximum event types."},"by":{"type":"string","enum":["rare","new"]},"max_bytes":{"type":"integer","default":8192,"description":"Size cap, 512 to 65536."},"json_field":{"type":"string","description":"JSON Lines field (default message)."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."}},"required":["files"]},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},)"
-    R"({"name":"grep","description":"Rank log lines against a query, by meaning and words. Embeds the files on every call; use search to repeat queries. Rows: line:score:text, best first.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Natural-language query or identifier."},"files":{"type":"array","items":{"type":"string"},"description":"Log files, directories, or archives."},"top_k":{"type":"integer","default":5,"description":"Maximum matches."},"mode":{"type":"string","enum":["auto","hybrid","dense","lexical"]},"group":{"type":"boolean","description":"One row per dedup group, with its count."},"json_field":{"type":"string","description":"JSON Lines field (default message)."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."},"format":{"type":"string","enum":["text","json"],"description":"text (default): line:score:text rows. json: JSON rows."}},"required":["query","files"]},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},)"
-    R"({"name":"search","description":"Rank the lines of a corpus written by nesso index, by meaning and words. Rows: line:score:text, best first. Results are ranked candidates; check they explain the report before concluding.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Natural-language query or identifier."},"index":{"type":"string","description":"Corpus written by nesso index."},"top_k":{"type":"integer","default":5,"description":"Maximum matches."},"mode":{"type":"string","enum":["auto","hybrid","dense","lexical"]},"group":{"type":"boolean","description":"One row per dedup group, with its count."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."},"format":{"type":"string","enum":["text","json"],"description":"text (default): line:score:text rows. json: JSON rows."}},"required":["query","index"]},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}]}})";
+    R"({"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"overview","description":"List the event types of log files, rarest or newest first, with count, first and last position, and an example line. One JSON object of at most max_bytes. No model.","inputSchema":{"type":"object","properties":{"files":{"type":"array","items":{"type":"string"},"description":"Log paths."},"top_k":{"type":"integer","default":10,"description":"Maximum event types."},"by":{"type":"string","enum":["rare","new"]},"max_bytes":{"type":"integer","default":8192,"description":"Size cap, 512 to 65536."},"json_field":{"type":"string","description":"JSON field. Default message."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."}},"required":["files"]},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":"grep","description":"Rank log lines by meaning and words. For an id or exact string, raise top_k or pass trace. group collapses repeats. Use search to repeat.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Query or id."},"files":{"type":"array","items":{"type":"string"},"description":"Log paths."},"top_k":{"type":"integer","default":5,"description":"Maximum matches."},"mode":{"type":"string","enum":["auto","hybrid","dense","lexical"]},"group":{"type":"boolean","description":"Collapse templates."},"trace":{"type":"string","description":"Trace id."},"service":{"type":"string","description":"Service."},"level":{"type":"string","description":"Level."},"json_field":{"type":"string","description":"JSON field. Default message."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."},"format":{"type":"string","enum":["text","json"],"description":"text or json."}},"required":["query","files"]},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":"search","description":"Rank indexed lines by meaning and words. For an id or exact string, raise top_k or pass trace. group collapses repeats. Identical text is one row.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Query or id."},"index":{"type":"string","description":"Index file."},"top_k":{"type":"integer","default":5,"description":"Maximum matches."},"mode":{"type":"string","enum":["auto","hybrid","dense","lexical"]},"group":{"type":"boolean","description":"Collapse templates."},"trace":{"type":"string","description":"Trace id."},"service":{"type":"string","description":"Service."},"level":{"type":"string","description":"Level."},"privacy":{"type":"boolean","default":true,"description":"Mask variable values."},"format":{"type":"string","enum":["text","json"],"description":"text or json."}},"required":["query","index"]},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}]}})";
 
 // The same text for a server started with --no-privacy.
 auto WithPrivacyOff(std::string_view text) -> std::string
@@ -230,8 +223,8 @@ TEST_CASE("the host offers overview, grep, and search with object schemas", "[mc
     CHECK(tools[2].name == "search");
     const std::vector<std::vector<std::string>> properties{
         {"files", "top_k", "by", "max_bytes", "json_field", "privacy"},
-        {"query", "files", "top_k", "mode", "group", "json_field", "privacy", "format"},
-        {"query", "index", "top_k", "mode", "group", "privacy", "format"}};
+        {"query", "files", "top_k", "mode", "group", "trace", "service", "level", "json_field", "privacy", "format"},
+        {"query", "index", "top_k", "mode", "group", "trace", "service", "level", "privacy", "format"}};
     for (std::size_t tool = 0; tool < tools.size(); ++tool)
     {
         CHECK_FALSE(tools[tool].description.empty());
@@ -294,30 +287,31 @@ TEST_CASE("the tool list is pinned", "[mcp_tools][budget]")
     const std::string line = ToolsListLine(fixture.host);
     CHECK(ListedTools(line) == LISTED_TOOLS);
     CHECK(line == TOOLS_LIST_LINE);
-    CHECK(LISTED_TOOLS.size() == 2578);
+    CHECK(LISTED_TOOLS.size() == 2573);
 
     Fixture shown{false};
     const std::string shown_line = ToolsListLine(shown.host);
     CHECK(ListedTools(shown_line) == WithPrivacyOff(LISTED_TOOLS));
     CHECK(shown_line == WithPrivacyOff(TOOLS_LIST_LINE));
-    CHECK(WithPrivacyOff(LISTED_TOOLS).size() == 2581);
+    CHECK(WithPrivacyOff(LISTED_TOOLS).size() == 2576);
 }
 
-TEST_CASE("grep and search say rows carry a score, and search asks to check its candidates", "[mcp_tools]")
+TEST_CASE("grep and search say how to look up an id and that group collapses repeats", "[mcp_tools]")
 {
     const Fixture fixture;
     const std::vector<nesso::cli::McpToolSpec> &tools = fixture.host.Tools();
     REQUIRE(tools.size() == 3);
-    CHECK(tools[1].description.contains("Rows: line:score:text, best first."));
-    CHECK(tools[2].description.contains("Rows: line:score:text, best first."));
-    CHECK(tools[2].description.ends_with(
-        " Results are ranked candidates; check they explain the report before concluding."));
-    CHECK_FALSE(tools[0].description.contains("candidates"));
-    CHECK_FALSE(tools[1].description.contains("candidates"));
+    CHECK(tools[1].description.contains("raise top_k or pass trace"));
+    CHECK(tools[2].description.contains("raise top_k or pass trace"));
+    CHECK(tools[1].description.contains("group collapses repeats"));
+    CHECK(tools[2].description.contains("group collapses repeats"));
+    CHECK(tools[2].description.contains("Identical text is one row."));
     for (std::size_t index = 1; index < tools.size(); ++index)
     {
-        CHECK(Json::parse(tools[index].input_schema)["properties"]["format"]["description"] ==
-              "text (default): line:score:text rows. json: JSON rows.");
+        CHECK(Json::parse(tools[index].input_schema)["properties"]["format"]["description"] == "text or json.");
+        CHECK(Json::parse(tools[index].input_schema)["properties"].contains("trace"));
+        CHECK(Json::parse(tools[index].input_schema)["properties"].contains("service"));
+        CHECK(Json::parse(tools[index].input_schema)["properties"].contains("level"));
     }
 }
 
@@ -851,20 +845,21 @@ TEST_CASE("search names a missing source and never prints another line's values"
     CHECK_FALSE(text.is_error);
     REQUIRE(text.rows.size() == 1);
     REQUIRE(text.rows[0].ends_with("\n" + warning));
-    // The corpus holds line 1's text, and only the template of lines 2 and 3.
+    // The corpus holds line 1's text. Lines 2 and 3 can only show the same template, so they are one row.
     const std::string rows = text.rows[0].substr(0, text.rows[0].size() - warning.size() - 1);
-    CHECK(TextRows(rows) == std::vector<std::string>{"login from 10.0.0.1 port 22", "login from <*> port <*>",
-                                                     "login from <*> port <*>"});
+    CHECK(TextRows(rows) ==
+          std::vector<std::string>{"login from 10.0.0.1 port 22", "login from <*> port <*> x2 also 3"});
 
     const auto json = fixture.Call("search", R"({"query":"login","index":)" + Quoted(corpus) +
                                                  R"(,"mode":"lexical","top_k":3,"privacy":false,"format":"json"})");
     CHECK_FALSE(json.is_error);
-    REQUIRE(json.rows.size() == 4);
+    REQUIRE(json.rows.size() == 3);
     CHECK(json.rows.back() == warning);
-    for (std::size_t index = 1; index < 3; ++index)
-    {
-        CHECK(Json::parse(json.rows[index])["text"] == "login from <*> port <*>");
-    }
+    CHECK(Json::parse(json.rows[0])["text"] == "login from 10.0.0.1 port 22");
+    const Json templated = Json::parse(json.rows[1]);
+    CHECK(templated["text"] == "login from <*> port <*>");
+    CHECK(templated["repeats"] == 2);
+    CHECK(templated["also_lines"] == Json::parse("[3]"));
 }
 
 TEST_CASE("a source search could not read again ends the result in both formats", "[mcp_tools]")
@@ -933,11 +928,7 @@ TEST_CASE("dropped arguments are unknown on every tool", "[mcp_tools]")
         {"overview", R"("files":[)" + Quoted(log) + "]"},
         {"grep", R"("query":"disk","mode":"lexical","files":[)" + Quoted(log) + "]"},
         {"search", R"("query":"disk","mode":"lexical","index":)" + Quoted(corpus)}};
-    const std::vector<std::pair<std::string, std::string>> dropped{{"trace", "1"},
-                                                                   {"reveal_values", "true"},
-                                                                   {"host", R"("node1")"},
-                                                                   {"level", R"(["error"])"},
-                                                                   {"service", R"("checkout")"}};
+    const std::vector<std::pair<std::string, std::string>> dropped{{"reveal_values", "true"}, {"host", R"("node1")"}};
     for (const std::pair<std::string, std::string> &call : calls)
     {
         for (const std::pair<std::string, std::string> &argument : dropped)
@@ -949,6 +940,16 @@ TEST_CASE("dropped arguments are unknown on every tool", "[mcp_tools]")
             CHECK_FALSE(outcome.rows.front().contains("Filters kept"));
         }
     }
+    for (const char *argument : {"trace", "level", "service"})
+    {
+        const auto outcome = fixture.Call("overview", R"({"files":[)" + Quoted(log) + "],\"" + argument + "\":\"x\"}");
+        CHECK(outcome.is_error);
+        CHECK(outcome.rows == std::vector<std::string>{std::string{"unknown argument: "} + argument});
+    }
+    CHECK(fixture.Call("grep", R"({"query":"disk","files":[)" + Quoted(log) + R"(],"trace":1})").rows ==
+          std::vector<std::string>{"trace must be a non-empty string"});
+    CHECK(fixture.Call("search", R"({"query":"disk","index":)" + Quoted(corpus) + R"(,"level":["error"]})").rows ==
+          std::vector<std::string>{"level must be a non-empty string"});
 }
 
 static auto ErrorOf(nesso::ErrorKind kind, nesso::ErrorCause cause = nesso::ErrorCause::None) -> nesso::Error
@@ -1186,4 +1187,154 @@ TEST_CASE("masked results leave out ids and mask the text", "[mcp_tools][privacy
     const auto text =
         nesso::cli::detail::OutcomeFromResults(ranked, nesso::cli::ResultFormat::Text, false, ValueDisplay::Masked);
     CHECK(text.rows == std::vector<std::string>{"== a.log\n1:1.00:user <*> at <*>"});
+}
+
+// Flat JSON lines: the message is `body` and the trace id is a sibling field.
+constexpr std::string_view FLAT_OTLP =
+    "{\"body\":\"payment timeout waiting for the bank\",\"trace_id\":\"4bf92f3577b34da6a3ce929d0e0e4736\","
+    "\"span_id\":\"00f067aa0ba902b7\",\"severity\":\"ERROR\",\"service\":\"checkout\"}\n"
+    "{\"body\":\"payment timeout waiting for the bank\",\"trace_id\":\"4bf92f3577b34da6a3ce929d0e0e4736\","
+    "\"severity\":\"ERROR\",\"service\":\"checkout\"}\n"
+    "{\"body\":\"payment timeout waiting for the bank\",\"trace_id\":\"4bf92f3577b34da6a3ce929d0e0e4736\","
+    "\"severity\":\"ERROR\",\"service\":\"checkout\"}\n"
+    "{\"body\":\"payment retry scheduled\",\"trace_id\":\"4bf92f3577b34da6a3ce929d0e0e4736\","
+    "\"severity\":\"WARN\",\"service\":\"checkout\"}\n"
+    "{\"body\":\"inventory reserved\",\"traceId\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\","
+    "\"severity\":\"INFO\",\"service\":\"inventory\"}\n"
+    "{\"body\":\"nested charge failed\",\"attributes\":[{\"key\":\"trace_id\",\"value\":{\"stringValue\":"
+    "\"cccccccccccccccccccccccccccccccc\"}}],\"severity\":\"ERROR\",\"service\":\"payments\"}\n";
+
+TEST_CASE("search collapses identical text so top_k counts distinct messages", "[mcp_tools]")
+{
+    Fixture fixture;
+    const std::string log = fixture.dir.Write("otel.jsonl", FLAT_OTLP);
+    const std::string corpus = fixture.dir.Path("otel.nesso");
+    REQUIRE(fixture.app.Index(nesso::IndexRequest{.files = {log}, .output = corpus, .json_field = "body"}));
+
+    const auto collapsed = fixture.Call(
+        "search", R"({"query":"payment","mode":"lexical","top_k":2,"privacy":false,"index":)" + Quoted(corpus) + "}");
+    CHECK_FALSE(collapsed.is_error);
+    REQUIRE(collapsed.rows.size() == 1);
+    CHECK(collapsed.rows[0].contains("payment timeout waiting for the bank x3 also "));
+    CHECK(collapsed.rows[0].contains("payment retry scheduled"));
+    CHECK_FALSE(collapsed.rows[0].contains("inventory"));
+    CHECK_FALSE(collapsed.rows[0].contains("nested"));
+
+    const auto json = fixture.Call(
+        "search", R"({"query":"payment","mode":"lexical","top_k":2,"privacy":false,"format":"json","index":)" +
+                      Quoted(corpus) + "}");
+    REQUIRE(json.rows.size() == 2);
+    const Json timeout = Json::parse(json.rows[0])["text"] == "payment timeout waiting for the bank"
+                             ? Json::parse(json.rows[0])
+                             : Json::parse(json.rows[1]);
+    const Json other = Json::parse(json.rows[0])["text"] == "payment timeout waiting for the bank"
+                           ? Json::parse(json.rows[1])
+                           : Json::parse(json.rows[0]);
+    CHECK(timeout["text"] == "payment timeout waiting for the bank");
+    CHECK(timeout["repeats"] == 3);
+    CHECK(timeout["also_lines"].size() == 2);
+    CHECK(other["text"] == "payment retry scheduled");
+    CHECK_FALSE(other.contains("repeats"));
+
+    const auto grouped = fixture.Call(
+        "search", R"({"query":"payment","mode":"lexical","top_k":2,"privacy":false,"group":true,"index":)" +
+                      Quoted(corpus) + "}");
+    CHECK_FALSE(grouped.is_error);
+    CHECK(grouped.rows[0].contains(" x3"));
+    CHECK_FALSE(grouped.rows[0].contains(" also "));
+}
+
+TEST_CASE("search and grep filter by trace, service, and level on flat JSON", "[mcp_tools]")
+{
+    Fixture fixture;
+    const std::string log = fixture.dir.Write("otel.jsonl", FLAT_OTLP);
+    const std::string corpus = fixture.dir.Path("otel.nesso");
+    REQUIRE(fixture.app.Index(nesso::IndexRequest{.files = {log}, .output = corpus, .json_field = "body"}));
+
+    const auto by_trace = fixture.Call(
+        "search",
+        R"({"query":"severity","mode":"lexical","top_k":5,"privacy":false,"trace":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","index":)" +
+            Quoted(corpus) + "}");
+    CHECK_FALSE(by_trace.is_error);
+    REQUIRE(by_trace.rows.size() == 1);
+    CHECK(by_trace.rows[0].contains("inventory reserved"));
+    CHECK_FALSE(by_trace.rows[0].contains("payment"));
+    CHECK_FALSE(by_trace.rows[0].contains("nested"));
+
+    const auto inventory = fixture.Call(
+        "search", R"({"query":"reserved","mode":"lexical","privacy":false,"service":"inventory","index":)" +
+                      Quoted(corpus) + "}");
+    CHECK_FALSE(inventory.is_error);
+    CHECK(inventory.rows[0].contains("inventory reserved"));
+    CHECK_FALSE(inventory.rows[0].contains("payment"));
+
+    const auto errors = fixture.Call(
+        "grep", R"({"query":"payment","files":[)" + Quoted(log) +
+                    R"(],"mode":"lexical","json_field":"body","privacy":false,"level":"error","top_k":5})");
+    CHECK_FALSE(errors.is_error);
+    CHECK(errors.rows[0].contains("payment timeout"));
+    CHECK_FALSE(errors.rows[0].contains("payment retry"));
+    CHECK_FALSE(errors.rows[0].contains("inventory"));
+
+    const auto followed = fixture.app.Search(nesso::SearchRequest{
+        .query = "payment timeout", .index = corpus, .top_k = 1, .mode = nesso::SearchMode::Lexical, .trace = 1});
+    REQUIRE(followed);
+    REQUIRE(followed->trace);
+    REQUIRE(followed->trace->traces.size() == 1);
+    CHECK(followed->trace->traces[0].trace_id == "4bf92f3577b34da6a3ce929d0e0e4736");
+    CHECK(followed->trace->unfollowed.empty());
+    CHECK(followed->trace->traces[0].rows.size() == 4);
+    CHECK(followed->trace->traces[0].rows.front().text == "payment timeout waiting for the bank");
+
+    const auto camel = fixture.app.Search(nesso::SearchRequest{
+        .query = "inventory", .index = corpus, .top_k = 1, .mode = nesso::SearchMode::Lexical, .trace = 1});
+    REQUIRE(camel);
+    REQUIRE(camel->trace);
+    REQUIRE(camel->trace->traces.size() == 1);
+    CHECK(camel->trace->traces[0].trace_id == "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+
+    const auto nested = fixture.app.Search(nesso::SearchRequest{
+        .query = "nested charge", .index = corpus, .top_k = 1, .mode = nesso::SearchMode::Lexical, .trace = 1});
+    REQUIRE(nested);
+    REQUIRE(nested->trace);
+    REQUIRE(nested->trace->traces.size() == 1);
+    CHECK(nested->trace->traces[0].trace_id == "cccccccccccccccccccccccccccccccc");
+
+    const auto mcp_trace = fixture.Call(
+        "search",
+        R"({"query":"charge","mode":"lexical","privacy":false,"trace":"cccccccccccccccccccccccccccccccc","index":)" +
+            Quoted(corpus) + "}");
+    CHECK_FALSE(mcp_trace.is_error);
+    CHECK(mcp_trace.rows[0].contains("nested charge failed"));
+    CHECK_FALSE(mcp_trace.rows[0].contains("inventory"));
+}
+
+TEST_CASE("a set json_field that is missing names the string fields and does not say to set it", "[mcp_tools]")
+{
+    Fixture fixture;
+    const std::string log = fixture.dir.Write("otel.jsonl", FLAT_OTLP);
+    const auto wrong = fixture.Call("grep", R"({"query":"payment","files":[)" + Quoted(log) +
+                                                R"(],"mode":"lexical","json_field":"message"})");
+    CHECK(wrong.is_error);
+    REQUIRE(wrong.rows.size() == 1);
+    CHECK(wrong.rows[0].contains("no \"message\" field"));
+    CHECK(wrong.rows[0].contains("top-level string fields: "));
+    CHECK(wrong.rows[0].contains("body"));
+    CHECK(wrong.rows[0].contains("trace_id"));
+    CHECK_FALSE(wrong.rows[0].contains("set json_field"));
+
+    const auto unset = fixture.Call("grep", R"({"query":"payment","files":[)" + Quoted(log) + R"(],"mode":"lexical"})");
+    CHECK(unset.is_error);
+    CHECK(unset.rows[0].contains("set json_field"));
+    CHECK(unset.rows[0].contains("body"));
+
+    const auto object_body = fixture.dir.Write(
+        "wrapped.jsonl",
+        "{\"body\":{\"stringValue\":\"payment timeout\"},\"trace_id\":\"4bf92f3577b34da6a3ce929d0e0e4736\"}\n");
+    const auto not_string = fixture.Call("grep", R"({"query":"payment","files":[)" + Quoted(object_body) +
+                                                     R"(],"mode":"lexical","json_field":"body"})");
+    CHECK(not_string.is_error);
+    CHECK(not_string.rows[0].contains("\"body\" is present but not a string"));
+    CHECK(not_string.rows[0].contains("trace_id"));
+    CHECK_FALSE(not_string.rows[0].contains("set json_field"));
 }

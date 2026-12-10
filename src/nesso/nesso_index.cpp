@@ -74,6 +74,7 @@ static auto NothingToIndex(const IndexRequest &request, const Scan &scanned) -> 
     const ErrorCause cause = NoKeptLines(scanned.counts) ? ErrorCause::EmptyFile : ErrorCause::NothingIndexable;
     const std::filesystem::path path = request.files.size() == 1 ? request.files.front() : std::filesystem::path{};
     Error error = MakeError(ErrorKind::EmptyInput, cause, path, scanned.counts, scanned.bundle_skips);
+    error.json_field_explicit = request.json_field_explicit;
     error.note = "check the input path or --json-field";
     return std::unexpected(std::move(error));
 }

@@ -51,13 +51,15 @@ static auto LineHasTerms(const nesso::core::MappedCorpus &corpus, size_t ordinal
         });
 }
 
-// A line can name a trace id only if it is a stored export message whose BM25
-// terms hold the pieces of `trace_id` (or, before that name, of `traceId`).
+// A line can name a trace id when its BM25 terms hold the pieces of `trace_id`
+// (or `traceId` / `traceID`) and the source can be read again: a stored export
+// message, or any other record with a byte range. Flat JSON lines are not
+// stored, but a sibling `trace_id` is still in their terms.
 static auto MayHaveTraceId(const nesso::core::MappedCorpus &corpus, size_t ordinal) -> bool
 {
     static const std::vector<std::string> MARKER{"trace", "id"};
     const nesso::core::CorpusLine &line = corpus.Lines()[ordinal];
-    return line.distinct_id != nesso::core::NO_DISTINCT && line.stored_text.has_value() &&
+    return line.distinct_id != nesso::core::NO_DISTINCT && (line.stored_text.has_value() || line.byte_length != 0) &&
            LineHasTerms(corpus, ordinal, MARKER);
 }
 
@@ -68,6 +70,8 @@ struct LineIds
     std::string trace_id;
     std::string span_id;
     std::optional<uint64_t> time;
+    // The re-read message. Empty only when the record itself has no text.
+    std::string text;
 };
 
 // Corpus line ordinal to what a fresh parse of its source says.
@@ -132,7 +136,8 @@ static void VerifySource(const nesso::core::MappedCorpus &corpus, const nesso::c
                                               }
                                               found[ordinal] = {.trace_id = trace_id,
                                                                 .span_id = chunk.json_headers.span_id,
-                                                                .time = ParseTraceTime(chunk.json_headers.time)};
+                                                                .time = ParseTraceTime(chunk.json_headers.time),
+                                                                .text = chunk.text};
                                           });
     if (read)
     {
@@ -187,6 +192,20 @@ static auto CorpusTraceLine(const nesso::core::MappedCorpus &corpus, size_t ordi
             .text = std::string{line.stored_text.value_or(std::string_view{})}};
 }
 
+// A plain JSON line is not stored, so the message comes from the re-read.
+static auto VerifiedTraceLine(const nesso::core::MappedCorpus &corpus, size_t ordinal, const LineIds &ids) -> TraceLine
+{
+    TraceLine line = CorpusTraceLine(corpus, ordinal);
+    line.trace_id = ids.trace_id;
+    line.span_id = ids.span_id;
+    line.time = ids.time;
+    if (!ids.text.empty())
+    {
+        line.text = ids.text;
+    }
+    return line;
+}
+
 auto FollowCorpusTraces(const nesso::core::MappedCorpus &corpus, std::span<const size_t> hits) -> TraceResults
 {
     std::vector<size_t> marked;
@@ -236,11 +255,7 @@ auto FollowCorpusTraces(const nesso::core::MappedCorpus &corpus, std::span<const
             continue;
         }
         ++with_trace;
-        TraceLine line = CorpusTraceLine(corpus, ordinal);
-        line.trace_id = found->second.trace_id;
-        line.span_id = found->second.span_id;
-        line.time = found->second.time;
-        lines.push_back(std::move(line));
+        lines.push_back(VerifiedTraceLine(corpus, ordinal, found->second));
     }
     // An unverified line joins each followed trace whose id is among its terms.
     std::map<std::string_view, std::vector<std::string>> followed;

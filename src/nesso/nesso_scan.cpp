@@ -43,7 +43,11 @@ auto MakeLineCounts(const nesso::parser::ParseStats &stats, std::string json_fie
             .missing_field_lines = stats.missing_field_lines,
             .truncated = stats.truncated_lines,
             .binary_entries = stats.binary_entries,
-            .json_field = std::move(json_field)};
+            .json_field = std::move(json_field),
+            .present_fields = stats.present_fields,
+            .field_sample_lines = stats.field_sample_lines,
+            .selected_field_not_string = stats.selected_field_not_string,
+            .present_fields_truncated = stats.present_fields_truncated};
 }
 
 void RecordBundleSkips(Scan &scan, const std::filesystem::path &path, const nesso::parser::ParseStats &before,

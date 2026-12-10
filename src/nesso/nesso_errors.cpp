@@ -188,7 +188,36 @@ static auto MessageCorpusRead(const Error &error, std::string_view reason, const
     return std::format("Error: failed to read the corpus '{}': {}", path, reason);
 }
 
+// The sampled keys, or empty when nothing was sampled (a constructed error).
+static auto PresentFieldList(const Error &error) -> std::string
+{
+    if (error.field_sample_lines == 0)
+    {
+        return {};
+    }
+    if (error.present_fields.empty())
+    {
+        return "no top-level string fields";
+    }
+    std::string list = "top-level string fields: ";
+    for (std::size_t index = 0; index < error.present_fields.size(); ++index)
+    {
+        if (index != 0)
+        {
+            list += ", ";
+        }
+        list += error.present_fields[index];
+    }
+    if (error.present_fields_truncated)
+    {
+        list += ", ...";
+    }
+    return list;
+}
+
 // Set when every line was skipped and some of them lacked the JSON field.
+// `(set <option>)` is the hint for the default field. A caller that already
+// passed the field does not get it.
 static auto MissingFieldHint(const Error &error, std::string_view field_option) -> std::string
 {
     if (error.cause != ErrorCause::NothingIndexable || error.missing_field_lines == 0)
@@ -196,8 +225,22 @@ static auto MissingFieldHint(const Error &error, std::string_view field_option) 
         return {};
     }
     const bool one = error.missing_field_lines == 1;
-    return std::format("{} {} no \"{}\" field (set {})", error.missing_field_lines, one ? "line has" : "lines have",
-                       error.json_field, field_option);
+    std::string hint = std::format("{} {} no \"{}\" field", error.missing_field_lines, one ? "line has" : "lines have",
+                                   error.json_field);
+    if (!error.json_field_explicit)
+    {
+        hint += std::format(" (set {})", field_option);
+    }
+    if (error.selected_field_not_string)
+    {
+        hint += std::format(" (\"{}\" is present but not a string)", error.json_field);
+    }
+    if (const std::string list = PresentFieldList(error); !list.empty())
+    {
+        hint += "; ";
+        hint += list;
+    }
+    return hint;
 }
 
 static auto MessageEmptyInput(const Error &error, std::string_view reason, const std::string &path,
@@ -393,6 +436,11 @@ auto MakeError(ErrorKind kind, ErrorCause cause, std::filesystem::path path, Lin
                  .truncated_lines = counts.truncated,
                  .binary_entries = counts.binary_entries,
                  .json_field = std::move(counts.json_field),
+                 .json_field_explicit = false,
+                 .present_fields = std::move(counts.present_fields),
+                 .field_sample_lines = counts.field_sample_lines,
+                 .selected_field_not_string = counts.selected_field_not_string,
+                 .present_fields_truncated = counts.present_fields_truncated,
                  .note = {},
                  .stale_sources = {},
                  .bundle_skips = std::move(bundle_skips),
