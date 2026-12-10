@@ -1110,6 +1110,8 @@ static auto LexicalGate(const nesso::core::MappedCorpus &corpus, SearchMode mode
 }
 
 // What `RankSearchHits` reads. One argument keeps the function under the parameter cap.
+namespace
+{
 struct SearchHitInput
 {
     const nesso::core::MappedCorpus *corpus = nullptr;
@@ -1122,6 +1124,7 @@ struct SearchHitInput
     std::span<const char> allowed;
     std::span<const StaleSource> warnings;
 };
+} // namespace
 
 // Identical lines share a score, so a short window holds them. A window that is
 // still one text is ranked in full, which is what fills `top_k` distinct rows.
@@ -1131,9 +1134,9 @@ static auto RankSearchHits(const SearchHitInput &input) -> std::vector<RankedLin
     const size_t asked = request.trace != 0 ? request.trace : request.top_k;
     const bool collapse = request.collapse && !request.group && request.trace == 0;
     const size_t line_count = input.corpus->Lines().size();
-    constexpr size_t COLLAPSE_FACTOR = 32;
-    constexpr size_t COLLAPSE_FLOOR = 256;
-    const size_t window = collapse ? std::min(line_count, std::max(asked * COLLAPSE_FACTOR, COLLAPSE_FLOOR)) : asked;
+    constexpr size_t collapse_factor = 32;
+    constexpr size_t collapse_floor = 256;
+    const size_t window = collapse ? std::min(line_count, std::max(asked * collapse_factor, collapse_floor)) : asked;
     const SearchRankOptions options{.effective = input.effective,
                                     .top_k = window,
                                     .threads = input.threads,

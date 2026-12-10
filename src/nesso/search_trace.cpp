@@ -192,6 +192,20 @@ static auto CorpusTraceLine(const nesso::core::MappedCorpus &corpus, size_t ordi
             .text = std::string{line.stored_text.value_or(std::string_view{})}};
 }
 
+// A plain JSON line is not stored, so the message comes from the re-read.
+static auto VerifiedTraceLine(const nesso::core::MappedCorpus &corpus, size_t ordinal, const LineIds &ids) -> TraceLine
+{
+    TraceLine line = CorpusTraceLine(corpus, ordinal);
+    line.trace_id = ids.trace_id;
+    line.span_id = ids.span_id;
+    line.time = ids.time;
+    if (!ids.text.empty())
+    {
+        line.text = ids.text;
+    }
+    return line;
+}
+
 auto FollowCorpusTraces(const nesso::core::MappedCorpus &corpus, std::span<const size_t> hits) -> TraceResults
 {
     std::vector<size_t> marked;
@@ -241,16 +255,7 @@ auto FollowCorpusTraces(const nesso::core::MappedCorpus &corpus, std::span<const
             continue;
         }
         ++with_trace;
-        TraceLine line = CorpusTraceLine(corpus, ordinal);
-        line.trace_id = found->second.trace_id;
-        line.span_id = found->second.span_id;
-        line.time = found->second.time;
-        // A plain JSON line is not stored, so the message comes from the re-read.
-        if (!found->second.text.empty())
-        {
-            line.text = found->second.text;
-        }
-        lines.push_back(std::move(line));
+        lines.push_back(VerifiedTraceLine(corpus, ordinal, found->second));
     }
     // An unverified line joins each followed trace whose id is among its terms.
     std::map<std::string_view, std::vector<std::string>> followed;
