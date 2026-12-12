@@ -5,7 +5,11 @@
 #include <core/lexical_terms.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
+#include <cstdint>
+#include <random>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -151,4 +155,63 @@ TEST_CASE("lexical terms scan a very long input", "[lexical]")
     CHECK(atoms == groups);
     CHECK(many[groups] == "b");
     CHECK(many.back() == chained);
+}
+
+static void CheckSameTerms(std::string_view text, nesso::core::LexicalTermScratch &scratch)
+{
+    const std::vector<std::string> expected = nesso::core::LexicalTerms(text);
+    const std::span<const std::string_view> got = nesso::core::LexicalTermsInto(text, scratch);
+    REQUIRE(got.size() == expected.size());
+    for (std::size_t index = 0; index < got.size(); ++index)
+    {
+        CHECK(got[index] == expected[index]);
+    }
+    CHECK(scratch.Terms().size() == got.size());
+}
+
+TEST_CASE("LexicalTermsInto gives the terms of LexicalTerms in the same order", "[lexical]")
+{
+    nesso::core::LexicalTermScratch scratch;
+    for (const std::string_view text :
+         {std::string_view{"fooBar XMLParser IPv4 blk_-123 10.0.0.1 a-a"}, std::string_view{""},
+          std::string_view{"  ;; "}, std::string_view{"Caf\xc3\xa9Latte r\xc3\xa9sum\xc3\xa9:x"},
+          std::string_view{"one"}})
+    {
+        CheckSameTerms(text, scratch);
+    }
+}
+
+TEST_CASE("LexicalTermsInto drops the terms of the previous call", "[lexical]")
+{
+    nesso::core::LexicalTermScratch scratch;
+    CHECK(nesso::core::LexicalTermsInto("alpha beta-gamma delta", scratch).size() == 5);
+    const std::span<const std::string_view> second = nesso::core::LexicalTermsInto("Zed", scratch);
+    REQUIRE(second.size() == 1);
+    CHECK(second.front() == "zed");
+    CHECK(nesso::core::LexicalTermsInto("", scratch).empty());
+}
+
+TEST_CASE("LexicalTermsInto matches LexicalTerms on random text", "[lexical]")
+{
+    // Pieces that exercise every rule: camelCase humps, acronyms, digits,
+    // joiners between runs, plain separators and bytes >= 0x80.
+    static constexpr std::array<std::string_view, 16> PIECES{
+        "fooBar", "XMLParser", "IPv4", "blk", "123", "-", "_", ".", ":", " ", "=", "/", "\xc3\xa9", "ab", "Q", "x9Y"};
+    nesso::core::LexicalTermScratch scratch;
+    for (const std::uint32_t seed : {1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U})
+    {
+        std::mt19937 rng(seed);
+        std::uniform_int_distribution<std::size_t> piece(0, PIECES.size() - 1);
+        std::uniform_int_distribution<std::size_t> length(0, 40);
+        for (int line = 0; line < 200; ++line)
+        {
+            std::string text;
+            const std::size_t count = length(rng);
+            for (std::size_t index = 0; index < count; ++index)
+            {
+                text += PIECES.at(piece(rng));
+            }
+            CheckSameTerms(text, scratch);
+        }
+    }
 }

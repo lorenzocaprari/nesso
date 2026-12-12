@@ -3,13 +3,19 @@
 
 #include <catch2/catch_all.hpp>
 #include <core/bm25.hpp>
+#include <core/lexical_terms.hpp>
 
 #include <array>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <random>
 #include <span>
+#include <string>
 #include <string_view>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 static void AddTokens(nesso::core::Bm25Index &index, std::initializer_list<std::string_view> tokens)
@@ -323,4 +329,114 @@ TEST_CASE("tied BM25 scores stay on their line ordinals", "[bm25]")
     {
         ExpectBits(again[line], std::bit_cast<std::uint64_t>(scores[line]));
     }
+}
+
+// The per-line build grep used before `AddLineTerms`: a string per term, a
+// map per line, and `AddLinePostings`. Kept here as the reference.
+static void AddLineAsBefore(nesso::core::Bm25Index &index, std::string_view text)
+{
+    const std::vector<std::string> terms = nesso::core::LexicalTerms(text);
+    std::unordered_map<std::uint32_t, std::uint32_t> term_counts;
+    for (const std::string &term : terms)
+    {
+        ++term_counts[index.InternTerm(term)];
+    }
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> entries;
+    for (const auto &[term_id, frequency] : term_counts)
+    {
+        entries.emplace_back(term_id, frequency);
+    }
+    index.AddLinePostings(entries, static_cast<std::uint32_t>(terms.size()));
+}
+
+static void CheckSameBits(const nesso::core::Bm25Result &expected, const nesso::core::Bm25Result &got)
+{
+    REQUIRE(got.scores.size() == expected.scores.size());
+    REQUIRE(got.coverage.size() == expected.coverage.size());
+    for (std::size_t line = 0; line < expected.scores.size(); ++line)
+    {
+        ExpectBits(got.scores[line], std::bit_cast<std::uint64_t>(expected.scores[line]));
+        ExpectBits(got.coverage[line], std::bit_cast<std::uint64_t>(expected.coverage[line]));
+    }
+}
+
+TEST_CASE("AddLineTerms scores random corpora bit-for-bit like the earlier build", "[bm25]")
+{
+    // A small vocabulary, so terms repeat inside a line and across lines.
+    static constexpr std::array<std::string_view, 14> WORDS{
+        "error", "Disk",   "fooBar", "blk_-42",           "10.0.0.1", "IPv4", "a",
+        "retry", "node:7", "x",      "\xc3\xa9t\xc3\xa9", "ERROR",    "id",   "q"};
+    for (const std::uint32_t seed : {11U, 12U, 13U, 14U, 15U, 16U, 17U, 18U})
+    {
+        std::mt19937 rng(seed);
+        std::uniform_int_distribution<std::size_t> word(0, WORDS.size() - 1);
+        std::uniform_int_distribution<std::size_t> words_per_line(0, 12);
+        std::uniform_int_distribution<std::size_t> line_count(0, 300);
+
+        nesso::core::Bm25Index before;
+        nesso::core::Bm25Index after;
+        nesso::core::Bm25Index from_add_line;
+        nesso::core::LexicalTermScratch scratch;
+        const std::size_t lines = line_count(rng);
+        for (std::size_t line = 0; line < lines; ++line)
+        {
+            std::string text;
+            const std::size_t count = words_per_line(rng);
+            for (std::size_t index = 0; index < count; ++index)
+            {
+                text += WORDS.at(word(rng));
+                text += ' ';
+            }
+            AddLineAsBefore(before, text);
+            after.AddLineTerms(nesso::core::LexicalTermsInto(text, scratch));
+            const std::vector<std::string> owned = nesso::core::LexicalTerms(text);
+            const std::vector<std::string_view> views(owned.begin(), owned.end());
+            from_add_line.AddLine(views);
+        }
+        REQUIRE(after.LineCount() == before.LineCount());
+        ExpectBits(after.AverageLength(), std::bit_cast<std::uint64_t>(before.AverageLength()));
+
+        for (int query_index = 0; query_index < 20; ++query_index)
+        {
+            std::vector<std::string_view> query;
+            const std::size_t count = 1 + (words_per_line(rng) % 4);
+            for (std::size_t index = 0; index < count; ++index)
+            {
+                query.push_back(WORDS.at(word(rng)));
+            }
+            query.emplace_back("absent");
+            const std::vector<std::string> query_terms = [&query] -> std::vector<std::string>
+            {
+                std::vector<std::string> terms;
+                for (const std::string_view text : query)
+                {
+                    for (std::string &term : nesso::core::LexicalTerms(text))
+                    {
+                        terms.push_back(std::move(term));
+                    }
+                }
+                return terms;
+            }();
+            const std::vector<std::string_view> views(query_terms.begin(), query_terms.end());
+            const nesso::core::Bm25Result expected = before.ScoresAndCoverage(views);
+            CheckSameBits(expected, after.ScoresAndCoverage(views));
+            CheckSameBits(expected, from_add_line.ScoresAndCoverage(views));
+        }
+    }
+}
+
+TEST_CASE("AddLineTerms counts repeats and keeps empty lines", "[bm25]")
+{
+    nesso::core::Bm25Index from_terms;
+    const std::array<std::string_view, 3> repeated{"cat", "elf", "cat"};
+    from_terms.AddLineTerms(repeated);
+    from_terms.AddLineTerms({});
+
+    nesso::core::Bm25Index from_strings;
+    AddTokens(from_strings, {"cat", "elf", "cat"});
+    AddTokens(from_strings, {});
+
+    REQUIRE(from_terms.LineCount() == 2);
+    const std::array<std::string_view, 2> query{"cat", "elf"};
+    CheckSameBits(from_strings.ScoresAndCoverage(query), from_terms.ScoresAndCoverage(query));
 }

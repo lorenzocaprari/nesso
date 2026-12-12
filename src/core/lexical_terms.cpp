@@ -3,8 +3,10 @@
 
 #include <core/lexical_terms.hpp>
 #include <cstddef>
+#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace nesso::core
@@ -35,17 +37,9 @@ static auto AsciiLower(unsigned char byte) noexcept -> char
     return static_cast<char>(byte);
 }
 
-static auto Lowered(std::string_view text, std::size_t begin, std::size_t end) -> std::string
-{
-    std::string out(end - begin, '\0');
-    for (std::size_t index = begin; index < end; ++index)
-    {
-        out[index - begin] = AsciiLower(static_cast<unsigned char>(text[index]));
-    }
-    return out;
-}
-
-static void AppendRun(std::vector<std::string> &terms, std::string_view text, std::size_t begin, std::size_t end)
+// `append(begin, end)` receives each term as a byte range of `text`.
+template <typename Append>
+static void AppendRun(Append &append, std::string_view text, std::size_t begin, std::size_t end)
 {
     std::size_t piece_begin = begin;
     for (std::size_t index = begin + 1; index < end; ++index)
@@ -56,16 +50,17 @@ static void AppendRun(std::vector<std::string> &terms, std::string_view text, st
         // splitting them would turn `IPv4` into `i` and `pv4`.
         if (IsAsciiUpper(current) && IsAsciiLower(previous))
         {
-            terms.push_back(Lowered(text, piece_begin, index));
+            append(piece_begin, index);
             piece_begin = index;
         }
     }
-    terms.push_back(Lowered(text, piece_begin, end));
+    append(piece_begin, end);
 }
 
-auto LexicalTerms(std::string_view text) -> std::vector<std::string>
+// The one scan behind `LexicalTerms` and `LexicalTermsInto`, so both give the
+// same terms in the same order.
+template <typename Append> static void ScanTerms(std::string_view text, Append &append)
 {
-    std::vector<std::string> terms;
     const std::size_t size = text.size();
     std::size_t index = 0;
     while (index < size)
@@ -85,7 +80,7 @@ auto LexicalTerms(std::string_view text) -> std::vector<std::string>
             {
                 ++index;
             }
-            AppendRun(terms, text, run_begin, index);
+            AppendRun(append, text, run_begin, index);
             ++runs;
 
             std::size_t after_joiners = index;
@@ -104,10 +99,50 @@ auto LexicalTerms(std::string_view text) -> std::vector<std::string>
 
         if (runs >= 2)
         {
-            terms.push_back(Lowered(text, group_begin, index));
+            append(group_begin, index);
         }
     }
+}
+
+auto LexicalTerms(std::string_view text) -> std::vector<std::string>
+{
+    std::vector<std::string> terms;
+    auto append = [&terms, text](std::size_t begin, std::size_t end) -> void
+    {
+        std::string out(end - begin, '\0');
+        for (std::size_t index = begin; index < end; ++index)
+        {
+            out[index - begin] = AsciiLower(static_cast<unsigned char>(text[index]));
+        }
+        terms.push_back(std::move(out));
+    };
+    ScanTerms(text, append);
     return terms;
+}
+
+auto LexicalTermScratch::Terms() const noexcept -> std::span<const std::string_view> { return views_; }
+
+auto LexicalTermsInto(std::string_view text, LexicalTermScratch &scratch) -> std::span<const std::string_view>
+{
+    scratch.bytes_.clear();
+    scratch.spans_.clear();
+    scratch.views_.clear();
+    auto append = [&scratch, text](std::size_t begin, std::size_t end) -> void
+    {
+        scratch.spans_.emplace_back(scratch.bytes_.size(), end - begin);
+        for (std::size_t index = begin; index < end; ++index)
+        {
+            scratch.bytes_.push_back(AsciiLower(static_cast<unsigned char>(text[index])));
+        }
+    };
+    ScanTerms(text, append);
+    // Views are made only after the scan: appending can move the buffer.
+    const std::string_view bytes{scratch.bytes_};
+    for (const auto &[offset, length] : scratch.spans_)
+    {
+        scratch.views_.push_back(bytes.substr(offset, length));
+    }
+    return scratch.views_;
 }
 
 auto TermByteLess(std::string_view left, std::string_view right) noexcept -> bool

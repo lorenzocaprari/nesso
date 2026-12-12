@@ -34,7 +34,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -658,24 +657,14 @@ static auto BuildGrepBm25Scores(const std::vector<GrepWaiting> &all_lines, const
     // "lexical" trace stage: BM25 index build over every line plus its scoring.
     const ScopedStage stage{"lexical"};
     nesso::core::Bm25Index bm25;
+    // One scratch for every line: the build allocates per line only while the
+    // buffers grow.
+    nesso::core::LexicalTermScratch scratch;
     for (const GrepWaiting &item : all_lines)
     {
         const std::string_view lexical =
             item.lexical_text.empty() ? std::string_view{item.text} : std::string_view{item.lexical_text};
-        const std::vector<std::string> terms = nesso::core::LexicalTerms(lexical);
-        std::unordered_map<std::uint32_t, std::uint32_t> term_counts;
-        term_counts.reserve(terms.size());
-        for (const std::string &term : terms)
-        {
-            ++term_counts[bm25.InternTerm(term)];
-        }
-        std::vector<std::pair<std::uint32_t, std::uint32_t>> entries;
-        entries.reserve(term_counts.size());
-        for (const auto &[term_id, frequency] : term_counts)
-        {
-            entries.emplace_back(term_id, frequency);
-        }
-        bm25.AddLinePostings(entries, static_cast<std::uint32_t>(terms.size()));
+        bm25.AddLineTerms(nesso::core::LexicalTermsInto(lexical, scratch));
     }
     const std::vector<std::string> query_terms = nesso::core::LexicalTerms(query_tokens.stripped);
     nesso::core::Bm25Result bm25_result = bm25.ScoresAndCoverage(QueryTermViews(query_terms));

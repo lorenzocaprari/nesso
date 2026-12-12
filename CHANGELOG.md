@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A hybrid or lexical `grep` builds its BM25 index without a string or a map per line: terms are written into one reused buffer, looked up without building a string, and every line's postings sit in one array. On a 1,000,000-line BGL window the `lexical` trace stage took about 38% less time and peak RSS about 30 MB less. Output and ranking are unchanged.
 - `NESSO_TRACE=1` on a hybrid or lexical `grep` also records `lexical` (BM25 build and scoring) and `rank` (fusing, sorting, top-k, row building) after `embed`. Output and ranking are unchanged, and nothing is recorded when the variable is unset.
 - The Conan backup-sources fallback points at [conan-sources](https://github.com/lorenzocaprari/conan-sources) (renamed from `nesso-vendor`). `conan/global.conf` and the build-env images use the new URL; GitHub redirects the old one. Shared with other Conan projects that need the same vanished-upstream archives.
 - `nesso search` does not load the model, hash it, or embed the query when the effective mode stays lexical (`--mode lexical`, or `--mode auto` on an identifier) and a line has a BM25 hit. Text and `--json` stay the lexical result (`dense` is null). With no BM25 hit it loads the model and falls back to hybrid, as before. Hybrid, dense, and natural-language queries are unchanged. `grep` is unchanged.
