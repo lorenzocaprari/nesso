@@ -144,15 +144,32 @@ static auto ScoreLines(std::size_t line_count, std::size_t total_length,
 
 auto Bm25Index::InternTerm(std::string_view term) -> std::uint32_t
 {
-    std::string key{term};
-    if (const auto found = ids_.find(key); found != ids_.end())
+    if (const auto found = ids_.find(term); found != ids_.end())
     {
         return found->second;
     }
     const auto term_id = static_cast<std::uint32_t>(document_frequency_.size());
-    ids_.emplace(std::move(key), term_id);
+    ids_.emplace(std::string{term}, term_id);
     document_frequency_.push_back(0);
     return term_id;
+}
+
+void Bm25Index::FinishLine(std::size_t begin, std::uint32_t length)
+{
+    const auto line = std::span{postings_}.subspan(begin);
+    std::ranges::sort(line, [](const auto &left, const auto &right) -> auto { return left.first < right.first; });
+    for (const auto &[term_id, frequency] : line)
+    {
+        (void)frequency;
+        if (term_id >= document_frequency_.size())
+        {
+            continue;
+        }
+        ++document_frequency_[term_id];
+    }
+    line_begin_.push_back(postings_.size());
+    line_length_.push_back(length);
+    total_length_ += length;
 }
 
 void Bm25Index::AddLine(std::span<const std::string_view> terms)
@@ -164,50 +181,51 @@ void Bm25Index::AddLine(std::span<const std::string_view> terms)
         ++counts[std::string(term)];
     }
 
-    Line line;
-    line.length = static_cast<std::uint32_t>(terms.size());
-    line.frequencies.reserve(counts.size());
+    const std::size_t begin = postings_.size();
     for (const auto &entry : counts)
     {
-        const std::uint32_t term_id = InternTerm(entry.first);
-        ++document_frequency_[term_id];
-        line.frequencies.emplace_back(term_id, static_cast<std::uint32_t>(entry.second));
+        postings_.emplace_back(InternTerm(entry.first), static_cast<std::uint32_t>(entry.second));
     }
-    std::ranges::sort(line.frequencies,
-                      [](const auto &left, const auto &right) -> auto { return left.first < right.first; });
-    total_length_ += line.length;
-    lines_.push_back(std::move(line));
+    FinishLine(begin, static_cast<std::uint32_t>(terms.size()));
+}
+
+void Bm25Index::AddLineTerms(std::span<const std::string_view> terms)
+{
+    term_ids_.clear();
+    for (const std::string_view term : terms)
+    {
+        term_ids_.push_back(InternTerm(term));
+    }
+    std::ranges::sort(term_ids_);
+    const std::size_t begin = postings_.size();
+    for (const std::uint32_t term_id : term_ids_)
+    {
+        if (postings_.size() > begin && postings_.back().first == term_id)
+        {
+            ++postings_.back().second;
+            continue;
+        }
+        postings_.emplace_back(term_id, 1U);
+    }
+    FinishLine(begin, static_cast<std::uint32_t>(terms.size()));
 }
 
 void Bm25Index::AddLinePostings(std::span<const std::pair<std::uint32_t, std::uint32_t>> entries, std::uint32_t length)
 {
-    Line line;
-    line.length = length;
-    line.frequencies.assign(entries.begin(), entries.end());
-    std::ranges::sort(line.frequencies,
-                      [](const auto &left, const auto &right) -> auto { return left.first < right.first; });
-    for (const auto &[term_id, frequency] : line.frequencies)
-    {
-        (void)frequency;
-        if (term_id >= document_frequency_.size())
-        {
-            continue;
-        }
-        ++document_frequency_[term_id];
-    }
-    total_length_ += line.length;
-    lines_.push_back(std::move(line));
+    const std::size_t begin = postings_.size();
+    postings_.insert(postings_.end(), entries.begin(), entries.end());
+    FinishLine(begin, length);
 }
 
-auto Bm25Index::LineCount() const noexcept -> std::size_t { return lines_.size(); }
+auto Bm25Index::LineCount() const noexcept -> std::size_t { return line_length_.size(); }
 
 auto Bm25Index::AverageLength() const noexcept -> double
 {
-    if (lines_.empty())
+    if (line_length_.empty())
     {
         return 0.0;
     }
-    return static_cast<double>(total_length_) / static_cast<double>(lines_.size());
+    return static_cast<double>(total_length_) / static_cast<double>(line_length_.size());
 }
 
 auto Bm25Index::Scores(std::span<const std::string_view> query) const -> std::vector<double>
@@ -217,17 +235,19 @@ auto Bm25Index::Scores(std::span<const std::string_view> query) const -> std::ve
 
 auto Bm25Index::ScoresAndCoverage(std::span<const std::string_view> query) const -> Bm25Result
 {
+    const std::span<const std::pair<std::uint32_t, std::uint32_t>> postings{postings_};
     return ScoreLines(
-        lines_.size(), total_length_, document_frequency_,
-        [this](std::size_t line) -> std::pair<std::span<const std::pair<unsigned int, unsigned int>>, unsigned int>
+        line_length_.size(), total_length_, document_frequency_,
+        [this,
+         postings](std::size_t line) -> std::pair<std::span<const std::pair<unsigned int, unsigned int>>, unsigned int>
         {
-            return std::pair{std::span<const std::pair<std::uint32_t, std::uint32_t>>{lines_[line].frequencies},
-                             lines_[line].length};
+            const std::size_t begin = line_begin_[line];
+            return std::pair{postings.subspan(begin, line_begin_[line + 1] - begin), line_length_[line]};
         },
         query,
         [this](std::string_view term) -> std::optional<std::uint32_t>
         {
-            const auto found = ids_.find(std::string{term});
+            const auto found = ids_.find(term);
             if (found == ids_.end())
             {
                 return std::nullopt;

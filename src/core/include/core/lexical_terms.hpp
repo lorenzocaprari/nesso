@@ -4,8 +4,11 @@
 #ifndef CORE_LEXICAL_TERMS_HPP
 #define CORE_LEXICAL_TERMS_HPP
 
+#include <cstddef>
+#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace nesso::core
@@ -36,6 +39,28 @@ inline constexpr std::string_view LEXICAL_TERMS_VERSION{"v1"};
 /// Order is left to right. Duplicates are kept, one entry per occurrence, so
 /// the result is a multiset: `a-a` is `a`, `a`, `a-a`.
 [[nodiscard]] auto LexicalTerms(std::string_view text) -> std::vector<std::string>;
+
+/// Reusable storage for `LexicalTermsInto`. One object kept across many calls
+/// stops allocating once its buffers have grown to the longest line seen.
+class LexicalTermScratch
+{
+  public:
+    /// The terms of the last `LexicalTermsInto` call. The views point into
+    /// this object and stay valid until the next call.
+    [[nodiscard]] auto Terms() const noexcept -> std::span<const std::string_view>;
+
+  private:
+    friend auto LexicalTermsInto(std::string_view text, LexicalTermScratch &scratch)
+        -> std::span<const std::string_view>;
+
+    std::string bytes_;
+    std::vector<std::pair<std::size_t, std::size_t>> spans_;
+    std::vector<std::string_view> views_;
+};
+
+/// `LexicalTerms(text)` without a string per term: the same terms, in the same
+/// order, as views into `scratch`. Clears what `scratch` held before.
+auto LexicalTermsInto(std::string_view text, LexicalTermScratch &scratch) -> std::span<const std::string_view>;
 
 /// Strict weak ordering on term bytes as unsigned values (not signed char).
 [[nodiscard]] auto TermByteLess(std::string_view left, std::string_view right) noexcept -> bool;

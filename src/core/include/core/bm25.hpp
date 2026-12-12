@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -74,6 +75,12 @@ class Bm25Index
     /// `InternTerm` calls. `length` is `|D|` (token multiset size).
     void AddLinePostings(std::span<const std::pair<std::uint32_t, std::uint32_t>> entries, std::uint32_t length);
 
+    /// Interns each term, counts repeats, and appends the line, as
+    /// `AddLinePostings` would with those counts and `length = terms.size()`.
+    /// Terms are interned in span order. Reuses buffers between calls, so it
+    /// does not allocate per line once they have grown.
+    void AddLineTerms(std::span<const std::string_view> terms);
+
     /// Interns `term` into the shared dictionary; returns its id.
     [[nodiscard]] auto InternTerm(std::string_view term) -> std::uint32_t;
 
@@ -90,17 +97,31 @@ class Bm25Index
     [[nodiscard]] auto ScoresAndCoverage(std::span<const std::string_view> query) const -> Bm25Result;
 
   private:
-    struct Line
+    /// Hashes a `std::string` key and a `std::string_view` probe alike, so a
+    /// lookup does not build a string.
+    struct TermHash
     {
-        // Unique terms by rising term id (dictionary is unsigned-byte order).
-        std::vector<std::pair<std::uint32_t, std::uint32_t>> frequencies;
-        std::uint32_t length = 0;
+        using is_transparent = void;
+        [[nodiscard]] auto operator()(std::string_view term) const noexcept -> std::size_t
+        {
+            return std::hash<std::string_view>{}(term);
+        }
     };
 
-    std::unordered_map<std::string, std::uint32_t> ids_;
-    std::vector<Line> lines_;
+    /// Sorts the rows of the line being appended by term id and counts each
+    /// term toward its document frequency.
+    void FinishLine(std::size_t begin, std::uint32_t length);
+
+    std::unordered_map<std::string, std::uint32_t, TermHash, std::equal_to<>> ids_;
+    // Every line's unique `(termId, tf)` rows by rising term id, back to back.
+    // Line `i` is `postings_[line_begin_[i], line_begin_[i + 1])`.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> postings_;
+    std::vector<std::size_t> line_begin_{0};
+    std::vector<std::uint32_t> line_length_;
     std::vector<std::size_t> document_frequency_;
     std::size_t total_length_ = 0;
+    // Scratch for `AddLineTerms`.
+    std::vector<std::uint32_t> term_ids_;
 };
 
 /// BM25 over mapped corpus postings. `dictionary` is sorted unique terms;
