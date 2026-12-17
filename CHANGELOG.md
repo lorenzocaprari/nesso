@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-17
+
 ### Added
 
 - `nesso mcp` `grep` and `search` take optional `trace`, `service`, and `level` strings. Each keeps lines with that slot before ranking, the same slots as `--service` and `--level`. `trace` is the trace id. Identical message text is one row, so `top_k` counts distinct messages: the row keeps the best line number, ` xN` is the copy count, and ` also` lists the other line numbers (at most 8). `format: json` adds `repeats` and `also_lines` and leaves the other keys unchanged. `group` still collapses templates and stays off unless the call sets it. `host` and `reveal_values` stay on the command line. See [docs/usage.md](docs/usage.md#tools).
@@ -321,7 +323,8 @@ First release. Items below are commits reachable from tag `v0.1.0` and the auto-
 - Deterministic embeddings (#72, `3b7a8c6`)
 - Exit codes 0/1/2 and readable failures (#73, `844954f`)
 
-[Unreleased]: https://github.com/lorenzocaprari/nesso/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/lorenzocaprari/nesso/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/lorenzocaprari/nesso/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/lorenzocaprari/nesso/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/lorenzocaprari/nesso/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/lorenzocaprari/nesso/compare/v0.2.1...v0.3.0
