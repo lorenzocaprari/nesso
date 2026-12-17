@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A hybrid or lexical `grep` tokenizes each line once, in the read pass, and builds its BM25 index there; before, the window promise and the BM25 build each tokenized every line. The BM25 vocabulary is one buffer of term bytes with an open-addressing table of ids instead of a map node per term, the index is freed once scored, each JSON line's BM25 text is no longer kept until the scan ends, and the dedup keys reuse one buffer. On a 1,000,000-line BGL window a `grep` call takes about 20-30% less time and about 15% less peak memory. With `NESSO_TRACE=1`, the BM25 build is now part of `parse`, and `lexical` is the BM25 scoring only. Output and ranking are unchanged.
+
 ## [0.5.0] - 2026-12-17
 
 ### Added

@@ -5,9 +5,14 @@
 #include <core/dedup.hpp>
 #include <core/top_k.hpp>
 #include <embed/batch_plan.hpp>
+#include <parser/template_mask.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <random>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -205,4 +210,37 @@ TEST_CASE("occurrence counts of an empty input are empty", "[dedup]")
 {
     const std::vector<std::string_view> none;
     CHECK(nesso::core::OccurrenceCounts(none).empty());
+}
+
+TEST_CASE("distinct ids match a map keyed by the masked template on random lines", "[dedup]")
+{
+    // Short and long lines in turn, so the reused key buffer shrinks and grows.
+    constexpr std::array<std::string_view, 8> words{"disk", "full", "blk_7", "node42", "10.0.0.1", "", "a", "x9"};
+    for (const std::uint32_t seed : {1U, 7U, 2026U})
+    {
+        std::mt19937 random{seed};
+        nesso::core::DistinctIndex index;
+        std::map<std::string, std::uint32_t> expected;
+        std::vector<std::uint32_t> counts;
+        for (int line_index = 0; line_index < 2000; ++line_index)
+        {
+            std::string line;
+            const auto length = std::uniform_int_distribution<int>{0, 12}(random);
+            for (int word = 0; word < length; ++word)
+            {
+                line += words.at(std::uniform_int_distribution<std::size_t>{0, words.size() - 1}(random));
+                line += word % 3 == 0 ? " " : "-";
+            }
+            const auto [found, added] =
+                expected.try_emplace(nesso::parser::MaskTemplate(line), static_cast<std::uint32_t>(expected.size()));
+            if (added)
+            {
+                counts.push_back(0);
+            }
+            ++counts[found->second];
+            REQUIRE(index.Add(line) == found->second);
+            CHECK(index.Occurrences(found->second) == counts[found->second]);
+        }
+        CHECK(index.Pending().size() == expected.size());
+    }
 }

@@ -70,6 +70,9 @@ class DistinctIndex
     std::unordered_map<std::string_view, std::uint32_t, TextHash, TextEqual> ids_;
     std::vector<std::uint32_t> occurrences_;
     std::vector<std::string> pending_;
+    // The masked key of the line `Add` is looking up; reused so a repeated
+    // template costs no allocation.
+    std::string key_;
 };
 
 /// One count per input line: how many lines share that line's masked key. Each

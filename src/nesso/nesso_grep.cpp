@@ -69,9 +69,6 @@ struct GrepWaiting
     // `DistinctIndex::Text` holds the same bytes.
     bool own_text = true;
     std::string text;
-    // JSON BM25 input. Empty means tokenize `text` (a plain line).
-    // NOLINTNEXTLINE(readability-redundant-member-init)
-    std::string lexical_text{};
 };
 } // namespace
 
@@ -145,6 +142,11 @@ struct GrepEmbedState
     std::vector<std::vector<size_t>> window_kept;
     std::string stripped_query;
     nesso::core::PromiseTerms query_terms;
+    // Each kept line's BM25 terms, tokenized once in the read pass for both
+    // the window promise and the index.
+    nesso::core::LexicalTermScratch line_terms;
+    // With `need_lexical`, one line per `all_lines` entry, in the same order.
+    nesso::core::Bm25Index bm25;
     std::vector<char> group_seen;
     std::vector<std::string> sources;
     std::vector<GrepCandidate> best;
@@ -325,9 +327,9 @@ static void ReportProvisional(GrepEmbedState &state)
     state.progress->Redraw();
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): printed text, then the BM25 bag.
+// `terms` are the line's BM25 terms when `TermsNeeded` held, else empty.
 static void UpdatePromise(const GrepEmbedState &state, nesso::core::WindowPromise &promise, std::string_view text,
-                          std::string_view lexical_text)
+                          std::span<const std::string_view> terms)
 {
     if (!promise.any_substr && !state.stripped_query.empty() && text.contains(state.stripped_query))
     {
@@ -335,9 +337,15 @@ static void UpdatePromise(const GrepEmbedState &state, nesso::core::WindowPromis
     }
     if (promise.max_hits < state.query_terms.Size())
     {
-        const std::vector<std::string> terms = nesso::core::LexicalTerms(lexical_text);
         promise.max_hits = std::max(promise.max_hits, state.query_terms.Hits(terms));
     }
+}
+
+// Whether a line's terms are needed: for the BM25 index, or for a window
+// promise that can still grow.
+static auto TermsNeeded(const GrepEmbedState &state, const nesso::core::WindowPromise &promise) -> bool
+{
+    return state.need_lexical || promise.max_hits < state.query_terms.Size();
 }
 
 // Notes the line's trace and span ids, which a followed trace and the ids of a
@@ -432,7 +440,16 @@ static void IngestGrepChunk(GrepEmbedState &state, GrepSourceCursor &cursor, nes
         }
     }
     ++state.window_lines[window];
-    UpdatePromise(state, state.promise[window], chunk.text, nesso::parser::LexicalInput(chunk));
+    std::span<const std::string_view> terms;
+    if (TermsNeeded(state, state.promise[window]))
+    {
+        terms = nesso::core::LexicalTermsInto(nesso::parser::LexicalInput(chunk), state.line_terms);
+    }
+    if (state.need_lexical)
+    {
+        state.bm25.AddLineTerms(terms);
+    }
+    UpdatePromise(state, state.promise[window], chunk.text, terms);
 
     const std::uint32_t occurrence = state.distinct.Occurrences(entry_id);
     const bool dense_candidate = KeepDenseLine(*state.request, occurrence);
@@ -454,10 +471,6 @@ static void IngestGrepChunk(GrepEmbedState &state, GrepSourceCursor &cursor, nes
     else
     {
         item.own_text = false;
-    }
-    if (state.need_lexical)
-    {
-        item.lexical_text = std::move(chunk.lexical_text);
     }
     std::vector<GrepWaiting> &kept = state.need_lexical ? state.all_lines : state.dense_lines;
     if (state.observer != nullptr && dense_candidate)
@@ -651,21 +664,14 @@ static auto DenseGrepResults(GrepEmbedState &state, TextResults results) -> Text
     return results;
 }
 
-static auto BuildGrepBm25Scores(const std::vector<GrepWaiting> &all_lines, const nesso::core::QueryTokens &query_tokens,
+// Scores every line with the index the read pass built, then frees the index,
+// so it does not add to the memory that ranking needs.
+static auto BuildGrepBm25Scores(nesso::core::Bm25Index &index, const nesso::core::QueryTokens &query_tokens,
                                 EffectiveMode effective, nesso::core::QueryClass query_class) -> GrepBm25
 {
-    // "lexical" trace stage: BM25 index build over every line plus its scoring.
+    // "lexical" trace stage: BM25 scoring of every line.
     const ScopedStage stage{"lexical"};
-    nesso::core::Bm25Index bm25;
-    // One scratch for every line: the build allocates per line only while the
-    // buffers grow.
-    nesso::core::LexicalTermScratch scratch;
-    for (const GrepWaiting &item : all_lines)
-    {
-        const std::string_view lexical =
-            item.lexical_text.empty() ? std::string_view{item.text} : std::string_view{item.lexical_text};
-        bm25.AddLineTerms(nesso::core::LexicalTermsInto(lexical, scratch));
-    }
+    const nesso::core::Bm25Index bm25 = std::exchange(index, nesso::core::Bm25Index{});
     const std::vector<std::string> query_terms = nesso::core::LexicalTerms(query_tokens.stripped);
     nesso::core::Bm25Result bm25_result = bm25.ScoresAndCoverage(QueryTermViews(query_terms));
     if (!nesso::core::HybridUsesCoverage(query_class))
@@ -935,12 +941,29 @@ static auto RankFromBm25(const GrepEmbedState &state, const nesso::core::QueryTo
     return MaterializeGrepHits(state, hits, lexical.effective, lexical.lexical_fallback);
 }
 
-static auto RankLexicalGrep(const GrepEmbedState &state, const nesso::core::QueryTokens &query_tokens,
+static auto RankLexicalGrep(GrepEmbedState &state, const nesso::core::QueryTokens &query_tokens,
                             EffectiveMode effective) -> TextResults
 {
     const GrepBm25 lexical =
-        BuildGrepBm25Scores(state.all_lines, query_tokens, effective, nesso::core::ClassifyQuery(state.request->query));
+        BuildGrepBm25Scores(state.bm25, query_tokens, effective, nesso::core::ClassifyQuery(state.request->query));
     return RankFromBm25(state, query_tokens, lexical);
+}
+
+// The ranked rows once every window is embedded: dense only, or with BM25.
+// `fallback_bm25` holds the scores of an identifier query that fell back to
+// hybrid, whose index is already freed.
+static auto FinalGrepResults(GrepEmbedState &state, const nesso::core::QueryTokens &query_tokens,
+                             EffectiveMode effective, const std::optional<GrepBm25> &fallback_bm25) -> TextResults
+{
+    if (!state.need_lexical)
+    {
+        return DenseGrepResults(state, EmptyGrepResults(state, state.request->group));
+    }
+    if (fallback_bm25)
+    {
+        return RankFromBm25(state, query_tokens, *fallback_bm25);
+    }
+    return RankLexicalGrep(state, query_tokens, effective);
 }
 
 // Calls `GrepObserver::OnScanDone` once, from `Fire` or on scope exit, then
@@ -1049,10 +1072,9 @@ auto Nesso::Grep(const GrepRequest &input) const -> std::expected<TextResults, E
     // Identifier auto is BM25 unless nothing matches. Dense scores are unused
     // on that path, so the model stays unloaded until a hybrid fallback needs it.
     const bool identifier_auto = request.mode == SearchMode::Auto && query_class == nesso::core::QueryClass::Identifier;
-    const bool need_lexical = effective != EffectiveMode::Dense;
     GrepEmbedState state;
     state.request = &request;
-    state.need_lexical = need_lexical;
+    state.need_lexical = effective != EffectiveMode::Dense;
     state.observer = request.observer;
     state.batch = StreamBatch();
     state.stripped_query = query_tokens.stripped;
@@ -1092,14 +1114,18 @@ auto Nesso::Grep(const GrepRequest &input) const -> std::expected<TextResults, E
     {
         return std::unexpected(std::move(*none));
     }
+    // The BM25 scores of an identifier query that fell back to hybrid; the
+    // index is freed once scored, so the final ranking reuses them.
+    std::optional<GrepBm25> fallback_bm25;
     if (identifier_auto)
     {
-        const GrepBm25 lexical = BuildGrepBm25Scores(state.all_lines, query_tokens, effective, query_class);
+        GrepBm25 lexical = BuildGrepBm25Scores(state.bm25, query_tokens, effective, query_class);
         if (lexical.effective == EffectiveMode::Lexical)
         {
             scan_done.Fire();
             return FollowGrepTraces(state, RankFromBm25(state, query_tokens, lexical));
         }
+        fallback_bm25 = std::move(lexical);
         if (const auto loaded = load_model(); !loaded)
         {
             return std::unexpected(loaded.error());
@@ -1122,11 +1148,7 @@ auto Nesso::Grep(const GrepRequest &input) const -> std::expected<TextResults, E
     scan_done.Fire();
     progress->Finish();
 
-    if (!need_lexical)
-    {
-        return FollowGrepTraces(state, DenseGrepResults(state, EmptyGrepResults(state, request.group)));
-    }
-    return FollowGrepTraces(state, RankLexicalGrep(state, query_tokens, effective));
+    return FollowGrepTraces(state, FinalGrepResults(state, query_tokens, effective, fallback_bm25));
 }
 
 } // namespace nesso
