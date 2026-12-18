@@ -307,7 +307,15 @@ TEST_CASE("final results do not depend on an observer in any mode", "[nesso][gre
     REQUIRE(observed.has_value());
     CHECK(SameResults(*plain, *observed));
     CHECK(observer.scan_done == 1);
-    REQUIRE_FALSE(observer.calls.empty());
+    // Lexical mode with a BM25 hit embeds nothing, so it reports no provisional rows.
+    if (mode == nesso::SearchMode::Lexical)
+    {
+        CHECK(observer.calls.empty());
+    }
+    else
+    {
+        REQUIRE_FALSE(observer.calls.empty());
+    }
     for (const Call &call : observer.calls)
     {
         for (const Row &row : call.rows)
@@ -645,20 +653,22 @@ TEST_CASE("final results match input-order embedding in every mode", "[nesso][gr
     const WindowRun run = RunWindowed(request, text);
     REQUIRE(run.result.has_value());
 
-    // Each window is embedded once, with its input-order members.
-    REQUIRE(run.batches.size() == reference.windows.size());
-    std::vector<std::vector<std::string>> sorted_batches = run.batches;
-    std::ranges::sort(sorted_batches);
-    std::vector<std::vector<std::string>> sorted_windows = reference.windows;
-    std::ranges::sort(sorted_windows);
-    CHECK(sorted_batches == sorted_windows);
-    if (query == "disk event")
+    // Each query has a BM25 hit, so lexical mode embeds nothing. In the other
+    // modes each window is embedded once, with its input-order members.
+    const bool embeds = mode != nesso::SearchMode::Lexical;
+    if (embeds)
     {
-        CHECK(run.batches == reference.windows);
+        REQUIRE(run.batches.size() == reference.windows.size());
+        std::vector<std::vector<std::string>> sorted_batches = run.batches;
+        std::ranges::sort(sorted_batches);
+        std::vector<std::vector<std::string>> sorted_windows = reference.windows;
+        std::ranges::sort(sorted_windows);
+        CHECK(sorted_batches == sorted_windows);
+        CHECK((run.batches == reference.windows) == (query == "disk event"));
     }
     else
     {
-        CHECK(run.batches != reference.windows);
+        CHECK(run.batches.empty());
     }
 
     const std::string source = from_stdin ? "-" : log.string();
@@ -692,7 +702,7 @@ TEST_CASE("final results match input-order embedding in every mode", "[nesso][gr
     }
     CHECK(other_rows == rows);
     CHECK(again.batches == run.batches);
-    REQUIRE_FALSE(observer.calls.empty());
+    CHECK(observer.calls.empty() == !embeds);
     CHECK(observer.calls.size() <= reference.windows.size());
     CHECK(observer.scan_done == 1);
 }

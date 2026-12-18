@@ -132,11 +132,11 @@ void RequireSame(const nesso::TextResults &left, const nesso::TextResults &right
 
 } // namespace
 
-TEST_CASE("hybrid and lexical grep trace lexical and rank after embed", "[nesso][grep][trace]")
+TEST_CASE("hybrid grep traces lexical and rank after embed", "[nesso][grep][trace]")
 {
     const ClearTraceEnv clear_env;
     const auto log = WriteLog();
-    for (const nesso::SearchMode mode : {nesso::SearchMode::Hybrid, nesso::SearchMode::Lexical})
+    for (const nesso::SearchMode mode : {nesso::SearchMode::Hybrid, nesso::SearchMode::Auto})
     {
         std::string traced;
         std::string untraced;
@@ -160,6 +160,28 @@ TEST_CASE("hybrid and lexical grep trace lexical and rank after embed", "[nesso]
         RequireSame(with_trace, without_trace);
     }
     std::filesystem::remove(log);
+}
+
+TEST_CASE("lexical grep with a BM25 hit traces parse, lexical and rank, and no embedding", "[nesso][grep][trace]")
+{
+    const ClearTraceEnv clear_env;
+    const auto log = WriteLog();
+    std::string traced;
+    std::string untraced;
+    const auto with_trace = Run(log, nesso::SearchMode::Lexical, "1", traced);
+    const auto without_trace = Run(log, nesso::SearchMode::Lexical, nullptr, untraced);
+    CHECK(untraced.empty());
+    const std::size_t parse = Position(traced, "parse");
+    const std::size_t lexical = Position(traced, "lexical");
+    const std::size_t rank = Position(traced, "rank");
+    REQUIRE(parse != std::string::npos);
+    REQUIRE(lexical != std::string::npos);
+    REQUIRE(rank != std::string::npos);
+    CHECK(Position(traced, "query-embed") == std::string::npos);
+    CHECK(Position(traced, "embed") == std::string::npos);
+    CHECK(parse < lexical);
+    CHECK(lexical < rank);
+    RequireSame(with_trace, without_trace);
 }
 
 TEST_CASE("dense grep traces no lexical or rank stage", "[nesso][grep][trace]")
