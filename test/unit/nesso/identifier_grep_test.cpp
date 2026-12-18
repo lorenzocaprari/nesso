@@ -168,8 +168,9 @@ TEST_CASE("identifier auto grep skips the embedder and matches lexical", "[nesso
     const auto lexical =
         app.Grep({.query = "blk_-1608999687919862906", .files = {log}, .top_k = 5, .mode = nesso::SearchMode::Lexical});
     REQUIRE(lexical.has_value());
-    CHECK(hook->Embeds() > 0);
-    CHECK(hook->Batches() > 0);
+    // Forced lexical with a BM25 hit skips the embedder too.
+    CHECK(hook->Embeds() == 0);
+    CHECK(hook->Batches() == 0);
     RequireEqual(*blk, *lexical);
 
     const size_t after_lexical = hook->Embeds();
@@ -189,7 +190,7 @@ TEST_CASE("identifier auto grep skips the embedder and matches lexical", "[nesso
                                            .mode = nesso::SearchMode::Lexical,
                                            .group = true});
     REQUIRE(grouped_lexical.has_value());
-    CHECK(hook->Embeds() > after_lexical);
+    CHECK(hook->Embeds() == after_lexical);
     RequireEqual(*grouped, *grouped_lexical);
 
     const size_t before_other = hook->Embeds();

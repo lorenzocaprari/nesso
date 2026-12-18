@@ -13,6 +13,10 @@ static auto Masked(std::string_view text) -> std::string
     const nesso::parser::MaskResult parts = nesso::parser::MaskTemplateParts(text);
     const std::string masked = nesso::parser::MaskTemplate(text);
     CHECK(parts.templ == masked);
+    // One buffer for every case, so each call starts from the previous key.
+    static std::string reused = "left over from an earlier line 12345 <*>";
+    nesso::parser::MaskTemplateInto(text, reused);
+    CHECK(reused == masked);
     CHECK(parts.variables.size() == parts.placeholder_at.size());
     CHECK(nesso::parser::ApplyTemplateVariables(parts.templ, parts.variables, parts.placeholder_at) == text);
     return masked;

@@ -10,6 +10,7 @@
 #include <numeric>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -33,12 +34,14 @@ PromiseTerms::PromiseTerms(std::span<const std::string> query_terms)
     std::ranges::sort(terms_, {}, &std::pair<std::string, std::uint64_t>::first);
 }
 
-auto PromiseTerms::Hits(std::span<const std::string> line_terms) const -> std::uint32_t
+auto PromiseTerms::Hits(std::span<const std::string_view> line_terms) const -> std::uint32_t
 {
     std::uint64_t found = 0;
-    for (const std::string &term : line_terms)
+    for (const std::string_view term : line_terms)
     {
-        const auto match = std::ranges::lower_bound(terms_, term, {}, &std::pair<std::string, std::uint64_t>::first);
+        const auto match = std::ranges::lower_bound(
+            terms_, term, {},
+            [](const std::pair<std::string, std::uint64_t> &kept) -> std::string_view { return kept.first; });
         if (match != terms_.end() && match->first == term)
         {
             found |= match->second;

@@ -776,6 +776,23 @@ Feature: grep
     And stdout does not contain "failed"
     And stdout contains "\"mode\":\"lexical\""
 
+  Scenario: forced lexical mode loads no model when a line has a BM25 hit
+    Given a directory "empty-models"
+    And the environment variable "NESSO_MODEL_DIR" is "empty-models"
+    And a file "app.log" with:
+      """
+      2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda
+      2026-11-23T10:00:01Z node2 4412 INFO backup finished
+      """
+    When I run nesso with arguments grep "disk full" {dir}/app.log --mode lexical --json
+    Then the exit code is 0
+    And stdout contains "disk full on sda"
+    And stdout contains "\"mode\":\"lexical\""
+    And stdout does not contain "backup finished"
+    When I run nesso with arguments grep "printer jammed" {dir}/app.log --mode lexical
+    Then the exit code is 2
+    And stderr contains "could not load the model"
+
   Scenario: --trace follows from the filtered hits and does not filter the trace
     Given a file "svc-a.jsonl" with:
       """
