@@ -167,10 +167,21 @@ Feature: command errors
     Then the exit code is 1
     And stderr contains "no indexable lines"
 
-  Scenario: a missing file is rejected
+  Scenario: a missing file is rejected with its path and the reason
     When I run nesso with arguments grep "database connection error" {dir}/missing.log
     Then the exit code is 2
-    And stderr contains "file does not exist"
+    And stderr contains "missing.log: no such file or directory"
+    And stderr does not contain "quote it"
+
+  Scenario: an unquoted query of several words gets a quoting hint
+    Given a file "app.log" with:
+      """
+      disk full on node 7
+      """
+    When I run nesso with arguments grep disk is full {dir}/app.log
+    Then the exit code is 2
+    And stderr contains "is: no such file or directory"
+    And stderr contains "If the query has several words, quote it"
 
   Scenario: NESSO_THREADS must be a positive integer
     Given a file "app.log" with:
@@ -239,7 +250,7 @@ Feature: command errors
   Scenario: --threads 1024 is accepted at parse
     When I run nesso with arguments grep "database connection error" --threads 1024 {dir}/missing.log
     Then the exit code is 2
-    And stderr contains "file does not exist"
+    And stderr contains "missing.log: no such file or directory"
     And stderr does not contain "must be an integer from 1 to 1024"
 
   Scenario: a zero result limit is a failure

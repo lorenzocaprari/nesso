@@ -6,6 +6,7 @@
 #include "nesso/nesso.hpp"
 #include "nesso/overview.hpp"
 #include <cli/cli.hpp>
+#include <cli/cli_messages.hpp>
 #include <cli/cli_parser.hpp>
 #include <cli/value_display.hpp>
 #include <cli/version.hpp>
@@ -20,10 +21,12 @@
 
 #include <CLI/CLI.hpp>
 
+#include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <string>
@@ -35,23 +38,50 @@
 namespace nesso::cli
 {
 
-static auto InputFile() -> CLI::Validator
+// `rejected` receives the first FILE that fails, so the parse error can name it and say why.
+static auto InputFile(std::string &rejected) -> CLI::Validator
 {
-    return CLI::Validator{[](std::string &value) -> std::string
+    return CLI::Validator{[&rejected](std::string &value) -> std::string
                           {
-                              if (value == "-")
+                              const InputProblem problem = ClassifyInput(value);
+                              if (problem == InputProblem::None)
                               {
                                   return std::string{};
                               }
-                              std::error_code error;
-                              if (std::filesystem::is_regular_file(value, error) ||
-                                  std::filesystem::is_directory(value, error))
+                              if (rejected.empty())
                               {
-                                  return std::string{};
+                                  rejected = value;
                               }
-                              return std::string{"file does not exist"};
+                              return InputProblemMessage(value, problem);
                           },
                           "FILE", "existing file or directory, or - for stdin"};
+}
+
+// Prints a rejected FILE as `<path>: <reason>`, with a quoting hint when a later argument is an input
+// that exists, and returns the usage exit code.
+static auto ReportRejectedInput(const std::string &rejected, std::span<char *const> args) -> int
+{
+    const auto rejected_arg =
+        std::ranges::find_if(args, [&rejected](const char *arg) -> bool { return rejected == arg; });
+    std::vector<InputProblem> later;
+    if (rejected_arg != args.end())
+    {
+        for (const char *arg : std::span{std::next(rejected_arg), args.end()})
+        {
+            const std::string_view text{arg};
+            if (!text.starts_with('-'))
+            {
+                later.push_back(ClassifyInput(std::string{text}));
+            }
+        }
+    }
+    std::cerr << InputProblemMessage(rejected, ClassifyInput(rejected)) << '\n';
+    if (ShouldHintQuoting(later))
+    {
+        std::cerr << QUOTE_HINT << '\n';
+    }
+    std::cerr << "Run with --help for more information.\n";
+    return 2;
 }
 
 static auto PositiveCount() -> CLI::Validator
@@ -309,6 +339,7 @@ namespace
 struct TextOptions
 {
     std::string query;
+    std::string rejected_input;
     std::vector<std::string> files;
     std::string output;
     std::string index;
@@ -431,7 +462,10 @@ static auto AddGrepSubcommand(CLI::App &app, TextOptions &text) -> TextSubcomman
 {
     auto *cmd = app.add_subcommand("grep", "Semantic search of text files. See docs/usage.md.");
     cmd->add_option("query", text.query, "Natural-language query")->required();
-    cmd->add_option("files", text.files, TEXT_FILES_HELP)->required()->expected(1, -1)->check(InputFile());
+    cmd->add_option("files", text.files, TEXT_FILES_HELP)
+        ->required()
+        ->expected(1, -1)
+        ->check(InputFile(text.rejected_input));
     cmd->add_option("--json-field", text.json_field, "JSON object field to read")
         ->default_val("message")
         ->each([&text](const std::string &) -> void { text.json_field_explicit = true; });
@@ -462,7 +496,10 @@ static auto AddIndexSubcommand(CLI::App &app, TextOptions &text) -> TextSubcomma
 {
     auto *cmd = app.add_subcommand("index", "Embed text into a corpus file. See docs/usage.md.");
     cmd->add_option("-o,--output", text.output, "Corpus file to write")->required();
-    cmd->add_option("files", text.files, TEXT_FILES_HELP)->required()->expected(1, -1)->check(InputFile());
+    cmd->add_option("files", text.files, TEXT_FILES_HELP)
+        ->required()
+        ->expected(1, -1)
+        ->check(InputFile(text.rejected_input));
     cmd->add_option("--json-field", text.json_field, "JSON object field to read")
         ->default_val("message")
         ->each([&text](const std::string &) -> void { text.json_field_explicit = true; });
@@ -502,7 +539,10 @@ static auto AddSearchSubcommand(CLI::App &app, TextOptions &text) -> TextSubcomm
 static auto AddOverviewSubcommand(CLI::App &app, TextOptions &text) -> CLI::App *
 {
     auto *cmd = app.add_subcommand("overview", "List rare or new event types of text files. No model is loaded.");
-    cmd->add_option("files", text.files, TEXT_FILES_HELP)->required()->expected(1, -1)->check(InputFile());
+    cmd->add_option("files", text.files, TEXT_FILES_HELP)
+        ->required()
+        ->expected(1, -1)
+        ->check(InputFile(text.rejected_input));
     cmd->add_option("--json-field", text.json_field, "JSON object field to read")
         ->default_val("message")
         ->each([&text](const std::string &) -> void { text.json_field_explicit = true; });
@@ -639,6 +679,14 @@ auto ParseCommandLine(int argc, char **argv) -> std::expected<ParsedCommand, int
     try
     {
         app.parse(argc, argv);
+    }
+    catch (const CLI::ValidationError &error)
+    {
+        if (!text.rejected_input.empty())
+        {
+            return std::unexpected(ReportRejectedInput(text.rejected_input, args));
+        }
+        return std::unexpected(app.exit(error) == 0 ? 0 : 2);
     }
     catch (const CLI::ParseError &error)
     {

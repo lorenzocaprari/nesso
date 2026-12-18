@@ -14,6 +14,7 @@ target_link_libraries(
 add_library(
   nesso_cli
   cli.cpp
+  cli_messages.cpp
   cli_parser.cpp
   live_view.cpp
   mcp_render.cpp
