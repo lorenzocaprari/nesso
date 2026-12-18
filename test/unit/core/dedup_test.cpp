@@ -15,6 +15,7 @@
 #include <random>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace
@@ -220,8 +221,8 @@ TEST_CASE("distinct ids match a map keyed by the masked template on random lines
     {
         std::mt19937 random{seed};
         nesso::core::DistinctIndex index;
-        std::map<std::string, std::uint32_t> expected;
-        std::vector<std::uint32_t> counts;
+        // Masked template -> {distinct id, occurrences so far}.
+        std::map<std::string, std::pair<std::uint32_t, std::uint32_t>> expected;
         for (int line_index = 0; line_index < 2000; ++line_index)
         {
             std::string line;
@@ -231,15 +232,13 @@ TEST_CASE("distinct ids match a map keyed by the masked template on random lines
                 line += words.at(std::uniform_int_distribution<std::size_t>{0, words.size() - 1}(random));
                 line += word % 3 == 0 ? " " : "-";
             }
-            const auto [found, added] =
-                expected.try_emplace(nesso::parser::MaskTemplate(line), static_cast<std::uint32_t>(expected.size()));
-            if (added)
-            {
-                counts.push_back(0);
-            }
-            ++counts[found->second];
-            REQUIRE(index.Add(line) == found->second);
-            CHECK(index.Occurrences(found->second) == counts[found->second]);
+            const auto found =
+                expected.try_emplace(nesso::parser::MaskTemplate(line), static_cast<std::uint32_t>(expected.size()), 0U)
+                    .first;
+            auto &[id, count] = found->second;
+            ++count;
+            REQUIRE(index.Add(line) == id);
+            CHECK(index.Occurrences(id) == count);
         }
         CHECK(index.Pending().size() == expected.size());
     }
