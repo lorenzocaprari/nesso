@@ -950,7 +950,7 @@ static auto RankLexicalGrep(GrepEmbedState &state, const nesso::core::QueryToken
 }
 
 // The ranked rows once every window is embedded: dense only, or with BM25.
-// `fallback_bm25` holds the scores of an identifier query that fell back to
+// `fallback_bm25` holds the scores of a lexical query that fell back to
 // hybrid, whose index is already freed.
 static auto FinalGrepResults(GrepEmbedState &state, const nesso::core::QueryTokens &query_tokens,
                              EffectiveMode effective, const std::optional<GrepBm25> &fallback_bm25) -> TextResults
@@ -1069,9 +1069,10 @@ auto Nesso::Grep(const GrepRequest &input) const -> std::expected<TextResults, E
     const nesso::core::QueryTokens query_tokens = nesso::core::TokenizeQuery(request.query);
     const nesso::core::QueryClass query_class = nesso::core::ClassifyQuery(request.query);
     const EffectiveMode effective = ResolveEffectiveMode(request.mode, query_class);
-    // Identifier auto is BM25 unless nothing matches. Dense scores are unused
-    // on that path, so the model stays unloaded until a hybrid fallback needs it.
-    const bool identifier_auto = request.mode == SearchMode::Auto && query_class == nesso::core::QueryClass::Identifier;
+    // Lexical ranking (an identifier query under auto, or --mode lexical) is BM25
+    // unless nothing matches. Dense scores are unused on that path, so the model
+    // stays unloaded until a hybrid fallback needs it.
+    const bool lexical_first = effective == EffectiveMode::Lexical;
     GrepEmbedState state;
     state.request = &request;
     state.need_lexical = effective != EffectiveMode::Dense;
@@ -1091,7 +1092,7 @@ auto Nesso::Grep(const GrepRequest &input) const -> std::expected<TextResults, E
         state.model = *model;
         return {};
     };
-    if (!identifier_auto)
+    if (!lexical_first)
     {
         if (const auto loaded = load_model(); !loaded)
         {
@@ -1114,10 +1115,10 @@ auto Nesso::Grep(const GrepRequest &input) const -> std::expected<TextResults, E
     {
         return std::unexpected(std::move(*none));
     }
-    // The BM25 scores of an identifier query that fell back to hybrid; the
+    // The BM25 scores of a lexical query that fell back to hybrid; the
     // index is freed once scored, so the final ranking reuses them.
     std::optional<GrepBm25> fallback_bm25;
-    if (identifier_auto)
+    if (lexical_first)
     {
         GrepBm25 lexical = BuildGrepBm25Scores(state.bm25, query_tokens, effective, query_class);
         if (lexical.effective == EffectiveMode::Lexical)

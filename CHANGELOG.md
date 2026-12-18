@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `grep --mode lexical` no longer loads the model or embeds the input when a line has a BM25 hit, as an identifier query under `auto` and `search --mode lexical` already did. Stdout is unchanged. With a hit there are no provisional rows, no `--json --provisional` records, no `Embedded` progress line, and nothing written to the embedding cache under `--cache`, and a missing or unreadable model no longer fails the call. With no BM25 hit it still loads the model and falls back to hybrid with the same warning.
 - A hybrid or lexical `grep` tokenizes each line once, in the read pass, and builds its BM25 index there; before, the window promise and the BM25 build each tokenized every line. The BM25 vocabulary is one buffer of term bytes with an open-addressing table of ids instead of a map node per term, the index is freed once scored, each JSON line's BM25 text is no longer kept until the scan ends, and the dedup keys reuse one buffer. On a 1,000,000-line BGL window a `grep` call takes about 20-30% less time and about 15% less peak memory. With `NESSO_TRACE=1`, the BM25 build is now part of `parse`, and `lexical` is the BM25 scoring only. Output and ranking are unchanged.
 
 ## [0.5.0] - 2026-12-17
