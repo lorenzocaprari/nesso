@@ -67,7 +67,8 @@ static auto NegotiatedProtocol(std::string_view requested) -> std::string_view
     return MCP_LATEST_PROTOCOL;
 }
 
-static auto InitializeResult(std::string_view protocol, const std::string &version) -> Json
+static auto InitializeResult(std::string_view protocol, const std::string &version, std::string_view instructions)
+    -> Json
 {
     Json tools = Json::object();
     tools["listChanged"] = false;
@@ -80,6 +81,10 @@ static auto InitializeResult(std::string_view protocol, const std::string &versi
     result["protocolVersion"] = std::string{protocol};
     result["capabilities"] = std::move(capabilities);
     result["serverInfo"] = std::move(server);
+    if (!instructions.empty())
+    {
+        result["instructions"] = std::string{instructions};
+    }
     return result;
 }
 
@@ -193,7 +198,8 @@ static auto ReadRequest(const Input &message) -> std::expected<Request, Rejectio
     return request;
 }
 
-static auto InitializeReply(const Request &request, const std::string &version, bool &initialized) -> std::string
+static auto InitializeReply(const Request &request, const std::string &version, std::string_view instructions,
+                            bool &initialized) -> std::string
 {
     if (initialized)
     {
@@ -205,7 +211,7 @@ static auto InitializeReply(const Request &request, const std::string &version, 
         return ErrorResponse(request.id, JSONRPC_INVALID_PARAMS, "initialize needs params.protocolVersion");
     }
     initialized = true;
-    return ResultResponse(request.id, InitializeResult(NegotiatedProtocol(*requested), version));
+    return ResultResponse(request.id, InitializeResult(NegotiatedProtocol(*requested), version, instructions));
 }
 
 static auto ToolsListReply(const Request &request, const McpToolHost &host) -> std::string
@@ -286,7 +292,7 @@ auto McpServer::Handle(std::string_view message) -> std::optional<std::string>
     }
     if (method == "initialize")
     {
-        return InitializeReply(*request, version_, initialized_);
+        return InitializeReply(*request, version_, host_->Instructions(), initialized_);
     }
     if (method != "tools/list" && method != "tools/call")
     {

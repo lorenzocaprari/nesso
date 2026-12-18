@@ -281,6 +281,23 @@ TEST_CASE("the tool list is at most 2,700 bytes", "[mcp_tools][budget]")
     }
 }
 
+TEST_CASE("the initialize instructions are pinned and at most 400 bytes", "[mcp_tools][budget]")
+{
+    for (const bool privacy_default : {true, false})
+    {
+        Fixture fixture{privacy_default};
+        nesso::cli::McpServer server{fixture.host, "0.0.0"};
+        const auto line = server.Handle(
+            R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}})");
+        REQUIRE(line);
+        const auto reply = nlohmann::json::parse(*line);
+        CHECK(reply["result"]["instructions"] == nesso::cli::MCP_INSTRUCTIONS);
+    }
+    CHECK(nesso::cli::MCP_INSTRUCTIONS.size() <= nesso::cli::MAX_MCP_INSTRUCTIONS_BYTES);
+    CHECK(nesso::cli::MAX_MCP_INSTRUCTIONS_BYTES == 400);
+    CHECK(nesso::cli::MCP_INSTRUCTIONS.size() == 357);
+}
+
 TEST_CASE("the tool list is pinned", "[mcp_tools][budget]")
 {
     Fixture fixture;

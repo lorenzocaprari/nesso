@@ -131,6 +131,7 @@ The experimental MCP tools get a shorter tool list and compact text rows. [ADR 0
 * **Dropped arguments.** No tool takes `reveal_values` or `host`. A call that passes one gets `unknown argument: <key>`, as for any key a tool does not list. `grep` and `search` take `trace`, `service`, and `level` again (one string each); see the amendment of 2026-12-09 in [ADR 0022](0022-slim-the-mcp-tool-surface.md). `overview` still does not. The `Filters kept 0 of N lines.` result is not an MCP row.
 * **Overview rows.** The rows of the `overview` object drop `kind`. A `source` key after `types` names the source when every ranked row has the same one, and then no row carries it; otherwise each row has its own `source` after `last_seen`. `schema_version` stays 2 and `record` stays `overview`.
 * **Tool list.** No `title`, no `additionalProperties`, and no `minimum`, `maximum`, or `minItems`: the server still checks each value and names the problem in its error result. The `name`, `description`, and `inputSchema` of the three tools are at most 2,700 bytes of compact JSON together, and a test keeps that budget. The budget was 2,500 bytes until the amendment of 2026-12-04 in ADR 0022 added the score to the descriptions.
+* **Instructions.** The `initialize` result ends with an `instructions` string of at most 400 bytes, the same on every start, and a test keeps that budget ([ADR 0027](0027-tell-agents-when-to-use-nesso-in-the-mcp-initialize-result.md)).
 
 ## Amendment 2026-12-05 (embedding cache)
 

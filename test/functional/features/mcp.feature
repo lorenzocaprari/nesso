@@ -51,6 +51,7 @@ Feature: MCP server over stdio (experimental)
     And stdout line 1 has "result.protocolVersion" equal to "2025-11-25"
     And stdout line 1 has "result.serverInfo.name" equal to "nesso"
     And stdout line 1 has "result.capabilities.tools.listChanged" equal to "false"
+    And stdout line 1 has "result.instructions" equal to "Use grep first when looking for log lines by meaning, an error description, or an id across large logs; it ranks lines and returns few bytes. Use search to repeat questions on the same files. Use overview to see what kinds of lines a log holds. Built-in tools are better for an exact count, a regular expression, or reading lines around a known line number."
     And stdout line 2 has "id" equal to "2"
     And stdout line 2 has "result" equal to "{}"
     And stderr is empty

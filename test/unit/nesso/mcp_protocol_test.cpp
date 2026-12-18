@@ -48,6 +48,9 @@ class FakeHost final : public nesso::cli::McpToolHost
         return {.rows = {"row one", "row \"two\"\n"}, .is_error = false};
     }
 
+    [[nodiscard]] auto Instructions() const -> std::string_view override { return instructions; }
+
+    std::string instructions;
     std::string last_name;
     bool last_was_object = false;
     std::size_t last_argument_count = 0;
@@ -86,6 +89,15 @@ TEST_CASE("initialize answers with the version, the tools capability, and the se
     CHECK(
         session.Send(INITIALIZE) ==
         R"({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"nesso","version":"1.2.3"}}})");
+}
+
+TEST_CASE("initialize ends with the host's instructions when it has some", "[mcp]")
+{
+    Session session;
+    session.host.instructions = "Use echo \"first\".";
+    CHECK(
+        session.Send(INITIALIZE) ==
+        R"({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"nesso","version":"1.2.3"},"instructions":"Use echo \"first\"."}})");
 }
 
 TEST_CASE("initialize negotiates the protocol version", "[mcp]")
