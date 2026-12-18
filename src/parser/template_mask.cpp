@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace nesso::parser
@@ -884,9 +885,13 @@ static auto TryMaskPath(std::string_view text, std::size_t &index, MaskResult &r
 
 // One scan for both APIs. `capture` records the replaced spans; `MaskTemplate`
 // skips that so the dedup key does not allocate per variable.
-static auto MaskScan(std::string_view text, bool capture) -> MaskResult
+// Fills `result`, which may hold an earlier scan: its buffers are cleared and
+// reused.
+static void MaskScanInto(std::string_view text, bool capture, MaskResult &result)
 {
-    MaskResult result;
+    result.templ.clear();
+    result.variables.clear();
+    result.placeholder_at.clear();
     result.templ.reserve(text.size());
     std::size_t index = 0;
     while (index < text.size())
@@ -904,12 +909,25 @@ static auto MaskScan(std::string_view text, bool capture) -> MaskResult
         result.templ.push_back(text[index]);
         ++index;
     }
+}
+
+static auto MaskScan(std::string_view text, bool capture) -> MaskResult
+{
+    MaskResult result;
+    MaskScanInto(text, capture, result);
     return result;
 }
 
 auto MaskTemplateParts(std::string_view text) -> MaskResult { return MaskScan(text, true); }
 
 auto MaskTemplate(std::string_view text) -> std::string { return MaskScan(text, false).templ; }
+
+void MaskTemplateInto(std::string_view text, std::string &out)
+{
+    MaskResult result{.templ = std::move(out), .variables = {}, .placeholder_at = {}};
+    MaskScanInto(text, false, result);
+    out = std::move(result.templ);
+}
 
 auto ApplyTemplateVariables(std::string_view templ, const std::vector<std::string_view> &variables,
                             const std::vector<std::size_t> &placeholder_at) -> std::string

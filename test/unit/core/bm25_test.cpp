@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <map>
 #include <random>
 #include <span>
 #include <string>
@@ -439,4 +440,35 @@ TEST_CASE("AddLineTerms counts repeats and keeps empty lines", "[bm25]")
     REQUIRE(from_terms.LineCount() == 2);
     const std::array<std::string_view, 2> query{"cat", "elf"};
     CheckSameBits(from_strings.ScoresAndCoverage(query), from_terms.ScoresAndCoverage(query));
+}
+
+TEST_CASE("InternTerm gives first-seen ids across many table growths", "[bm25]")
+{
+    // Random terms of 0 to 12 bytes from a small alphabet, so many repeat and
+    // some share prefixes; thousands of distinct ones make the table grow often.
+    std::mt19937 random{42};
+    std::uniform_int_distribution<int> length{0, 12};
+    std::uniform_int_distribution<int> letter{'a', 'f'};
+    nesso::core::Bm25Index index;
+    std::map<std::string, std::uint32_t> expected;
+    for (int round = 0; round < 60000; ++round)
+    {
+        std::string term(static_cast<std::size_t>(length(random)), 'a');
+        for (char &byte : term)
+        {
+            byte = static_cast<char>(letter(random));
+        }
+        const auto [found, added] = expected.try_emplace(term, static_cast<std::uint32_t>(expected.size()));
+        REQUIRE(index.InternTerm(term) == found->second);
+    }
+    REQUIRE(expected.size() > 10000);
+    for (const auto &[term, term_id] : expected)
+    {
+        REQUIRE(index.InternTerm(term) == term_id);
+    }
+    // A term never interned scores nothing, and leaves the vocabulary as it was.
+    index.AddLine(std::array<std::string_view, 1>{"a"});
+    const std::array<std::string_view, 1> absent{"zzz"};
+    CHECK(index.Scores(absent) == std::vector<double>{0.0});
+    CHECK(index.InternTerm("zzz") == expected.size());
 }

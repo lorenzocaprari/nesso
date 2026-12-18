@@ -24,7 +24,8 @@ add_executable(dedup_test dedup_test.cpp)
 add_test(NAME dedup_test COMMAND dedup_test)
 target_include_directories(dedup_test
                            PRIVATE "${CMAKE_SOURCE_DIR}/src/embed/include")
-target_link_libraries(dedup_test PRIVATE nesso_core Catch2::Catch2WithMain)
+target_link_libraries(dedup_test PRIVATE nesso_core nesso_parser
+                                         Catch2::Catch2WithMain)
 
 add_executable(event_types_test event_types_test.cpp)
 add_test(NAME event_types_test COMMAND event_types_test)

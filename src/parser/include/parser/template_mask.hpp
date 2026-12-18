@@ -62,6 +62,10 @@ inline constexpr std::string_view MASK_RULE_VERSION = "template-v2";
 /// decimal. `std::vector` is not an IPv6 address.
 [[nodiscard]] auto MaskTemplate(std::string_view text) -> std::string;
 
+/// `MaskTemplate` written into `out`, replacing what it held. A caller that
+/// masks many lines reuses `out`'s buffer instead of allocating per line.
+void MaskTemplateInto(std::string_view text, std::string &out);
+
 /// `MaskTemplate` plus the variable bytes it replaced. `variables` point into
 /// `text`. `placeholder_at` is the offset of each variable's `MASKED_TOKEN` in
 /// `templ`. A literal `<*>` copied from `text` is not listed, so

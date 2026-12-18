@@ -16,8 +16,8 @@ namespace nesso::core
 
 auto DistinctIndex::Add(std::string_view text) -> std::uint32_t
 {
-    const std::string key = nesso::parser::MaskTemplate(text);
-    const auto found = ids_.find(key);
+    nesso::parser::MaskTemplateInto(text, key_);
+    const auto found = ids_.find(std::string_view{key_});
     if (found != ids_.end())
     {
         const std::uint32_t entry_id = found->second;
@@ -26,7 +26,7 @@ auto DistinctIndex::Add(std::string_view text) -> std::uint32_t
     }
 
     texts_.emplace_back(text);
-    keys_.emplace_back(key);
+    keys_.emplace_back(key_);
     const auto entry_id = static_cast<std::uint32_t>(occurrences_.size());
     ids_.emplace(keys_.back(), entry_id);
     occurrences_.push_back(1);

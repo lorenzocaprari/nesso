@@ -6,11 +6,10 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -97,22 +96,43 @@ class Bm25Index
     [[nodiscard]] auto ScoresAndCoverage(std::span<const std::string_view> query) const -> Bm25Result;
 
   private:
-    /// Hashes a `std::string` key and a `std::string_view` probe alike, so a
-    /// lookup does not build a string.
-    struct TermHash
+    /// The interned terms: their bytes back to back, and an open-addressing
+    /// table of their ids. Ids are given in first-seen order. One allocation
+    /// per buffer, not per term, so interning and freeing a large vocabulary
+    /// stay cheap.
+    class TermTable
     {
-        using is_transparent = void;
-        [[nodiscard]] auto operator()(std::string_view term) const noexcept -> std::size_t
-        {
-            return std::hash<std::string_view>{}(term);
-        }
+      public:
+        /// The id of `term`, if it was interned.
+        [[nodiscard]] auto Find(std::string_view term) const noexcept -> std::optional<std::uint32_t>;
+
+        /// The id of `term`; a new term gets id `Size()`.
+        [[nodiscard]] auto Intern(std::string_view term) -> std::uint32_t;
+
+        [[nodiscard]] auto Size() const noexcept -> std::size_t { return hashes_.size(); }
+
+      private:
+        [[nodiscard]] auto Term(std::uint32_t term_id) const noexcept -> std::string_view;
+
+        /// The slot that holds `term`, or the empty slot where it would go.
+        [[nodiscard]] auto SlotOf(std::string_view term, std::size_t hash) const noexcept -> std::size_t;
+
+        /// Doubles the slots and places every id again.
+        void Grow();
+
+        std::string bytes_;
+        // Term `i` is `bytes_[ends_[i - 1], ends_[i])`, with `ends_[-1]` read as 0.
+        std::vector<std::size_t> ends_;
+        std::vector<std::size_t> hashes_;
+        // `id + 1`, or 0 for an empty slot. The size is 0 or a power of two.
+        std::vector<std::uint32_t> slots_;
     };
 
     /// Sorts the rows of the line being appended by term id and counts each
     /// term toward its document frequency.
     void FinishLine(std::size_t begin, std::uint32_t length);
 
-    std::unordered_map<std::string, std::uint32_t, TermHash, std::equal_to<>> ids_;
+    TermTable terms_;
     // Every line's unique `(termId, tf)` rows by rising term id, back to back.
     // Line `i` is `postings_[line_begin_[i], line_begin_[i + 1])`.
     std::vector<std::pair<std::uint32_t, std::uint32_t>> postings_;

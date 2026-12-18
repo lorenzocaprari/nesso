@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -40,7 +41,7 @@ class PromiseTerms
     [[nodiscard]] auto Size() const noexcept -> std::size_t { return terms_.size(); }
 
     /// Kept query terms found in `line_terms`. Each counts once.
-    [[nodiscard]] auto Hits(std::span<const std::string> line_terms) const -> std::uint32_t;
+    [[nodiscard]] auto Hits(std::span<const std::string_view> line_terms) const -> std::uint32_t;
 
   private:
     // Sorted by term; the second member is the term's bit.

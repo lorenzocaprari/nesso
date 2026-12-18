@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using nesso::core::EmbedOrder;
@@ -61,9 +62,9 @@ TEST_CASE("query terms count once each", "[embed_order]")
     const std::vector<std::string> query{"disk", "error", "disk"};
     const PromiseTerms terms{query};
     CHECK(terms.Size() == 2);
-    CHECK(terms.Hits(std::vector<std::string>{"disk", "disk", "full"}) == 1);
-    CHECK(terms.Hits(std::vector<std::string>{"error", "on", "disk"}) == 2);
-    CHECK(terms.Hits(std::vector<std::string>{"nothing"}) == 0);
+    CHECK(terms.Hits(std::vector<std::string_view>{"disk", "disk", "full"}) == 1);
+    CHECK(terms.Hits(std::vector<std::string_view>{"error", "on", "disk"}) == 2);
+    CHECK(terms.Hits(std::vector<std::string_view>{"nothing"}) == 0);
     CHECK(terms.Hits({}) == 0);
 }
 
@@ -71,7 +72,7 @@ TEST_CASE("empty query terms never hit", "[embed_order]")
 {
     const PromiseTerms terms;
     CHECK(terms.Size() == 0);
-    CHECK(terms.Hits(std::vector<std::string>{"disk"}) == 0);
+    CHECK(terms.Hits(std::vector<std::string_view>{"disk"}) == 0);
 }
 
 TEST_CASE("only the first 64 distinct query terms count", "[embed_order]")
@@ -85,8 +86,8 @@ TEST_CASE("only the first 64 distinct query terms count", "[embed_order]")
     }
     const PromiseTerms terms{query};
     CHECK(terms.Size() == nesso::core::PROMISE_TERM_LIMIT);
-    CHECK(terms.Hits(query) == nesso::core::PROMISE_TERM_LIMIT);
-    CHECK(terms.Hits(std::vector<std::string>{"t63"}) == 1);
-    CHECK(terms.Hits(std::vector<std::string>{"t64", "t65", "t69"}) == 0);
-    CHECK(terms.Hits(std::vector<std::string>{"t0", "t64", "t1"}) == 2);
+    CHECK(terms.Hits(std::vector<std::string_view>(query.begin(), query.end())) == nesso::core::PROMISE_TERM_LIMIT);
+    CHECK(terms.Hits(std::vector<std::string_view>{"t63"}) == 1);
+    CHECK(terms.Hits(std::vector<std::string_view>{"t64", "t65", "t69"}) == 0);
+    CHECK(terms.Hits(std::vector<std::string_view>{"t0", "t64", "t1"}) == 2);
 }

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -142,15 +143,83 @@ static auto ScoreLines(std::size_t line_count, std::size_t total_length,
     return result;
 }
 
+auto Bm25Index::TermTable::Term(std::uint32_t term_id) const noexcept -> std::string_view
+{
+    const std::size_t begin = term_id == 0 ? 0 : ends_[term_id - 1];
+    return std::string_view{bytes_}.substr(begin, ends_[term_id] - begin);
+}
+
+auto Bm25Index::TermTable::SlotOf(std::string_view term, std::size_t hash) const noexcept -> std::size_t
+{
+    const std::size_t mask = slots_.size() - 1;
+    for (std::size_t slot = hash & mask;; slot = (slot + 1) & mask)
+    {
+        const std::uint32_t entry = slots_[slot];
+        if (entry == 0 || (hashes_[entry - 1] == hash && Term(entry - 1) == term))
+        {
+            return slot;
+        }
+    }
+}
+
+void Bm25Index::TermTable::Grow()
+{
+    constexpr std::size_t first_slots = 64;
+    slots_.assign(slots_.empty() ? first_slots : slots_.size() * 2, 0);
+    const std::size_t mask = slots_.size() - 1;
+    for (std::size_t term_id = 0; term_id < hashes_.size(); ++term_id)
+    {
+        std::size_t slot = hashes_[term_id] & mask;
+        while (slots_[slot] != 0)
+        {
+            slot = (slot + 1) & mask;
+        }
+        slots_[slot] = static_cast<std::uint32_t>(term_id + 1);
+    }
+}
+
+auto Bm25Index::TermTable::Find(std::string_view term) const noexcept -> std::optional<std::uint32_t>
+{
+    if (slots_.empty())
+    {
+        return std::nullopt;
+    }
+    const std::uint32_t entry = slots_[SlotOf(term, std::hash<std::string_view>{}(term))];
+    if (entry == 0)
+    {
+        return std::nullopt;
+    }
+    return entry - 1;
+}
+
+auto Bm25Index::TermTable::Intern(std::string_view term) -> std::uint32_t
+{
+    // At most half the slots are used, so a probe ends soon.
+    if ((hashes_.size() + 1) * 2 > slots_.size())
+    {
+        Grow();
+    }
+    const std::size_t hash = std::hash<std::string_view>{}(term);
+    const std::size_t slot = SlotOf(term, hash);
+    if (slots_[slot] != 0)
+    {
+        return slots_[slot] - 1;
+    }
+    const auto term_id = static_cast<std::uint32_t>(hashes_.size());
+    bytes_.append(term);
+    ends_.push_back(bytes_.size());
+    hashes_.push_back(hash);
+    slots_[slot] = term_id + 1;
+    return term_id;
+}
+
 auto Bm25Index::InternTerm(std::string_view term) -> std::uint32_t
 {
-    if (const auto found = ids_.find(term); found != ids_.end())
+    const std::uint32_t term_id = terms_.Intern(term);
+    if (term_id == document_frequency_.size())
     {
-        return found->second;
+        document_frequency_.push_back(0);
     }
-    const auto term_id = static_cast<std::uint32_t>(document_frequency_.size());
-    ids_.emplace(std::string{term}, term_id);
-    document_frequency_.push_back(0);
     return term_id;
 }
 
@@ -244,16 +313,7 @@ auto Bm25Index::ScoresAndCoverage(std::span<const std::string_view> query) const
             const std::size_t begin = line_begin_[line];
             return std::pair{postings.subspan(begin, line_begin_[line + 1] - begin), line_length_[line]};
         },
-        query,
-        [this](std::string_view term) -> std::optional<std::uint32_t>
-        {
-            const auto found = ids_.find(term);
-            if (found == ids_.end())
-            {
-                return std::nullopt;
-            }
-            return found->second;
-        });
+        query, [this](std::string_view term) -> std::optional<std::uint32_t> { return terms_.Find(term); });
 }
 
 auto ScoresFromPostings(std::span<const std::string_view> dictionary, std::span<const Bm25LinePostings> lines,
