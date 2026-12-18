@@ -394,6 +394,31 @@ namespace embed
 class Embedder;
 } // namespace embed
 
+/// The query-independent part of `grep` over one source set (ADR 0026): every
+/// line that passed the filter, in input order, the distinct texts, the BM25
+/// index, and, once a call embeds them, the vectors of the distinct texts.
+/// `Nesso::PrepareGrep` builds it and `Nesso::RankPreparedGrep` ranks a query
+/// against it, as often as needed, with the results a fresh `Nesso::Grep` gives.
+/// Move-only. It holds no file open and does not notice a file that changes.
+class PreparedGrep
+{
+  public:
+    PreparedGrep(const PreparedGrep &) = delete;
+    auto operator=(const PreparedGrep &) -> PreparedGrep & = delete;
+    PreparedGrep(PreparedGrep &&) noexcept;
+    auto operator=(PreparedGrep &&) noexcept -> PreparedGrep &;
+    ~PreparedGrep();
+
+    /// Defined in the grep translation unit.
+    struct Impl;
+
+  private:
+    friend class Nesso;
+    explicit PreparedGrep(std::unique_ptr<Impl> impl) noexcept;
+
+    std::unique_ptr<Impl> impl_;
+};
+
 class Nesso
 {
   public:
@@ -407,6 +432,19 @@ class Nesso
     auto operator=(Nesso &&) noexcept -> Nesso &;
 
     [[nodiscard]] auto Grep(const GrepRequest &input) const -> std::expected<TextResults, Error>;
+    /// Reads `files` with `json_field`, `archive_limits` and `filter`, and
+    /// returns the prepared state, or the read, empty-input or filter error a
+    /// `Grep` over the same files gives. Loads no model. The query, mode,
+    /// `top_k`, `group`, `collapse`, `trace`, `progress` and `observer` are not read.
+    [[nodiscard]] static auto PrepareGrep(const GrepRequest &input) -> std::expected<PreparedGrep, Error>;
+    /// Ranks `input` against `prepared`: the query, mode, `top_k`, `group`,
+    /// `collapse` and `trace` come from `input`, and the source set from
+    /// `prepared`. The results equal those of a `Grep` over the prepared files.
+    /// It reports no progress and no provisional results. The first call that
+    /// ranks densely embeds the distinct texts; later calls reuse the vectors
+    /// while the embedder is the same.
+    [[nodiscard]] auto RankPreparedGrep(PreparedGrep &prepared, const GrepRequest &input) const
+        -> std::expected<TextResults, Error>;
     [[nodiscard]] auto Index(const IndexRequest &input) const -> std::expected<IndexSummary, Error>;
     [[nodiscard]] auto Search(const SearchRequest &request) const -> std::expected<TextResults, Error>;
 
