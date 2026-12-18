@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- MCP: the `initialize` result carries an `instructions` string (357 bytes, at most 400) that tells an agent when to use `grep`, `search`, and `overview`, and when its own file tools are better ([ADR 0027](docs/adr/0027-tell-agents-when-to-use-nesso-in-the-mcp-initialize-result.md), proposed). The tools and their results are unchanged.
+
 ### Changed
 
 - `grep --mode lexical` no longer loads the model or embeds the input when a line has a BM25 hit, as an identifier query under `auto` and `search --mode lexical` already did. Stdout is unchanged. With a hit there are no provisional rows, no `--json --provisional` records, no `Embedded` progress line, and nothing written to the embedding cache under `--cache`, and a missing or unreadable model no longer fails the call. With no BM25 hit it still loads the model and falls back to hybrid with the same warning.

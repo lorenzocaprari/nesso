@@ -60,6 +60,10 @@ class McpToolHost
     /// never copy or dump it, which recurse. Bad arguments are an outcome with `is_error`, not a throw.
     [[nodiscard]] virtual auto Call(std::string_view name, const nlohmann::json &arguments) -> McpToolOutcome = 0;
 
+    /// The `instructions` of the `initialize` result: when to use these tools.
+    /// Empty leaves the field out.
+    [[nodiscard]] virtual auto Instructions() const -> std::string_view { return {}; }
+
   protected:
     McpToolHost() = default;
 };

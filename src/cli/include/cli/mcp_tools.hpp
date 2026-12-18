@@ -25,6 +25,17 @@ inline constexpr std::size_t MAX_TOOL_TOP_K = 1000;
 /// default stays `DEFAULT_OVERVIEW_TOP_K`.
 inline constexpr std::size_t DEFAULT_TOOL_OVERVIEW_TOP_K = 10;
 
+/// The `instructions` of the `initialize` result (ADR 0027): when an agent
+/// should use these tools and when its own file tools are the better choice.
+/// A client may resend it with every request, so a test keeps it at most
+/// `MAX_MCP_INSTRUCTIONS_BYTES`.
+inline constexpr std::string_view MCP_INSTRUCTIONS =
+    "Use grep first when looking for log lines by meaning, an error description, or an id across large logs; it "
+    "ranks lines and returns few bytes. Use search to repeat questions on the same files. Use overview to see what "
+    "kinds of lines a log holds. Built-in tools are better for an exact count, a regular expression, or reading "
+    "lines around a known line number.";
+inline constexpr std::size_t MAX_MCP_INSTRUCTIONS_BYTES = 400;
+
 /// `max_bytes` of an `overview` call: the default and the accepted range.
 inline constexpr std::size_t DEFAULT_OVERVIEW_MAX_BYTES = 8192;
 inline constexpr std::size_t MIN_OVERVIEW_MAX_BYTES = 512;
@@ -57,6 +68,7 @@ class NessoToolHost final : public McpToolHost
 
     [[nodiscard]] auto Tools() const -> const std::vector<McpToolSpec> & override;
     [[nodiscard]] auto Call(std::string_view name, const nlohmann::json &arguments) -> McpToolOutcome override;
+    [[nodiscard]] auto Instructions() const -> std::string_view override { return MCP_INSTRUCTIONS; }
 
   private:
     const Nesso *nesso_;
