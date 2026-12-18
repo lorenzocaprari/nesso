@@ -182,6 +182,11 @@ set_property(
   PROPERTY CXX_COMPILER_LAUNCHER
            "${CMAKE_CURRENT_SOURCE_DIR}/strip-coverage-flags")
 
+add_executable(cli_messages_test cli_messages_test.cpp)
+add_test(NAME cli_messages_test COMMAND cli_messages_test)
+target_link_libraries(cli_messages_test PRIVATE nesso_options nesso_cli
+                                                Catch2::Catch2WithMain)
+
 add_executable(nesso_cache_test nesso_cache_test.cpp)
 add_test(NAME nesso_cache_test COMMAND nesso_cache_test)
 target_include_directories(nesso_cache_test
@@ -197,6 +202,7 @@ set_property(
 set_tests_properties(
   nesso_cache_test
   build_identity_test
+  cli_messages_test
   cli_parser_test
   cache_keys_test
   model_paths_test
