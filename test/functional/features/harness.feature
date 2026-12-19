@@ -29,10 +29,10 @@ Feature: Harness smoke test
     And stdout contains "fp32:"
     And stderr is empty
 
-  Scenario: a missing subcommand is rejected
+  Scenario: a missing command is rejected
     When I run nesso without arguments
     Then the exit code is not 0
-    And stderr contains "subcommand"
+    And stderr contains "A command is required"
 
   Scenario: fixture files resolve through the scenario directory
     Given a file "logs/app.log" with:
