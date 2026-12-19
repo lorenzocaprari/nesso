@@ -195,8 +195,7 @@ auto Fingerprint(const nesso::TextResults &results) -> std::string
             for (const nesso::TraceRow &row : trace.rows)
             {
                 out += "  " + row.source + ':' + std::to_string(row.line) + ':' +
-                       std::to_string(static_cast<int>(row.array_element)) + ':' + row.span_id + ':' + row.text +
-                       '\n';
+                       std::to_string(static_cast<int>(row.array_element)) + ':' + row.span_id + ':' + row.text + '\n';
             }
         }
         for (const nesso::UnfollowedHit &hit : results.trace->unfollowed)
@@ -238,8 +237,8 @@ auto Cases(std::span<const std::string> queries) -> std::vector<Case>
     std::vector<Case> cases;
     for (const std::string &query : queries)
     {
-        for (const nesso::SearchMode mode : {nesso::SearchMode::Auto, nesso::SearchMode::Hybrid,
-                                             nesso::SearchMode::Dense, nesso::SearchMode::Lexical})
+        for (const nesso::SearchMode mode :
+             {nesso::SearchMode::Auto, nesso::SearchMode::Hybrid, nesso::SearchMode::Dense, nesso::SearchMode::Lexical})
         {
             for (const std::size_t top_k : {std::size_t{1}, std::size_t{3}, std::size_t{50}})
             {
