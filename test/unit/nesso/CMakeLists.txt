@@ -96,6 +96,12 @@ target_link_libraries(
   identifier_grep_test PRIVATE nesso_options nesso_lib nesso_embed nesso_core
                                Catch2::Catch2WithMain)
 
+add_executable(prepared_grep_test prepared_grep_test.cpp)
+add_test(NAME prepared_grep_test COMMAND prepared_grep_test)
+target_link_libraries(
+  prepared_grep_test PRIVATE nesso_options nesso_lib nesso_embed nesso_core
+                             Catch2::Catch2WithMain)
+
 add_executable(lexical_search_test lexical_search_test.cpp)
 add_test(NAME lexical_search_test COMMAND lexical_search_test)
 target_link_libraries(
@@ -213,6 +219,7 @@ set_tests_properties(
   nesso_group_test
   field_filter_test
   identifier_grep_test
+  prepared_grep_test
   lexical_search_test
   nesso_overview_test
   overview_render_test

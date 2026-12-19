@@ -29,7 +29,9 @@
 #include <bit>
 #include <cstdio>
 #include <expected>
+#include <iterator>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -664,14 +666,13 @@ static auto DenseGrepResults(GrepEmbedState &state, TextResults results) -> Text
     return results;
 }
 
-// Scores every line with the index the read pass built, then frees the index,
-// so it does not add to the memory that ranking needs.
-static auto BuildGrepBm25Scores(nesso::core::Bm25Index &index, const nesso::core::QueryTokens &query_tokens,
-                                EffectiveMode effective, nesso::core::QueryClass query_class) -> GrepBm25
+// Scores every line with `bm25`, which the read pass built, and decides whether a
+// lexical query falls back to hybrid. Leaves the index as it is.
+static auto ScoreGrepBm25(const nesso::core::Bm25Index &bm25, const nesso::core::QueryTokens &query_tokens,
+                          EffectiveMode effective, nesso::core::QueryClass query_class) -> GrepBm25
 {
     // "lexical" trace stage: BM25 scoring of every line.
     const ScopedStage stage{"lexical"};
-    const nesso::core::Bm25Index bm25 = std::exchange(index, nesso::core::Bm25Index{});
     const std::vector<std::string> query_terms = nesso::core::LexicalTerms(query_tokens.stripped);
     nesso::core::Bm25Result bm25_result = bm25.ScoresAndCoverage(QueryTermViews(query_terms));
     if (!nesso::core::HybridUsesCoverage(query_class))
@@ -694,6 +695,15 @@ static auto BuildGrepBm25Scores(nesso::core::Bm25Index &index, const nesso::core
                     .coverage = std::move(bm25_result.coverage),
                     .effective = effective,
                     .lexical_fallback = lexical_fallback};
+}
+
+// `ScoreGrepBm25`, then frees the index, so it does not add to the memory that
+// ranking needs.
+static auto BuildGrepBm25Scores(nesso::core::Bm25Index &index, const nesso::core::QueryTokens &query_tokens,
+                                EffectiveMode effective, nesso::core::QueryClass query_class) -> GrepBm25
+{
+    const nesso::core::Bm25Index bm25 = std::exchange(index, nesso::core::Bm25Index{});
+    return ScoreGrepBm25(bm25, query_tokens, effective, query_class);
 }
 
 static auto LexicalGrepHits(const std::vector<GrepWaiting> &all_lines, const std::vector<double> &bm25_scores,
@@ -1150,6 +1160,238 @@ auto Nesso::Grep(const GrepRequest &input) const -> std::expected<TextResults, E
     progress->Finish();
 
     return FollowGrepTraces(state, FinalGrepResults(state, query_tokens, effective, fallback_bm25));
+}
+
+// The prepared state: the read pass of a hybrid `grep` with no query, which
+// keeps every line and builds the BM25 index, plus the vectors once embedded.
+struct PreparedGrep::Impl
+{
+    // The source set: the expanded files, `json_field`, `archive_limits` and
+    // `filter`. `trace` is set, so the read pass keeps each traced line's text
+    // and source for any later call that follows traces.
+    GrepRequest source;
+    std::optional<Scan> scanned;
+    GrepEmbedState state;
+    // One vector per distinct id, built by the first call that ranks densely,
+    // with the embedder `vectors_model` points at.
+    std::vector<std::vector<float>> vectors;
+    const nesso::embed::Embedder *vectors_model = nullptr;
+};
+
+PreparedGrep::PreparedGrep(std::unique_ptr<Impl> impl) noexcept : impl_(std::move(impl)) {}
+PreparedGrep::PreparedGrep(PreparedGrep &&) noexcept = default;
+auto PreparedGrep::operator=(PreparedGrep &&) noexcept -> PreparedGrep & = default;
+PreparedGrep::~PreparedGrep() = default;
+
+// Embeds every distinct text in the windows the streaming path uses. A vector
+// depends only on its text (ADR 0016), so each is the one a fresh call computes.
+static auto EmbedPreparedVectors(PreparedGrep::Impl &prepared, const nesso::embed::Embedder &model)
+    -> std::expected<void, Error>
+{
+    const ScopedStage stage{"embed"};
+    GrepEmbedState &state = prepared.state;
+    ProgressReporter progress{false};
+    std::vector<std::vector<float>> vectors;
+    vectors.reserve(state.distinct_count);
+    std::vector<std::string> texts;
+    size_t lines_done = 0;
+    for (size_t window = 0; window * state.batch < state.distinct_count; ++window)
+    {
+        const size_t begin = window * state.batch;
+        const size_t end = std::min(begin + state.batch, static_cast<size_t>(state.distinct_count));
+        texts.clear();
+        for (size_t entry_id = begin; entry_id < end; ++entry_id)
+        {
+            texts.emplace_back(state.distinct.Text(static_cast<std::uint32_t>(entry_id)));
+        }
+        auto embeddings = EmbedDistinct(
+            texts, model, progress,
+            {.lines_before = lines_done, .lines_in_flush = state.window_lines[window], .total = EmbedTotal(state)},
+            state.scanned->counts);
+        if (!embeddings)
+        {
+            return std::unexpected(embeddings.error());
+        }
+        std::ranges::move(*embeddings, std::back_inserter(vectors));
+        lines_done += state.window_lines[window];
+    }
+    prepared.vectors = std::move(vectors);
+    prepared.vectors_model = &model;
+    return {};
+}
+
+// The dense rows of a prepared state: the candidates the streaming path keeps
+// (`KeepDenseLine`), taken from every line in input order, then ranked by the
+// same code.
+static auto PreparedDenseResults(GrepEmbedState &state) -> TextResults
+{
+    std::vector<std::uint32_t> seen(state.distinct_count, 0);
+    std::vector<GrepWaiting> candidates;
+    for (const GrepWaiting &item : state.all_lines)
+    {
+        if (KeepDenseLine(*state.request, ++seen[item.distinct_id]))
+        {
+            candidates.push_back(item);
+        }
+    }
+    state.dense_lines = std::move(candidates);
+    state.need_lexical = false;
+    for (const GrepWaiting &item : state.dense_lines)
+    {
+        ConsiderDenseGrep(state, item);
+    }
+    TextResults results = DenseGrepResults(state, EmptyGrepResults(state, state.request->group));
+    state.need_lexical = true;
+    state.dense_lines = {};
+    return results;
+}
+
+namespace
+{
+// Points a prepared state at one call's request and clears what a call
+// leaves behind; points it back at its source set on exit.
+class PreparedCall
+{
+  public:
+    PreparedCall(PreparedGrep::Impl &prepared, const GrepRequest &request) noexcept : prepared_(&prepared)
+    {
+        Reset();
+        prepared.state.request = &request;
+    }
+    PreparedCall(const PreparedCall &) = delete;
+    auto operator=(const PreparedCall &) -> PreparedCall & = delete;
+    PreparedCall(PreparedCall &&) = delete;
+    auto operator=(PreparedCall &&) -> PreparedCall & = delete;
+    ~PreparedCall()
+    {
+        Reset();
+        prepared_->state.request = &prepared_->source;
+    }
+
+  private:
+    void Reset() noexcept
+    {
+        GrepEmbedState &state = prepared_->state;
+        state.scores.clear();
+        state.best.clear();
+        state.group_seen.clear();
+        state.reported.clear();
+        state.dense_lines.clear();
+        state.need_lexical = true;
+        state.query_embedding = nullptr;
+        state.model = nullptr;
+    }
+
+    PreparedGrep::Impl *prepared_;
+};
+} // namespace
+
+auto Nesso::PrepareGrep(const GrepRequest &input) -> std::expected<PreparedGrep, Error>
+{
+    auto expanded = ExpandRequestFiles(input.files);
+    if (!expanded)
+    {
+        return std::unexpected(expanded.error());
+    }
+    auto prepared = std::make_unique<PreparedGrep::Impl>();
+    GrepRequest &source = prepared->source;
+    source.files = std::move(*expanded);
+    source.json_field = input.json_field;
+    source.json_field_explicit = input.json_field_explicit;
+    source.archive_limits = input.archive_limits;
+    source.filter = input.filter;
+    source.trace = 1;
+    GrepEmbedState &state = prepared->state;
+    state.request = &source;
+    state.need_lexical = true;
+    state.batch = StreamBatch();
+    state.sources.reserve(source.files.size());
+
+    GrepIngest ingest{state};
+    auto scanned = ScanFiles(source.files, source.json_field, source.archive_limits, ingest);
+    if (!scanned)
+    {
+        return std::unexpected(scanned.error());
+    }
+    if (scanned->chunks == 0)
+    {
+        return std::unexpected(EmptyGrepInputError(source, *scanned));
+    }
+    prepared->scanned = std::move(*scanned);
+    state.scanned = &*prepared->scanned;
+    if (auto none = NoLineAfterFilter(state))
+    {
+        return std::unexpected(std::move(*none));
+    }
+    return PreparedGrep{std::move(prepared)};
+}
+
+auto Nesso::RankPreparedGrep(PreparedGrep &prepared, const GrepRequest &input) const
+    -> std::expected<TextResults, Error>
+{
+    PreparedGrep::Impl &impl = *prepared.impl_;
+    GrepRequest request = impl.source;
+    request.query = input.query;
+    request.mode = input.mode;
+    request.group = input.group;
+    request.collapse = input.collapse;
+    request.trace = input.trace;
+    request.top_k = input.trace != 0 ? input.trace : input.top_k;
+    request.json = input.json;
+    const PreparedCall call{impl, request};
+    GrepEmbedState &state = impl.state;
+
+    const nesso::core::QueryTokens query_tokens = nesso::core::TokenizeQuery(request.query);
+    const nesso::core::QueryClass query_class = nesso::core::ClassifyQuery(request.query);
+    const EffectiveMode effective = ResolveEffectiveMode(request.mode, query_class);
+    std::optional<GrepBm25> fallback_bm25;
+    if (effective == EffectiveMode::Lexical)
+    {
+        GrepBm25 lexical = ScoreGrepBm25(state.bm25, query_tokens, effective, query_class);
+        if (lexical.effective == EffectiveMode::Lexical)
+        {
+            return FollowGrepTraces(state, RankFromBm25(state, query_tokens, lexical));
+        }
+        fallback_bm25 = std::move(lexical);
+    }
+    const auto model = Embedder();
+    if (!model)
+    {
+        return std::unexpected(model.error());
+    }
+    const auto query_embedding = EmbedGrepQuery(**model, request.query);
+    if (!query_embedding)
+    {
+        return TextFailure(ErrorKind::QueryEmbed, query_embedding.error(), state.scanned->counts);
+    }
+    if (impl.vectors_model != *model)
+    {
+        if (const auto embedded = EmbedPreparedVectors(impl, **model); !embedded)
+        {
+            return std::unexpected(embedded.error());
+        }
+    }
+    state.scores.assign(state.distinct_count, 0.0F);
+    for (std::uint32_t entry_id = 0; entry_id < state.distinct_count; ++entry_id)
+    {
+        const auto score =
+            nesso::core::math::DistanceMetrics::DotProduct<float>(*query_embedding, impl.vectors[entry_id]);
+        if (!score)
+        {
+            return TextFailure(ErrorKind::Search, score.error(), state.scanned->counts);
+        }
+        state.scores[entry_id] = *score;
+    }
+    if (effective == EffectiveMode::Dense)
+    {
+        return FollowGrepTraces(state, PreparedDenseResults(state));
+    }
+    if (fallback_bm25)
+    {
+        return FollowGrepTraces(state, RankFromBm25(state, query_tokens, *fallback_bm25));
+    }
+    return FollowGrepTraces(
+        state, RankFromBm25(state, query_tokens, ScoreGrepBm25(state.bm25, query_tokens, effective, query_class)));
 }
 
 } // namespace nesso
