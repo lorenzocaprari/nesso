@@ -29,6 +29,8 @@ struct ArchiveLimits
     std::uint64_t max_total_bytes = ARCHIVE_MAX_TOTAL_BYTES;
     std::uint64_t max_entries = ARCHIVE_MAX_ENTRIES;
     std::uint64_t max_ratio = ARCHIVE_MAX_RATIO;
+
+    friend auto operator==(const ArchiveLimits &, const ArchiveLimits &) -> bool = default;
 };
 
 enum class ArchiveError : std::uint8_t

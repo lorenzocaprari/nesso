@@ -12,10 +12,12 @@
 #include <nesso_detail.hpp>
 
 #include <core/bm25.hpp>
+#include <core/corpus_index.hpp>
 #include <core/dedup.hpp>
 #include <core/distance.hpp>
 #include <core/embed_order.hpp>
 #include <core/embedding_cache.hpp>
+#include <core/heap_bytes.hpp>
 #include <core/lexical_terms.hpp>
 #include <core/query_class.hpp>
 #include <core/score_fusion.hpp>
@@ -1173,9 +1175,12 @@ struct PreparedGrep::Impl
     std::optional<Scan> scanned;
     GrepEmbedState state;
     // One vector per distinct id, built by the first call that ranks densely,
-    // with the embedder `vectors_model` points at.
+    // with the embedder `vectors_model` points at, in embedder generation
+    // `vectors_generation`. The generation tells a replaced embedder from a new
+    // one that happens to get the same address.
     std::vector<std::vector<float>> vectors;
     const nesso::embed::Embedder *vectors_model = nullptr;
+    std::uint64_t vectors_generation = 0;
 };
 
 PreparedGrep::PreparedGrep(std::unique_ptr<Impl> impl) noexcept : impl_(std::move(impl)) {}
@@ -1183,10 +1188,84 @@ PreparedGrep::PreparedGrep(PreparedGrep &&) noexcept = default;
 auto PreparedGrep::operator=(PreparedGrep &&) noexcept -> PreparedGrep & = default;
 PreparedGrep::~PreparedGrep() = default;
 
+auto PreparedGrep::Files() const noexcept -> std::span<const std::filesystem::path> { return impl_->source.files; }
+
+static auto PathHeapBytes(const std::filesystem::path &path) noexcept -> std::size_t
+{
+    return nesso::core::StringHeapBytes(path.native());
+}
+
+static auto ScanHeapBytes(const Scan &scan) noexcept -> std::size_t
+{
+    using nesso::core::StringHeapBytes;
+    using nesso::core::VectorHeapBytes;
+    std::size_t bytes =
+        VectorHeapBytes(scan.sources) + VectorHeapBytes(scan.bundle_skips) + VectorHeapBytes(scan.stdin_chunks);
+    for (const nesso::core::SourceInfo &source : scan.sources)
+    {
+        bytes += StringHeapBytes(source.path) + StringHeapBytes(source.json_field) + PathHeapBytes(source.location);
+    }
+    for (const BundleSkipSummary &skip : scan.bundle_skips)
+    {
+        bytes += StringHeapBytes(skip.path);
+    }
+    return bytes;
+}
+
+static auto StateHeapBytes(const GrepEmbedState &state) noexcept -> std::size_t
+{
+    using nesso::core::StringHeapBytes;
+    using nesso::core::VectorHeapBytes;
+    std::size_t bytes = state.distinct.ApproxBytes() + state.bm25.ApproxBytes();
+    bytes += VectorHeapBytes(state.scores) + VectorHeapBytes(state.all_lines) + VectorHeapBytes(state.dense_lines) +
+             VectorHeapBytes(state.promise) + VectorHeapBytes(state.window_lines) + VectorHeapBytes(state.window_kept) +
+             VectorHeapBytes(state.group_seen) + VectorHeapBytes(state.sources) + VectorHeapBytes(state.best) +
+             VectorHeapBytes(state.reported) + VectorHeapBytes(state.traced) + VectorHeapBytes(state.source_of) +
+             VectorHeapBytes(state.from_stdin);
+    bytes += StringHeapBytes(state.stripped_query) + StringHeapBytes(state.first_source);
+    for (const GrepWaiting &line : state.all_lines)
+    {
+        bytes += StringHeapBytes(line.text);
+    }
+    for (const std::vector<size_t> &kept : state.window_kept)
+    {
+        bytes += VectorHeapBytes(kept);
+    }
+    for (const std::string &source : state.sources)
+    {
+        bytes += StringHeapBytes(source);
+    }
+    for (const TraceLine &line : state.traced)
+    {
+        bytes += StringHeapBytes(line.trace_id) + StringHeapBytes(line.span_id) + StringHeapBytes(line.source) +
+                 StringHeapBytes(line.text);
+    }
+    return bytes;
+}
+
+auto PreparedGrep::ApproxBytes() const noexcept -> std::size_t
+{
+    std::size_t bytes = sizeof(Impl) + nesso::core::VectorHeapBytes(impl_->source.files) +
+                        nesso::core::VectorHeapBytes(impl_->vectors) + StateHeapBytes(impl_->state);
+    for (const std::filesystem::path &file : impl_->source.files)
+    {
+        bytes += PathHeapBytes(file);
+    }
+    if (impl_->scanned)
+    {
+        bytes += ScanHeapBytes(*impl_->scanned);
+    }
+    for (const std::vector<float> &vector : impl_->vectors)
+    {
+        bytes += nesso::core::VectorHeapBytes(vector);
+    }
+    return bytes;
+}
+
 // Embeds every distinct text in the windows the streaming path uses. A vector
 // depends only on its text (ADR 0016), so each is the one a fresh call computes.
-static auto EmbedPreparedVectors(PreparedGrep::Impl &prepared, const nesso::embed::Embedder &model)
-    -> std::expected<void, Error>
+static auto EmbedPreparedVectors(PreparedGrep::Impl &prepared, const nesso::embed::Embedder &model,
+                                 std::uint64_t generation) -> std::expected<void, Error>
 {
     const ScopedStage stage{"embed"};
     GrepEmbedState &state = prepared.state;
@@ -1217,6 +1296,7 @@ static auto EmbedPreparedVectors(PreparedGrep::Impl &prepared, const nesso::embe
     }
     prepared.vectors = std::move(vectors);
     prepared.vectors_model = &model;
+    prepared.vectors_generation = generation;
     return {};
 }
 
@@ -1285,6 +1365,12 @@ class PreparedCall
     PreparedGrep::Impl *prepared_;
 };
 } // namespace
+
+auto Nesso::ExpandGrepFiles(std::span<const std::filesystem::path> files)
+    -> std::expected<std::vector<std::filesystem::path>, Error>
+{
+    return ExpandRequestFiles(files);
+}
 
 auto Nesso::PrepareGrep(const GrepRequest &input) -> std::expected<PreparedGrep, Error>
 {
@@ -1364,9 +1450,9 @@ auto Nesso::RankPreparedGrep(PreparedGrep &prepared, const GrepRequest &input) c
     {
         return TextFailure(ErrorKind::QueryEmbed, query_embedding.error(), state.scanned->counts);
     }
-    if (impl.vectors_model != *model)
+    if (impl.vectors_model != *model || impl.vectors_generation != embedder_generation_)
     {
-        if (const auto embedded = EmbedPreparedVectors(impl, **model); !embedded)
+        if (const auto embedded = EmbedPreparedVectors(impl, **model, embedder_generation_); !embedded)
         {
             return std::unexpected(embedded.error());
         }

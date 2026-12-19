@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <catch2/catch_all.hpp>
+#include <cli/cli.hpp>
 #include <cli/cli_parser.hpp>
+#include <cli/grep_session.hpp>
 #include <core/embedding_cache.hpp>
 #include <nesso/nesso.hpp>
 
@@ -14,6 +16,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace
@@ -186,4 +189,35 @@ TEST_CASE("grep and index list the cache flags", "[cli][cache]")
         CHECK(std::ranges::find(names, std::string{"--cache"}) != names.end());
         CHECK(std::ranges::find(names, std::string{"--cache-max-bytes"}) != names.end());
     }
+}
+
+namespace
+{
+
+auto SessionMemory(std::initializer_list<std::string_view> arguments) -> std::uint64_t
+{
+    const auto parsed = Parse(arguments);
+    REQUIRE(parsed);
+    const auto *const mcp = std::get_if<nesso::cli::McpCommand>(&parsed->request);
+    REQUIRE(mcp != nullptr);
+    return mcp->session_memory;
+}
+
+} // namespace
+
+TEST_CASE("--session-memory bounds what mcp keeps and is accepted on mcp only", "[cli][mcp]")
+{
+    CHECK(SessionMemory({"mcp"}) == nesso::cli::DEFAULT_SESSION_MEMORY_BYTES);
+    CHECK(SessionMemory({"mcp", "--session-memory", "0"}) == 0);
+    CHECK(SessionMemory({"mcp", "--session-memory", "1048576"}) == 1048576);
+    CHECK(SessionMemory({"mcp", "--session-memory=18446744073709551615"}) == 18446744073709551615ULL);
+    for (const char *const value : {"-1", "1e9", "x", "", "512MB", "18446744073709551616"})
+    {
+        INFO(value);
+        CHECK(Error({"mcp", "--session-memory", value}) == 2);
+    }
+    CHECK(Error({"grep", "query", "-", "--session-memory", "0"}) == 2);
+    CHECK(Error({"index", "-o", "corpus.nesso", "-", "--session-memory", "0"}) == 2);
+    CHECK(Error({"search", "query", "-i", "/dev/null", "--session-memory", "0"}) == 2);
+    CHECK(Error({"overview", "-", "--session-memory", "0"}) == 2);
 }

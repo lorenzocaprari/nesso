@@ -4,11 +4,13 @@
 #ifndef NESSO_CLI_HPP
 #define NESSO_CLI_HPP
 
+#include <cli/grep_session.hpp>
 #include <cli/value_display.hpp>
 #include <nesso/nesso.hpp>
 #include <nesso/overview.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 
 namespace nesso::cli
@@ -49,6 +51,8 @@ struct McpCommand
 {
     /// The `privacy` of a tool call that does not pass it. `--no-privacy` makes it false.
     bool privacy = true;
+    /// `--session-memory`: the bound on what `grep` keeps between calls. 0 keeps nothing.
+    std::uint64_t session_memory = DEFAULT_SESSION_MEMORY_BYTES;
 };
 
 /// Runs one request through the facade and renders the outcome. Returns the

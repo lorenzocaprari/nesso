@@ -4,6 +4,7 @@
 #ifndef NESSO_MCP_TOOLS_HPP
 #define NESSO_MCP_TOOLS_HPP
 
+#include <cli/grep_session.hpp>
 #include <cli/mcp_protocol.hpp>
 #include <cli/mcp_render.hpp>
 #include <cli/value_display.hpp>
@@ -64,16 +65,21 @@ class NessoToolHost final : public McpToolHost
   public:
     /// `nesso` must outlive the host. `privacy_default` is the `privacy` of a
     /// call that does not pass it (false with `nesso mcp --no-privacy`).
-    explicit NessoToolHost(const Nesso &nesso, bool privacy_default = true);
+    /// `session` bounds what `grep` keeps between calls (ADR 0026).
+    explicit NessoToolHost(const Nesso &nesso, bool privacy_default = true, GrepSessionOptions session = {});
 
     [[nodiscard]] auto Tools() const -> const std::vector<McpToolSpec> & override;
     [[nodiscard]] auto Call(std::string_view name, const nlohmann::json &arguments) -> McpToolOutcome override;
     [[nodiscard]] auto Instructions() const -> std::string_view override { return MCP_INSTRUCTIONS; }
 
+    /// The `grep` session, for tests.
+    [[nodiscard]] auto Session() const noexcept -> const GrepSession & { return session_; }
+
   private:
     const Nesso *nesso_;
     std::vector<McpToolSpec> tools_;
     bool privacy_default_;
+    GrepSession session_;
 };
 
 // Exposed for tests, not part of the API.

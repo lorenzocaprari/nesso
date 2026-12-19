@@ -156,6 +156,26 @@ func (b *bindings) stdoutLineHasValue(number, path, want string) error {
 	return nil
 }
 
+// stdoutLinesShareValue checks that two response lines hold the same value at path.
+func (b *bindings) stdoutLinesShareValue(first, second, path string) error {
+	values := make([]string, 0, 2)
+	for _, number := range []string{first, second} {
+		message, err := b.rpcLine(number)
+		if err != nil {
+			return err
+		}
+		value, err := lookup(message, path)
+		if err != nil {
+			return fmt.Errorf("stdout line %s: %w", number, err)
+		}
+		values = append(values, asText(value))
+	}
+	if values[0] != values[1] {
+		return fmt.Errorf("stdout lines %s and %s differ at %s:\n%s\n%s", first, second, path, values[0], values[1])
+	}
+	return nil
+}
+
 func (b *bindings) stdoutLineHasBlocks(number, count string) error {
 	message, err := b.rpcLine(number)
 	if err != nil {

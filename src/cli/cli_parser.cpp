@@ -8,6 +8,7 @@
 #include <cli/cli.hpp>
 #include <cli/cli_messages.hpp>
 #include <cli/cli_parser.hpp>
+#include <cli/grep_session.hpp>
 #include <cli/value_display.hpp>
 #include <cli/version.hpp>
 #include <core/embedding_cache.hpp>
@@ -177,11 +178,10 @@ static constexpr const char *MODEL_DIR_HELP = "Directory containing model.onnx a
 
 static constexpr const char *TEXT_FILES_HELP = "Text files, directories, or tar/zip bundles. - reads stdin as lines";
 
-// Decimal digits only, at least 1, and within uint64_t.
-static auto ParsePositiveUint64(std::string_view value) -> std::optional<std::uint64_t>
+// Decimal digits only, and within uint64_t.
+static auto ParseUint64(std::string_view value) -> std::optional<std::uint64_t>
 {
-    if (value.empty() || value.find_first_not_of("0123456789") != std::string_view::npos ||
-        value.find_first_not_of('0') == std::string_view::npos)
+    if (value.empty() || value.find_first_not_of("0123456789") != std::string_view::npos)
     {
         return std::nullopt;
     }
@@ -196,6 +196,30 @@ static auto ParsePositiveUint64(std::string_view value) -> std::optional<std::ui
     return parsed;
 }
 
+// Decimal digits only, at least 1, and within uint64_t.
+static auto ParsePositiveUint64(std::string_view value) -> std::optional<std::uint64_t>
+{
+    const std::optional<std::uint64_t> parsed = ParseUint64(value);
+    if (!parsed || *parsed == 0)
+    {
+        return std::nullopt;
+    }
+    return parsed;
+}
+
+static auto Uint64() -> CLI::Validator
+{
+    return CLI::Validator{[](std::string &value) -> std::string
+                          {
+                              if (!ParseUint64(value))
+                              {
+                                  return std::string{"must be a whole number of bytes, 0 or more"};
+                              }
+                              return std::string{};
+                          },
+                          "BYTES", "whole number"};
+}
+
 static auto PositiveUint64() -> CLI::Validator
 {
     return CLI::Validator{[](std::string &value) -> std::string
@@ -208,6 +232,10 @@ static auto PositiveUint64() -> CLI::Validator
                           },
                           "POSITIVE", "positive integer"};
 }
+
+static constexpr const char *SESSION_MEMORY_HELP =
+    "Bytes grep may keep between calls to skip reading unchanged files again. 0 keeps nothing. Default 1073741824";
+static_assert(DEFAULT_SESSION_MEMORY_BYTES == 1073741824, "SESSION_MEMORY_HELP names the default");
 
 static constexpr const char *CACHE_HELP =
     "Reuse and store embeddings under the user cache directory (also NESSO_CACHE=1). See docs/usage.md";
@@ -354,6 +382,7 @@ struct TextOptions
     bool privacy = false;
     bool reveal_values = false;
     bool no_privacy = false;
+    std::uint64_t session_memory = DEFAULT_SESSION_MEMORY_BYTES;
     std::size_t trace = 0;
     nesso::FieldFilter filter;
     const CLI::Option *provisional_opt = nullptr;
@@ -564,6 +593,7 @@ static auto AddMcpSubcommand(CLI::App &app, TextOptions &text) -> TextSubcommand
     auto *cmd = app.add_subcommand("mcp", "Experimental: serve tools over MCP on stdin and stdout. See docs/usage.md.");
     cmd->add_flag("--no-privacy", text.no_privacy,
                   "Print variable values in tool results unless a call passes privacy: true");
+    cmd->add_option("--session-memory", text.session_memory, SESSION_MEMORY_HELP)->check(Uint64());
     return TextSubcommand{
         .cmd = cmd,
         .threads_opt = cmd->add_option("--threads", text.threads, THREADS_HELP)->check(MakeThreadCountValidator()),
@@ -730,7 +760,7 @@ auto ParseCommandLine(int argc, char **argv) -> std::expected<ParsedCommand, int
     if (mcp.cmd->parsed())
     {
         return ParsedCommand{.config = ConfigFrom(*model_dir_opt, text, *threads),
-                             .request = McpCommand{.privacy = !text.no_privacy}};
+                             .request = McpCommand{.privacy = !text.no_privacy, .session_memory = text.session_memory}};
     }
     // Only grep and index read the cache settings. search, overview, and mcp
     // never use the cache and ignore NESSO_CACHE and NESSO_CACHE_MAX_BYTES.

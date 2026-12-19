@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <core/bm25.hpp>
+#include <core/heap_bytes.hpp>
 #include <core/lexical_terms.hpp>
 
 #include <algorithm>
@@ -287,6 +288,17 @@ void Bm25Index::AddLinePostings(std::span<const std::pair<std::uint32_t, std::ui
 }
 
 auto Bm25Index::LineCount() const noexcept -> std::size_t { return line_length_.size(); }
+
+auto Bm25Index::TermTable::ApproxBytes() const noexcept -> std::size_t
+{
+    return StringHeapBytes(bytes_) + VectorHeapBytes(ends_) + VectorHeapBytes(hashes_) + VectorHeapBytes(slots_);
+}
+
+auto Bm25Index::ApproxBytes() const noexcept -> std::size_t
+{
+    return terms_.ApproxBytes() + VectorHeapBytes(postings_) + VectorHeapBytes(line_begin_) +
+           VectorHeapBytes(line_length_) + VectorHeapBytes(document_frequency_) + VectorHeapBytes(term_ids_);
+}
 
 auto Bm25Index::AverageLength() const noexcept -> double
 {
