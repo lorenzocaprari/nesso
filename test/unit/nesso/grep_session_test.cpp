@@ -235,8 +235,8 @@ TEST_CASE("a state built close to a change of its files is not kept", "[grep][se
 
     SECTION("a file changed within the margin")
     {
-        GrepSession session{nesso, GrepSessionOptions{.max_bytes = std::uint64_t{1} << 30U,
-                                                      .racy_margin = std::chrono::hours{1}}};
+        GrepSession session{
+            nesso, GrepSessionOptions{.max_bytes = std::uint64_t{1} << 30U, .racy_margin = std::chrono::hours{1}}};
         CHECK(Outcome(session.Grep(request)) == Fresh(request));
         CHECK(session.KeptStates() == 0);
         const std::size_t before = embedded;

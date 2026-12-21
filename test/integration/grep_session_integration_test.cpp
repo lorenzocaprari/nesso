@@ -73,7 +73,8 @@ TEST_CASE("replacing the embedder drops the kept grep states", "[grep][session][
     const std::filesystem::path log = dir / "app.log";
     {
         std::ofstream output(log);
-        output << "disk full on node 7\nblk_-1608999687919862906 payment declined for order 12\nconnection reset by peer\n";
+        output << "disk full on node 7\nblk_-1608999687919862906 payment declined for order 12\nconnection reset by "
+                  "peer\n";
     }
     nesso::Config config;
     config.model_dir = model_dir;
