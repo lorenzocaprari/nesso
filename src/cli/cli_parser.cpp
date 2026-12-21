@@ -85,6 +85,40 @@ static auto ReportRejectedInput(const std::string &rejected, std::span<char *con
     return 2;
 }
 
+// The command word is missing or unknown: name the commands and, for a typo, the closest one.
+static auto ReportCommandProblem(const CLI::App &app, std::span<char *const> args) -> int
+{
+    std::vector<std::string> commands;
+    for (const CLI::App *command : app.get_subcommands([](const CLI::App *) -> bool { return true; }))
+    {
+        commands.push_back(command->get_name());
+    }
+    const std::optional<std::string> word = CommandWord(args);
+    if (!word)
+    {
+        std::cerr << MissingCommandMessage(commands);
+    }
+    else
+    {
+        // The word is an argument after the program name, so the search skips the program name.
+        const std::span<char *const> after_program = args.subspan(1);
+        const auto word_arg =
+            std::ranges::find_if(after_program, [&word](const char *arg) -> bool { return *word == arg; });
+        std::vector<InputProblem> later;
+        for (const char *arg : std::span{std::next(word_arg), after_program.end()})
+        {
+            const std::string_view text{arg};
+            if (!text.starts_with('-'))
+            {
+                later.push_back(ClassifyInput(std::string{text}));
+            }
+        }
+        std::cerr << UnknownCommandMessage(*word, commands, ShouldHintQuoting(later));
+    }
+    std::cerr << "Run with --help for more information.\n";
+    return 2;
+}
+
 static auto PositiveCount() -> CLI::Validator
 {
     return CLI::Validator{[](std::string &value) -> std::string
@@ -682,6 +716,38 @@ static auto MakeParsedCommand(const CLI::App &grep_cmd, const CLI::App &index_cm
                                                   .values = ValueDisplayFor(text.privacy, text.reveal_values)}};
 }
 
+// Parses the command line. Returns the exit code when parsing ends the run: 0 after --help or --version,
+// 2 after a usage error, which is reported on stderr.
+static auto ParseArguments(CLI::App &app, std::span<char *const> args, const std::string &rejected_input)
+    -> std::optional<int>
+{
+    try
+    {
+        app.parse(static_cast<int>(args.size()), args.data());
+    }
+    catch (const CLI::ValidationError &error)
+    {
+        if (!rejected_input.empty())
+        {
+            return ReportRejectedInput(rejected_input, args);
+        }
+        return app.exit(error) == 0 ? 0 : 2;
+    }
+    catch (const CLI::RequiredError &error)
+    {
+        if (app.get_subcommands().empty())
+        {
+            return ReportCommandProblem(app, args);
+        }
+        return app.exit(error) == 0 ? 0 : 2;
+    }
+    catch (const CLI::ParseError &error)
+    {
+        return app.exit(error) == 0 ? 0 : 2;
+    }
+    return std::nullopt;
+}
+
 auto ParseCommandLine(int argc, char **argv) -> std::expected<ParsedCommand, int>
 {
     TextOptions text;
@@ -706,22 +772,9 @@ auto ParseCommandLine(int argc, char **argv) -> std::expected<ParsedCommand, int
     const CLI::App *overview = AddOverviewSubcommand(app, text);
     const TextSubcommand mcp = AddMcpSubcommand(app, text);
 
-    try
+    if (const std::optional<int> code = ParseArguments(app, args, text.rejected_input))
     {
-        app.parse(argc, argv);
-    }
-    catch (const CLI::ValidationError &error)
-    {
-        if (!text.rejected_input.empty())
-        {
-            return std::unexpected(ReportRejectedInput(text.rejected_input, args));
-        }
-        return std::unexpected(app.exit(error) == 0 ? 0 : 2);
-    }
-    catch (const CLI::ParseError &error)
-    {
-        const int code = app.exit(error);
-        return std::unexpected(code == 0 ? 0 : 2);
+        return std::unexpected(*code);
     }
     if (overview->parsed())
     {
