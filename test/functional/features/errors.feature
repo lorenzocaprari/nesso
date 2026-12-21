@@ -49,10 +49,41 @@ Feature: command errors
   Scenario: init and store are not commands
     When I run nesso with arguments init
     Then the exit code is 2
-    And stderr contains "subcommand"
+    And stderr contains "Unknown command \"init\"."
+    And stderr contains "Commands: grep, index, search, overview, mcp"
+    And stderr does not contain "Did you mean"
     When I run nesso with arguments store
     Then the exit code is 2
-    And stderr contains "subcommand"
+    And stderr contains "Unknown command \"store\"."
+
+  Scenario: no command lists the commands
+    When I run nesso without arguments
+    Then the exit code is 2
+    And stderr contains "A command is required. Commands: grep, index, search, overview, mcp"
+    And stderr contains "Run with --help for more information."
+    And stdout is empty
+
+  Scenario: a mistyped command suggests the closest one
+    Given a file "app.log" with:
+      """
+      disk full on node 7
+      """
+    When I run nesso with arguments serach "disk full" {dir}/app.log
+    Then the exit code is 2
+    And stderr contains "Unknown command \"serach\". Did you mean \"search\"?"
+    And stderr contains "Commands: grep, index, search, overview, mcp"
+    And stdout is empty
+
+  Scenario: a query where the command goes is not run as grep
+    Given a file "app.log" with:
+      """
+      disk full on node 7
+      """
+    When I run nesso with arguments "disk full" {dir}/app.log
+    Then the exit code is 2
+    And stderr contains "Unknown command \"disk full\"."
+    And stderr contains "To search files, put the command first: nesso grep"
+    And stdout is empty
 
   Scenario: index requires an output path
     Given a file "app.log" with:
