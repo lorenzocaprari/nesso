@@ -272,6 +272,43 @@ Feature: grep
     Then the exit code is 0
     And stdout contains "-:line 1:"
 
+  Scenario: grep and index read a piped stdin when no file is given
+    Given stdin is:
+      """
+      database connection refused
+      """
+    When I run nesso with arguments grep "database connection error"
+    Then the exit code is 0
+    And stdout contains "-:line 1:"
+    And stdout contains "database connection refused"
+    And running nesso with arguments grep "database connection error" - prints the same stdout
+    When I run nesso with arguments index -o {dir}/corpus.nesso
+    Then the exit code is 0
+    When I run nesso with arguments search "database connection error" -i {dir}/corpus.nesso
+    Then the exit code is 0
+    And stdout contains "-:line 1:"
+
+  Scenario: an empty stdin with no file is nothing to rank
+    When I run nesso with arguments grep "database connection error"
+    Then the exit code is 1
+    And stdout is empty
+    When I run nesso with arguments index -o {dir}/corpus.nesso
+    Then the exit code is 1
+    And the file "corpus.nesso" does not exist
+
+  Scenario: a terminal on stdin with no file is a usage error
+    Given stdin is a terminal
+    When I run nesso with arguments grep "database connection error"
+    Then the exit code is 2
+    And stdout is empty
+    And stderr contains "No input: pass FILE... or pipe text on stdin"
+    When I run nesso with arguments index -o {dir}/corpus.nesso
+    Then the exit code is 2
+    And stderr contains "No input"
+    When I run nesso with arguments index
+    Then the exit code is 2
+    And stderr contains "--output is required"
+
   Scenario: two skip reasons are joined with and
     Given a file "rows.jsonl" with:
       """
@@ -658,6 +695,21 @@ Feature: grep
     And stdout contains "disk failing on sdd"
     And stdout does not contain "disk ok on sdc"
     And stderr contains "Filters kept 3 of 4 lines."
+
+  Scenario: a filter before the files takes one value
+    Given a file "a.log" with:
+      """
+      2026-11-23T10:00:00Z node1 4411 ERROR disk full on sda
+      """
+    And a file "b.log" with:
+      """
+      2026-11-23T10:00:01Z node2 4412 ERROR disk full on sdb
+      """
+    When I run nesso with arguments grep "disk" --mode lexical --level error {dir}/a.log {dir}/b.log
+    Then the exit code is 0
+    And stdout contains "a.log:line 1:"
+    And stdout contains "b.log:line 1:"
+    And stderr contains "Filters kept 2 of 2 lines."
 
   Scenario: different flags must all match, and a host matches byte for byte
     Given a file "app.log" with:

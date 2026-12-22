@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `grep` and `index` with no file read stdin when it is not a terminal, so `cat app.log | nesso grep "disk full"` works without `-`. Before, that exited 2 with `files is required`. A script that runs either command with no file and a non-terminal stdin now reads it: `/dev/null` exits 1 instead of 2, and an open pipe that is never closed waits. On a terminal with no file, both still exit 2.
 - `grep`, `index` and `search` name the path and the reason when a FILE argument is rejected: `<path>: no such file or directory`, `<path>: not a regular file or a directory` (a FIFO or a socket) or `<path>: permission denied`, in place of `files: file does not exist` for all of them. When an existing input follows the rejected argument, as in `nesso grep disk is full app.log`, a second line says to quote a query of several words. The exit code is still 2. MCP tool errors are unchanged.
 - A missing or unknown command lists the commands (`grep, index, search, overview, mcp`) in place of `A subcommand is required`, and a mistyped one names the closest: `nesso serach ...` prints `Unknown command "serach". Did you mean "search"?`. A query typed where the command goes, followed by a file that exists, as in `nesso "disk full" app.log`, gets a line that says to put the command first; it is not run as `grep`. The exit code is still 2.
 - `grep --mode lexical` no longer loads the model or embeds the input when a line has a BM25 hit, as an identifier query under `auto` and `search --mode lexical` already did. Stdout is unchanged. With a hit there are no provisional rows, no `--json --provisional` records, no `Embedded` progress line, and nothing written to the embedding cache under `--cache`, and a missing or unreadable model no longer fails the call. With no BM25 hit it still loads the model and falls back to hybrid with the same warning.
@@ -21,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `--host`, `--service` and `--level` take one value each time they are given. Before, a filter placed before two or more files took every file but the last as another value, so `nesso grep "disk" --level error a.log b.log` searched only `b.log`.
 - `index -o -` exits 2 instead of writing a corpus file named `-`, and so does an `-o` that names an existing directory. A corpus is a binary file that `search` maps, so stdout cannot hold it; pass `-o ./-` for a file named `-`.
 
 ## [0.5.0] - 2026-12-17

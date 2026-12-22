@@ -25,7 +25,10 @@ nesso grep "database connection error" app.log
 nesso grep "payment timeout" app.log events.jsonl dump.json -k 5
 nesso grep "auth failure" logs/ --model-dir models/
 nesso grep "auth failure" app.log --group -k 5
+journalctl -u api --since today | nesso grep "disk full"
 ```
+
+With no file, `grep` and `index` read stdin when it is not a terminal: a pipe, a redirect, or `/dev/null`. That is the same as passing `-`, so matches are prefixed with `-:`. An empty stdin has nothing to rank and exits 1. On a terminal with no file they exit 2 and say to pass a file or pipe text. `index` still needs `-o`.
 
 `grep` and `search` accept `--mode auto|hybrid|dense|lexical` (default `auto`). Under `auto`, a pure identifier query (one token such as a UUID, a long hex or decimal number, `blk_-123`, `ERR-5001`, `attempt_1445144423722_0020_m_000002_1`, an IP address, or an absolute path) uses lexical ranking; other queries use hybrid fusion. When that identifier query has a BM25 hit, `grep` does not load the model or embed the corpus, and `search` does not load the model or embed the query. Forced `--mode lexical` on `grep` and `search` does the same when a line has a BM25 hit. The text line and `--json` are the lexical result (`dense` is null, `score` is the BM25 score), including with `--group`. With no BM25 hit the command loads the model and falls back to hybrid. `--mode hybrid` and `--mode dense` on either command still embed. For a natural-language query, a line's BM25 weight is scaled by how much of the query it contains, so a line that shares one word with a long description does not outrank meaning matches. A query with an identifier token keeps the full BM25 weight on every line. `dense` matches the pre-hybrid ranking. `hybrid` and `lexical` need corpus v3 BM25 postings from `nesso index` (grep builds terms in memory); without postings, or with a different term-rule version, those modes exit 2. Forced `lexical` with no BM25 hit falls back to hybrid and prints `Warning: no lexical match for the query; using hybrid`.
 
@@ -290,7 +293,7 @@ nesso reads OpenTelemetry, container, and journald exports. Export-and-search co
 - CRI partial lines (tag `P`) are not joined: each line is one record.
 - A `.json` file that holds one export record per line, such as a Collector file or `journalctl -o json` output saved under that name, is read line by line.
 - A journald export is read as one under any name, `.json` and `.jsonl` included.
-- `.zst` files are not decompressed. Pipe them in, for example `zstd -dc journal.log.zst | nesso grep "disk full" -`.
+- `.zst` files are not decompressed. Pipe them in, for example `zstd -dc journal.log.zst | nesso grep "disk full"`.
 
 ## Filter by field (experimental)
 
