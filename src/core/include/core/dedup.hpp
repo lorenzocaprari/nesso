@@ -42,6 +42,11 @@ class DistinctIndex
     /// returned.
     [[nodiscard]] auto Occurrences(std::uint32_t entry_id) const noexcept -> std::uint32_t;
 
+    /// Estimated heap bytes of the texts, the keys and the id table: buffer
+    /// capacities, plus one node of two pointers per table entry. Allocator
+    /// overhead is left out.
+    [[nodiscard]] auto ApproxBytes() const noexcept -> std::size_t;
+
   private:
     struct TextHash
     {

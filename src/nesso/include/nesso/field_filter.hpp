@@ -26,6 +26,8 @@ struct FieldFilter
     std::vector<std::string> service{};
     std::vector<std::string> trace{};
     // NOLINTEND(readability-redundant-member-init)
+
+    friend auto operator==(const FieldFilter &, const FieldFilter &) -> bool = default;
 };
 
 /// True when at least one field has a value.

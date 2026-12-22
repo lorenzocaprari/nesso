@@ -12,6 +12,7 @@ Feature: MCP server over stdio (experimental)
     And stdout contains "--model-dir"
     And stdout contains "--threads"
     And stdout contains "--no-privacy"
+    And stdout contains "--session-memory"
     And stdout does not contain "jsonrpc"
 
   Scenario Outline: mcp takes process options only
@@ -447,6 +448,53 @@ Feature: MCP server over stdio (experimental)
     And every stdout line is a JSON-RPC message
     And running nesso again prints the same stdout
     And running nesso with arguments mcp --threads 4 prints the same stdout
+
+  Scenario: a repeated grep in one session returns the same result, with or without kept state
+    Given a file "app.log" with:
+      """
+      disk sda is healthy
+      kernel panic on dn228
+      payment timeout waiting for the bank
+      payment timeout waiting for the bank
+      """
+    And stdin is:
+      """
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"grep","arguments":{"query":"payment timeout","files":["app.log"],"mode":"lexical"}}}
+      {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"grep","arguments":{"query":"payment timeout","files":["app.log"],"mode":"lexical"}}}
+      {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"grep","arguments":{"query":"payment timeout","files":["app.log"],"mode":"lexical"}}}
+      {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"grep","arguments":{"query":"payment timeout","files":["app.log"],"mode":"lexical","format":"json"}}}
+      {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"grep","arguments":{"query":"payment timeout","files":["app.log"],"mode":"lexical","format":"json"}}}
+      """
+    When I run nesso with arguments mcp --threads 1
+    Then the exit code is 0
+    And every stdout line is a JSON-RPC message
+    And stdout line 2 has "result.isError" equal to "false"
+    And stdout line 2 content block 1 contains "payment timeout waiting for the bank"
+    And stdout lines 2 and 3 have the same "result"
+    And stdout lines 2 and 4 have the same "result"
+    And stdout lines 5 and 6 have the same "result"
+    And running nesso with arguments mcp --threads 1 --session-memory 0 prints the same stdout
+    And running nesso with arguments mcp --threads 4 prints the same stdout
+    And running nesso with arguments mcp --threads 4 --session-memory 0 prints the same stdout
+
+  Scenario Outline: --session-memory takes a whole number of bytes, on mcp only
+    Given a file "app.log" with:
+      """
+      disk sda is healthy
+      """
+    When I run nesso with arguments <arguments>
+    Then the exit code is 2
+    And stdout is empty
+    And stderr contains "--session-memory"
+
+    Examples:
+      | arguments                                   |
+      | mcp --session-memory -1                     |
+      | mcp --session-memory 1.5                    |
+      | mcp --session-memory 512MB                  |
+      | grep query {dir}/app.log --session-memory=0 |
+      | overview {dir}/app.log --session-memory=0 |
 
   Scenario: tool results hide values by default, and privacy false shows them
     Given a file "app.log" with:

@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -394,6 +395,26 @@ namespace embed
 class Embedder;
 } // namespace embed
 
+/// What `stat` says about a file, following a symbolic link: its device and
+/// inode, its size, and its modification and change times to the nanosecond.
+/// A rewrite that restores the size and the modification time still changes
+/// the change time, which a user cannot set.
+struct FileStamp
+{
+    std::uintmax_t device = 0;
+    std::uintmax_t inode = 0;
+    std::intmax_t size = 0;
+    std::intmax_t modified_seconds = 0;
+    std::intmax_t modified_nanoseconds = 0;
+    std::intmax_t changed_seconds = 0;
+    std::intmax_t changed_nanoseconds = 0;
+
+    friend auto operator==(const FileStamp &, const FileStamp &) -> bool = default;
+};
+
+/// The stamp of `path`, or nothing when `stat` fails.
+[[nodiscard]] auto ReadFileStamp(const std::filesystem::path &path) -> std::optional<FileStamp>;
+
 /// The query-independent part of `grep` over one source set (ADR 0026): every
 /// line that passed the filter, in input order, the distinct texts, the BM25
 /// index, and, once a call embeds them, the vectors of the distinct texts.
@@ -408,6 +429,17 @@ class PreparedGrep
     PreparedGrep(PreparedGrep &&) noexcept;
     auto operator=(PreparedGrep &&) noexcept -> PreparedGrep &;
     ~PreparedGrep();
+
+    /// The files the state was read from, expanded as `grep` expands them: the
+    /// arguments in order, each directory replaced by its regular files sorted
+    /// by path bytes.
+    [[nodiscard]] auto Files() const noexcept -> std::span<const std::filesystem::path>;
+
+    /// An estimate of the heap bytes the state holds: the lines, the distinct
+    /// texts, the BM25 index and the vectors, counted by the capacity of their
+    /// buffers. It leaves out allocator overhead. It grows when a call embeds
+    /// the distinct texts.
+    [[nodiscard]] auto ApproxBytes() const noexcept -> std::size_t;
 
     /// Defined in the grep translation unit.
     struct Impl;
@@ -445,6 +477,15 @@ class Nesso
     /// while the embedder is the same.
     [[nodiscard]] auto RankPreparedGrep(PreparedGrep &prepared, const GrepRequest &input) const
         -> std::expected<TextResults, Error>;
+    /// `files` expanded as `Grep` and `PrepareGrep` expand them, or the error a
+    /// `Grep` over them gives when expansion fails.
+    [[nodiscard]] static auto ExpandGrepFiles(std::span<const std::filesystem::path> files)
+        -> std::expected<std::vector<std::filesystem::path>, Error>;
+    /// Counts the times a loaded embedder was replaced by another, as when a
+    /// `Grep` follows a `Search` that loaded a single session. Starts at 0. The
+    /// first load does not count. Vectors a caller keeps from before a change
+    /// came from an embedder that is gone.
+    [[nodiscard]] auto EmbedderGeneration() const noexcept -> std::uint64_t { return embedder_generation_; }
     [[nodiscard]] auto Index(const IndexRequest &input) const -> std::expected<IndexSummary, Error>;
     [[nodiscard]] auto Search(const SearchRequest &request) const -> std::expected<TextResults, Error>;
 
@@ -462,6 +503,7 @@ class Nesso
     // replace it with the full pool.
     mutable bool embedder_injected_ = false;
     mutable bool embedder_single_ = false;
+    mutable std::uint64_t embedder_generation_ = 0;
 };
 
 } // namespace nesso

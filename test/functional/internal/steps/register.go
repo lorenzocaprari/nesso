@@ -89,6 +89,7 @@ func InitializeScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^stdout line count is (\d+)$`, b.stdoutLineCountIs)
 	sc.Step(`^every stdout line is a JSON-RPC message$`, b.stdoutLinesAreJSONRPC)
 	sc.Step(`^stdout line (\d+) has "([^"]+)" equal to "(.*)"$`, b.stdoutLineHasValue)
+	sc.Step(`^stdout lines (\d+) and (\d+) have the same "([^"]+)"$`, b.stdoutLinesShareValue)
 	sc.Step(`^stdout line (\d+) has (\d+) content blocks$`, b.stdoutLineHasBlocks)
 	sc.Step(`^stdout line (\d+) content block (\d+) is a schema_version 2 match of rank (\d+)$`, b.blockIsMatch)
 	sc.Step(`^stdout line (\d+) content block (\d+) contains "(.*)"$`, b.blockContains)

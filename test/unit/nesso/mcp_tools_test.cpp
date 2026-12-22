@@ -577,6 +577,39 @@ TEST_CASE("grep returns the match rows and honors mode, top_k, and group", "[mcp
     CHECK(grouped_text.rows[0].starts_with("== " + log + "\n1:0.91:payment timeout on node <*> x2"));
 }
 
+TEST_CASE("repeated grep calls in one session give the same rows as the first", "[mcp_tools][session]")
+{
+    TempDir dir;
+    const std::string log =
+        dir.Write("app.log", "payment timeout on node 1\npayment timeout on node 2\ndisk sda is healthy\n");
+    nesso::Nesso app{nesso::Config{}, std::make_unique<FlatEmbedder>()};
+    // The file was written a moment ago, so the racy margin is off for the state to be kept.
+    nesso::cli::NessoToolHost host{
+        app, true,
+        nesso::cli::GrepSessionOptions{.max_bytes = nesso::cli::DEFAULT_SESSION_MEMORY_BYTES, .racy_margin = {}}};
+    nesso::cli::NessoToolHost cold{app, true, nesso::cli::GrepSessionOptions{.max_bytes = 0, .racy_margin = {}}};
+    for (const std::string format : {"text", "json"})
+    {
+        for (const std::string mode : {"auto", "hybrid", "dense", "lexical"})
+        {
+            const Json arguments = {{"query", "payment timeout"}, {"files", {log}}, {"mode", mode}, {"format", format}};
+            const auto first = host.Call("grep", arguments);
+            CHECK_FALSE(first.is_error);
+            for (int call = 0; call < 2; ++call)
+            {
+                const auto again = host.Call("grep", arguments);
+                CHECK(again.rows == first.rows);
+                CHECK(again.is_error == first.is_error);
+            }
+            CHECK(cold.Call("grep", arguments).rows == first.rows);
+        }
+    }
+    CHECK(host.Session().KeptStates() == 1);
+    CHECK(cold.Session().KeptStates() == 0);
+    // The tool list does not change with the session.
+    CHECK(ToolsListLine(host) == TOOLS_LIST_LINE);
+}
+
 TEST_CASE("grep text rows name each source when it changes", "[mcp_tools]")
 {
     Fixture fixture;

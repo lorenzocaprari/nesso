@@ -95,6 +95,10 @@ class Bm25Index
     /// `Scores` plus per-line query-term coverage (see `Bm25Result`).
     [[nodiscard]] auto ScoresAndCoverage(std::span<const std::string_view> query) const -> Bm25Result;
 
+    /// Estimated heap bytes of the dictionary and the postings, from the
+    /// capacity of their buffers.
+    [[nodiscard]] auto ApproxBytes() const noexcept -> std::size_t;
+
   private:
     /// The interned terms: their bytes back to back, and an open-addressing
     /// table of their ids. Ids are given in first-seen order. One allocation
@@ -110,6 +114,8 @@ class Bm25Index
         [[nodiscard]] auto Intern(std::string_view term) -> std::uint32_t;
 
         [[nodiscard]] auto Size() const noexcept -> std::size_t { return hashes_.size(); }
+
+        [[nodiscard]] auto ApproxBytes() const noexcept -> std::size_t;
 
       private:
         [[nodiscard]] auto Term(std::uint32_t term_id) const noexcept -> std::string_view;

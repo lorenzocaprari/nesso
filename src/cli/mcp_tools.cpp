@@ -4,6 +4,7 @@
 #include "nesso/field_filter.hpp"
 #include "nesso/nesso.hpp"
 #include "nesso/overview.hpp"
+#include <cli/grep_session.hpp>
 #include <cli/mcp_protocol.hpp>
 #include <cli/mcp_render.hpp>
 #include <cli/mcp_tools.hpp>
@@ -473,7 +474,7 @@ static auto RunOverview(const Json &arguments, bool privacy_default) -> McpToolO
     return McpToolOutcome{.rows = {RenderOverviewJson(*results, event_order, *values, *max_bytes)}, .is_error = false};
 }
 
-static auto RunGrep(const Nesso &nesso, const Json &arguments, bool privacy_default) -> McpToolOutcome
+static auto RunGrep(GrepSession &session, const Json &arguments, bool privacy_default) -> McpToolOutcome
 {
     if (const auto keys = CheckKeys(arguments, {"query", "files", "top_k", "mode", "group", "trace", "service", "level",
                                                 "json_field", "privacy", "format"});
@@ -496,20 +497,20 @@ static auto RunGrep(const Nesso &nesso, const Json &arguments, bool privacy_defa
         }
     }
     // No progress and no observer: nothing but the response reaches stdout.
-    const auto results = nesso.Grep(GrepRequest{.query = std::move(rank->query),
-                                                .files = std::move(*files),
-                                                .top_k = rank->top_k,
-                                                .json_field = std::move(*json_field),
-                                                .json_field_explicit = arguments.contains("json_field"),
-                                                .progress = false,
-                                                .json = true,
-                                                .mode = rank->mode,
-                                                .group = rank->group,
-                                                .collapse = !rank->group,
-                                                .trace = 0,
-                                                .archive_limits = {},
-                                                .observer = nullptr,
-                                                .filter = std::move(*filters)});
+    const auto results = session.Grep(GrepRequest{.query = std::move(rank->query),
+                                                  .files = std::move(*files),
+                                                  .top_k = rank->top_k,
+                                                  .json_field = std::move(*json_field),
+                                                  .json_field_explicit = arguments.contains("json_field"),
+                                                  .progress = false,
+                                                  .json = true,
+                                                  .mode = rank->mode,
+                                                  .group = rank->group,
+                                                  .collapse = !rank->group,
+                                                  .trace = 0,
+                                                  .archive_limits = {},
+                                                  .observer = nullptr,
+                                                  .filter = std::move(*filters)});
     return results ? detail::OutcomeFromResults(*results, rank->format, rank->group, *values)
                    : detail::OutcomeFromError(results.error());
 }
@@ -552,8 +553,8 @@ static auto RunSearch(const Nesso &nesso, const Json &arguments, bool privacy_de
                    : detail::OutcomeFromError(results.error());
 }
 
-NessoToolHost::NessoToolHost(const Nesso &nesso, bool privacy_default)
-    : nesso_(&nesso), tools_(MakeTools(privacy_default)), privacy_default_(privacy_default)
+NessoToolHost::NessoToolHost(const Nesso &nesso, bool privacy_default, GrepSessionOptions session)
+    : nesso_(&nesso), tools_(MakeTools(privacy_default)), privacy_default_(privacy_default), session_(nesso, session)
 {
 }
 
@@ -567,7 +568,7 @@ auto NessoToolHost::Call(std::string_view name, const Json &arguments) -> McpToo
     }
     if (name == "grep")
     {
-        return RunGrep(*nesso_, arguments, privacy_default_);
+        return RunGrep(session_, arguments, privacy_default_);
     }
     if (name == "search")
     {

@@ -16,6 +16,7 @@ add_library(
   cli.cpp
   cli_messages.cpp
   cli_parser.cpp
+  grep_session.cpp
   live_view.cpp
   mcp_render.cpp
   mcp_tools.cpp

@@ -65,25 +65,7 @@ static auto ModelLoadNote(const std::vector<std::filesystem::path> &tried) -> st
     return text;
 }
 
-namespace
-{
-struct FileStamp
-{
-    std::uintmax_t device = 0;
-    std::uintmax_t inode = 0;
-    std::intmax_t size = 0;
-    std::intmax_t modified_seconds = 0;
-    std::intmax_t modified_nanoseconds = 0;
-    std::intmax_t changed_seconds = 0;
-    std::intmax_t changed_nanoseconds = 0;
-
-    // A defaulted friend cannot be static. The type is already internal.
-    // NOLINTNEXTLINE(llvm-prefer-static-over-anonymous-namespace)
-    friend auto operator==(const FileStamp &, const FileStamp &) -> bool = default;
-};
-} // namespace
-
-static auto ReadFileStamp(const std::filesystem::path &path) -> std::optional<FileStamp>
+auto ReadFileStamp(const std::filesystem::path &path) -> std::optional<FileStamp>
 {
     struct stat status{};
     if (::stat(path.c_str(), &status) != 0)
@@ -263,6 +245,10 @@ auto Nesso::LoadEmbedder(bool one_session) const -> std::expected<const nesso::e
                              "they changed; reload them and retry.";
                 return std::unexpected(std::move(error));
             }
+        }
+        if (embedder_)
+        {
+            ++embedder_generation_;
         }
         embedder_ = std::move(candidate);
         embedder_single_ = one_session;

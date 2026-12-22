@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <core/dedup.hpp>
+#include <core/heap_bytes.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <parser/template_mask.hpp>
 #include <span>
 #include <string>
@@ -64,6 +66,26 @@ auto OccurrenceCounts(std::span<const std::string_view> texts) -> std::vector<st
         counts[line] = index.Occurrences(ids[line]);
     }
     return counts;
+}
+
+auto DistinctIndex::ApproxBytes() const noexcept -> std::size_t
+{
+    std::size_t bytes = (texts_.size() + keys_.size() + pending_.capacity()) * sizeof(std::string);
+    for (const std::deque<std::string> *strings : {&texts_, &keys_})
+    {
+        for (const std::string &text : *strings)
+        {
+            bytes += StringHeapBytes(text);
+        }
+    }
+    for (const std::string &text : pending_)
+    {
+        bytes += StringHeapBytes(text);
+    }
+    // A node holds the entry and a next pointer; the bucket array holds a pointer per bucket.
+    bytes += ids_.size() * (sizeof(decltype(ids_)::value_type) + (2 * sizeof(void *)));
+    bytes += ids_.bucket_count() * sizeof(void *);
+    return bytes + VectorHeapBytes(occurrences_) + StringHeapBytes(key_);
 }
 
 } // namespace nesso::core

@@ -6,6 +6,7 @@
 #include "nesso/overview.hpp"
 #include <cli/check_stdout.hpp>
 #include <cli/cli.hpp>
+#include <cli/grep_session.hpp>
 #include <cli/live_view.hpp>
 #include <cli/mcp_protocol.hpp>
 #include <cli/mcp_serve.hpp>
@@ -448,7 +449,8 @@ auto Execute(const Nesso &nesso, const McpCommand &command) -> int
     // A client that went away closes the pipe. That must be a failed write and
     // exit 2, not a SIGPIPE.
     static_cast<void>(::signal(SIGPIPE, SIG_IGN));
-    NessoToolHost host{nesso, command.privacy};
+    NessoToolHost host{nesso, command.privacy,
+                       GrepSessionOptions{.max_bytes = command.session_memory, .racy_margin = DEFAULT_RACY_MARGIN}};
     McpServer server{host, std::string{VERSION_TEXT}};
     return Serve(std::cin, std::cout, std::cerr, server);
 }
