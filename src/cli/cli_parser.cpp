@@ -22,7 +22,10 @@
 
 #include <CLI/CLI.hpp>
 
+#include <unistd.h>
+
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstdint>
 #include <cstdlib>
@@ -206,9 +209,10 @@ static constexpr const char *SERVICE_HELP = "(experimental) Only lines whose ser
                                             "alternatives";
 
 // One value per occurrence, so a value never takes the file operands that follow.
+// A vector option takes extra words by default, so that is turned off.
 static void AddFilterValues(CLI::App *command, const char *name, std::vector<std::string> &values, const char *help)
 {
-    command->add_option(name, values, help)->expected(1)->take_all()->check(NonEmptyValue());
+    command->add_option(name, values, help)->expected(1)->allow_extra_args(false)->take_all()->check(NonEmptyValue());
 }
 
 static void AddFilterOptions(CLI::App *command, nesso::FieldFilter &filter)
@@ -232,6 +236,12 @@ static constexpr const char *MODEL_DIR_HELP = "Directory containing model.onnx a
                                               "Default: NESSO_MODEL_DIR, ./models, XDG data, /usr/share/nesso";
 
 static constexpr const char *TEXT_FILES_HELP = "Text files, directories, or tar/zip bundles. - reads stdin as lines";
+static constexpr const char *TEXT_FILES_INPUT_HELP =
+    "Text files, directories, or tar/zip bundles. - reads stdin as lines; with none, a piped stdin is read";
+
+static constexpr const char *NO_INPUT_MESSAGE = "No input: pass FILE... or pipe text on stdin, "
+                                                "as in: cat app.log | nesso grep \"disk full\"\n"
+                                                "Run with --help for more information.\n";
 
 // Decimal digits only, and within uint64_t.
 static auto ParseUint64(std::string_view value) -> std::optional<std::uint64_t>
@@ -546,7 +556,7 @@ static auto AddGrepSubcommand(CLI::App &app, TextOptions &text) -> TextSubcomman
 {
     auto *cmd = app.add_subcommand("grep", "Semantic search of text files. See docs/usage.md.");
     cmd->add_option("query", text.query, "Natural-language query")->required();
-    cmd->add_option("files", text.files, TEXT_FILES_HELP)
+    cmd->add_option("files", text.files, TEXT_FILES_INPUT_HELP)
         ->required()
         ->expected(1, -1)
         ->check(InputFile(text.rejected_input));
@@ -580,7 +590,7 @@ static auto AddIndexSubcommand(CLI::App &app, TextOptions &text) -> TextSubcomma
 {
     auto *cmd = app.add_subcommand("index", "Embed text into a corpus file. See docs/usage.md.");
     cmd->add_option("-o,--output", text.output, "Corpus file to write")->required()->check(CorpusOutput());
-    cmd->add_option("files", text.files, TEXT_FILES_HELP)
+    cmd->add_option("files", text.files, TEXT_FILES_INPUT_HELP)
         ->required()
         ->expected(1, -1)
         ->check(InputFile(text.rejected_input));
@@ -739,6 +749,38 @@ static auto MakeParsedCommand(const CLI::App &grep_cmd, const CLI::App &index_cm
 
 // Parses the command line. Returns the exit code when parsing ends the run: 0 after --help or --version,
 // 2 after a usage error, which is reported on stderr.
+// The commands whose file operands may be left out to read stdin.
+static constexpr std::array<std::string_view, 2> IMPLICIT_STDIN_COMMANDS{"grep", "index"};
+
+// The file operands of `grep` and `index` stay required while parsing, so an
+// option with an optional value (`--trace`) or several values never takes a
+// file name. Help is printed after parsing stops, so it says they are optional.
+static void ShowFilesOptional(const CLI::App &app)
+{
+    for (const std::string_view name : IMPLICIT_STDIN_COMMANDS)
+    {
+        app.get_subcommand(std::string{name})->get_option("files")->required(false);
+    }
+}
+
+// True when `command` is `grep` or `index` and the file operands are the only
+// required argument that is missing.
+static auto MissingOnlyFiles(const CLI::App &command) -> bool
+{
+    if (!std::ranges::contains(IMPLICIT_STDIN_COMMANDS, command.get_name()))
+    {
+        return false;
+    }
+    const std::vector<const CLI::Option *> options =
+        command.get_options([](const CLI::Option *option) -> bool { return option->get_required(); });
+    return std::ranges::all_of(options, [](const CLI::Option *option) -> bool
+                               { return option->get_name() == "files" ? option->count() == 0 : option->count() > 0; });
+}
+
+// Parses `args`. Returns the exit code when no command should run, or
+// `IMPLICIT_STDIN` when `grep` or `index` lacks only its file operands.
+static constexpr int IMPLICIT_STDIN = -1;
+
 static auto ParseArguments(CLI::App &app, std::span<char *const> args, const std::string &rejected_input)
     -> std::optional<int>
 {
@@ -760,10 +802,15 @@ static auto ParseArguments(CLI::App &app, std::span<char *const> args, const std
         {
             return ReportCommandProblem(app, args);
         }
+        if (MissingOnlyFiles(*app.get_subcommands().front()))
+        {
+            return IMPLICIT_STDIN;
+        }
         return app.exit(error) == 0 ? 0 : 2;
     }
     catch (const CLI::ParseError &error)
     {
+        ShowFilesOptional(app);
         return app.exit(error) == 0 ? 0 : 2;
     }
     return std::nullopt;
@@ -771,10 +818,17 @@ static auto ParseArguments(CLI::App &app, std::span<char *const> args, const std
 
 auto ParseCommandLine(int argc, char **argv) -> std::expected<ParsedCommand, int>
 {
+    return ParseCommandLine(argc, argv, ::isatty(STDIN_FILENO) != 0);
+}
+
+// One parse of `args`. Fails with `IMPLICIT_STDIN` when `grep` or `index`
+// lacks only its file operands.
+static auto ParseOnce(std::span<char *const> args) -> std::expected<ParsedCommand, int>
+{
+    const auto argc = static_cast<int>(args.size());
     TextOptions text;
     CLI::App app{"Nesso - local semantic search for unstructured text"};
     bool verbose = false;
-    const std::span<char *> args{argv, static_cast<std::size_t>(argc)};
     for (int index = 1; index < argc; ++index)
     {
         if (std::string_view{args[static_cast<std::size_t>(index)]} == "--verbose")
@@ -850,6 +904,32 @@ auto ParseCommandLine(int argc, char **argv) -> std::expected<ParsedCommand, int
         cache = *resolved;
     }
     return MakeParsedCommand(*grep.cmd, *index.cmd, *model_dir_opt, text, *threads, cache);
+}
+
+auto ParseCommandLine(int argc, char **argv, bool stdin_is_terminal) -> std::expected<ParsedCommand, int>
+{
+    const std::span<char *const> args{argv, static_cast<std::size_t>(argc)};
+    auto parsed = ParseOnce(args);
+    if (parsed || parsed.error() != IMPLICIT_STDIN)
+    {
+        return parsed;
+    }
+    // `grep` and `index` with no file operand read stdin as `-` when it is not
+    // a terminal (ADR 0009, implicit stdin), so a line keeps its `-:` prefix.
+    if (stdin_is_terminal)
+    {
+        std::cerr << NO_INPUT_MESSAGE;
+        return std::unexpected(2);
+    }
+    std::string dash{"-"};
+    std::vector<char *> with_stdin{args.begin(), args.end()};
+    with_stdin.push_back(dash.data());
+    parsed = ParseOnce(with_stdin);
+    if (!parsed && parsed.error() == IMPLICIT_STDIN)
+    {
+        return std::unexpected(2);
+    }
+    return parsed;
 }
 
 auto SubcommandOptionNames(std::string_view subcommand) -> std::vector<std::string>

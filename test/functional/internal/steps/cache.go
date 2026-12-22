@@ -128,7 +128,7 @@ func (b *bindings) concurrentRunsMatch(commandLine string) error {
 		group.Add(1)
 		go func(slot int) {
 			defer group.Done()
-			results[slot], errs[slot] = runner.Run(binary, args, b.world.Dir, b.world.Stdin, b.world.Env, false, "")
+			results[slot], errs[slot] = runner.Run(binary, args, b.world.Dir, b.world.Stdin, b.world.Env, runner.Terminals{}, "")
 		}(i)
 	}
 	group.Wait()
