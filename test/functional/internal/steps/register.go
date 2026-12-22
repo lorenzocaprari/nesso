@@ -57,6 +57,8 @@ func InitializeScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^the file "([^"]+)" is removed$`, b.removeFile)
 	sc.Step(`^the file "([^"]+)" is touched$`, b.touchFile)
 	sc.Step(`^a directory "([^"]+)"$`, b.makeDirectory)
+	sc.Step(`^the file "([^"]+)" does not exist$`, b.fileIsAbsent)
+	sc.Step(`^the file "([^"]+)" exists$`, b.fileExists)
 	sc.Step(`^a line of (\d+) "(.)" in "([^"]+)"$`, b.appendRepeatedLine)
 	sc.Step(`^(\d+) lines "(.*)" in "([^"]+)"$`, b.appendNumberedLines)
 	sc.Step(`^(\d+) distinct lines "(.*)" in "([^"]+)"$`, b.appendDistinctLines)

@@ -7,6 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -430,4 +433,26 @@ func (b *bindings) provisionalRefreshContains(refresh, fragment string) error {
 		return fmt.Errorf("stdout has no records for refresh %s:\n%s", refresh, text)
 	}
 	return fmt.Errorf("refresh %s does not contain %q:\n%s", refresh, fragment, text)
+}
+
+// fileIsAbsent checks that nothing exists at name in the scenario directory.
+func (b *bindings) fileIsAbsent(name string) error {
+	if _, err := os.Lstat(filepath.Join(b.world.Dir, name)); err == nil {
+		return fmt.Errorf("%s exists", name)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// fileExists checks that a regular file exists at name in the scenario directory.
+func (b *bindings) fileExists(name string) error {
+	info, err := os.Stat(filepath.Join(b.world.Dir, name))
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", name)
+	}
+	return nil
 }

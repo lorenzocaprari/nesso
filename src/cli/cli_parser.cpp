@@ -119,6 +119,27 @@ static auto ReportCommandProblem(const CLI::App &app, std::span<char *const> arg
     return 2;
 }
 
+// The corpus is a binary file written through `<output>.tmp` and a rename, and
+// `search` maps it, so stdout and a directory are not places to write it.
+static auto CorpusOutput() -> CLI::Validator
+{
+    return CLI::Validator{[](std::string &value) -> std::string
+                          {
+                              if (value == "-")
+                              {
+                                  return std::string{"cannot be -: a corpus is a binary file, not a stream. "
+                                                     "For a file named -, pass ./-"};
+                              }
+                              std::error_code error;
+                              if (std::filesystem::is_directory(value, error))
+                              {
+                                  return value + " is a directory; name the corpus file to write";
+                              }
+                              return std::string{};
+                          },
+                          "FILE", "corpus file"};
+}
+
 static auto PositiveCount() -> CLI::Validator
 {
     return CLI::Validator{[](std::string &value) -> std::string
@@ -558,7 +579,7 @@ static auto AddGrepSubcommand(CLI::App &app, TextOptions &text) -> TextSubcomman
 static auto AddIndexSubcommand(CLI::App &app, TextOptions &text) -> TextSubcommand
 {
     auto *cmd = app.add_subcommand("index", "Embed text into a corpus file. See docs/usage.md.");
-    cmd->add_option("-o,--output", text.output, "Corpus file to write")->required();
+    cmd->add_option("-o,--output", text.output, "Corpus file to write")->required()->check(CorpusOutput());
     cmd->add_option("files", text.files, TEXT_FILES_HELP)
         ->required()
         ->expected(1, -1)

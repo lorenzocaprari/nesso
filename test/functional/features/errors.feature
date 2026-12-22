@@ -94,6 +94,30 @@ Feature: command errors
     Then the exit code is 2
     And stderr contains "--output is required"
 
+  Scenario: index refuses - as its output
+    Given a file "app.log" with:
+      """
+      database connection refused
+      """
+    When I run nesso with arguments index -o - {dir}/app.log
+    Then the exit code is 2
+    And stdout is empty
+    And stderr contains "--output: cannot be -"
+    And stderr contains "pass ./-"
+    And the file "-" does not exist
+    When I run nesso with arguments index --output - {dir}/app.log
+    Then the exit code is 2
+    And the file "-" does not exist
+
+  Scenario: index writes a file named - when the output is ./-
+    Given a file "app.log" with:
+      """
+      database connection refused
+      """
+    When I run nesso with arguments index -o ./- {dir}/app.log
+    Then the exit code is 0
+    And the file "-" exists
+
   Scenario: a missing model directory is rejected
     Given a file "app.log" with:
       """
@@ -335,9 +359,8 @@ Feature: command errors
     And a directory "outdir"
     When I run nesso with arguments index -o {dir}/outdir {dir}/app.log
     Then the exit code is 2
-    And stderr contains "failed to write the corpus"
-    And stderr contains "could not open the file"
-    And stderr contains "{dir}/outdir"
+    And stdout is empty
+    And stderr contains "--output: {dir}/outdir is a directory"
 
   Scenario: a corpus with the wrong dimensions cannot be searched
     When I run nesso with arguments search "database connection error" -i {fixture}/mismatch.nesso
