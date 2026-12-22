@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import json
 import os
 import shlex
 import shutil
@@ -38,6 +39,23 @@ RANKING_MODES = ("auto", "lexical")
 # reaches the cache. dense always embeds every line, so it fills and reads the
 # cache; auto stays to check the default routing prints the same bytes.
 CACHE_GREP_MODES = ("dense", "auto")
+
+MCP_PROTOCOL_VERSION = "2025-11-25"
+MCP_MAX_TOP_K = 1_000
+DEFAULT_MCP_CALLS = 6
+PR_MCP_CALLS = 4
+# One session runs queries across modes and output options over the same file so
+# the in-memory prepared state is built (lexical first, then vectors on dense),
+# upgraded, and reused across later calls, and every response is compared
+# byte-for-byte against a fresh nesso mcp process.
+MCP_SESSION_CALLS: tuple[dict[str, object], ...] = (
+    {"query": "PAY-E1042", "mode": "auto"},
+    {"query": "database connection error", "mode": "dense"},
+    {"query": "connection refused", "mode": "hybrid", "group": True},
+    {"query": "payment timeout", "mode": "auto", "format": "json"},
+    {"query": "PAY-E1042", "mode": "lexical", "group": True},
+    {"query": "database connection error", "mode": "dense", "privacy": False},
+)
 # --cpu-method all exits the only worker (and then stress-ng) when Apéry's
 # accuracy check fails or a target_clones method takes SIGILL. The default
 # LLC-sized cache mmap can also fail before the first nesso process.
@@ -128,6 +146,15 @@ def arguments() -> argparse.Namespace:
         type=positive,
         help="Index this many times and compare corpus bytes plus rankings for four queries",
     )
+    parser.add_argument(
+        "--mcp-calls",
+        default=None,
+        type=positive,
+        help=(
+            "Compare one nesso mcp session of this many grep calls against fresh processes "
+            f"(default: {PR_MCP_CALLS} in pr mode, {DEFAULT_MCP_CALLS} in full mode)"
+        ),
+    )
     parser.add_argument("--top-k", default=DEFAULT_TOP_K, type=positive)
     parser.add_argument(
         "--stress-command",
@@ -141,6 +168,8 @@ def arguments() -> argparse.Namespace:
         parsed.runs = PR_RUNS if parsed.mode == "pr" else DEFAULT_RUNS
     if parsed.mode == "pr" and parsed.index_runs is None:
         parsed.index_runs = PR_INDEX_RUNS
+    if parsed.mcp_calls is None:
+        parsed.mcp_calls = PR_MCP_CALLS if parsed.mode == "pr" else DEFAULT_MCP_CALLS
     if parsed.emit_input is not None:
         return parsed
     try:
@@ -159,6 +188,8 @@ def arguments() -> argparse.Namespace:
         parser.error("--runs must be at least 2")
     if parsed.index_runs is not None and parsed.index_runs < 2:
         parser.error("--index-runs must be at least 2")
+    if parsed.mcp_calls < 2:
+        parser.error("--mcp-calls must be at least 2")
     return parsed
 
 
@@ -173,9 +204,19 @@ def digest(data: bytes) -> str:
 
 
 def run_process(
-    command: list[str], name: str, env: dict[str, str] | None = None
+    command: list[str],
+    name: str,
+    env: dict[str, str] | None = None,
+    stdin_text: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(command, capture_output=True, text=True, check=False, env=env)
+    result = subprocess.run(
+        command,
+        input=stdin_text,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
     if result.returncode != 0:
         details = result.stderr.strip() or result.stdout.strip() or "no output"
         raise GateFailure(f"{name} failed with exit {result.returncode}: {details}")
@@ -472,6 +513,123 @@ def compare_mode_threads(
     return mode_note, stress, stderr_path
 
 
+def mcp_initialize_messages() -> list[str]:
+    return [
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": MCP_PROTOCOL_VERSION,
+                    "capabilities": {},
+                    "clientInfo": {"name": "check-determinism", "version": "1"},
+                },
+            },
+            separators=(",", ":"),
+        ),
+        json.dumps(
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            separators=(",", ":"),
+        ),
+    ]
+
+
+def mcp_grep_request(call_id: int, arguments: dict[str, object]) -> str:
+    return json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": call_id,
+            "method": "tools/call",
+            "params": {"name": "grep", "arguments": arguments},
+        },
+        separators=(",", ":"),
+    )
+
+
+def parse_mcp_response(line: str, expected_id: int, name: str, expect_tool_result: bool) -> None:
+    try:
+        payload = json.loads(line)
+    except json.JSONDecodeError as error:
+        raise GateFailure(f"{name} returned invalid JSON: {error}") from error
+    if not isinstance(payload, dict) or payload.get("jsonrpc") != "2.0":
+        raise GateFailure(f"{name} did not return a JSON-RPC 2.0 object")
+    if payload.get("id") != expected_id:
+        raise GateFailure(f"{name} returned id {payload.get('id')!r}, expected {expected_id}")
+    if "error" in payload:
+        raise GateFailure(f"{name} returned JSON-RPC error: {payload['error']}")
+    result = payload.get("result")
+    if not isinstance(result, dict):
+        raise GateFailure(f"{name} returned no result object")
+    if expect_tool_result and result.get("isError") is not False:
+        raise GateFailure(f"{name} returned tool error: {result}")
+
+
+def run_mcp(
+    options: argparse.Namespace,
+    calls: list[tuple[int, dict[str, object]]],
+    name: str,
+) -> list[str]:
+    lines = mcp_initialize_messages() + [mcp_grep_request(call_id, arguments) for call_id, arguments in calls]
+    stdin_text = "".join(f"{line}\n" for line in lines)
+    command = [
+        options.binary,
+        "mcp",
+        "--model-dir",
+        str(options.model_dir),
+    ]
+    result = run_process(command, name, stdin_text=stdin_text)
+    responses = result.stdout.splitlines()
+    expected = 1 + len(calls)
+    if len(responses) != expected:
+        raise GateFailure(f"{name} returned {len(responses)} JSON-RPC lines, expected {expected}")
+    parse_mcp_response(responses[0], 1, f"{name} initialize", expect_tool_result=False)
+    tool_responses = responses[1:]
+    for (call_id, _), line in zip(calls, tool_responses):
+        parse_mcp_response(line, call_id, f"{name} call {call_id - 1}", expect_tool_result=True)
+    return tool_responses
+
+
+def mcp_session_calls(options: argparse.Namespace) -> list[tuple[int, dict[str, object]]]:
+    top_k = min(options.top_k, MCP_MAX_TOP_K)
+    files = [str(options.input)]
+    calls: list[tuple[int, dict[str, object]]] = []
+    for index in range(options.mcp_calls):
+        template = MCP_SESSION_CALLS[index % len(MCP_SESSION_CALLS)]
+        arguments: dict[str, object] = {"files": files, "top_k": top_k}
+        arguments.update(template)
+        calls.append((index + 2, arguments))
+    return calls
+
+
+def compare_mcp_session(
+    options: argparse.Namespace,
+    stress: subprocess.Popen[bytes],
+    stderr_path: Path,
+) -> tuple[str, subprocess.Popen[bytes], Path]:
+    """One long nesso mcp session matches fresh processes at the default thread policy.
+
+    Sends N grep calls to one nesso mcp process (covering lexical, dense,
+    hybrid, grouped, JSON, and unmasked calls over the same input file so the
+    in-memory prepared state is built, upgraded, and reused) and compares each
+    JSON-RPC response line byte-for-byte with a fresh nesso mcp process
+    answering only that call.
+    """
+    calls = mcp_session_calls(options)
+    stress, stderr_path = refresh_stress(stress, stderr_path, options.stress_command)
+    session_responses = run_mcp(options, calls, f"mcp session ({len(calls)} calls)")
+    for index, (call, session_line) in enumerate(zip(calls, session_responses), start=1):
+        stress, stderr_path = refresh_stress(stress, stderr_path, options.stress_command)
+        fresh_line = run_mcp(options, [call], f"mcp fresh call {index}")[0]
+        if session_line != fresh_line:
+            raise GateFailure(
+                f"mcp session response differs from fresh process on call {index} "
+                f"({call[1]['query']!r}, mode={call[1]['mode']!r}): "
+                f"{digest(session_line.encode())} != {digest(fresh_line.encode())}"
+            )
+    return f"; mcp session: {len(calls)} calls identical to fresh processes", stress, stderr_path
+
+
 def check_determinism(options: argparse.Namespace) -> None:
     without_user_cache()
     stress, stderr_path = ensure_stress(options.stress_command)
@@ -565,6 +723,8 @@ def check_determinism(options: argparse.Namespace) -> None:
                 stderr_path,
             )
             thread_note += cache_note
+            mcp_note, stress, stderr_path = compare_mcp_session(options, stress, stderr_path)
+            thread_note += mcp_note
     finally:
         stop_stress(stress)
         stderr_path.unlink(missing_ok=True)

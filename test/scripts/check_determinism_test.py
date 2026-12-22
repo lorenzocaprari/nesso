@@ -1,3 +1,4 @@
+import json
 import os
 import pathlib
 import stat
@@ -14,6 +15,7 @@ GATE = ROOT / "scripts" / "check-determinism"
 FAKE_BINARY = textwrap.dedent(
     """\
     #!/usr/bin/env python3
+    import json
     import os
     import pathlib
     import sys
@@ -71,6 +73,58 @@ FAKE_BINARY = textwrap.dedent(
             sys.stdout.write(f"{query}-{value}\\n")
         else:
             sys.stdout.write(query + "\\n")
+    elif mode == "mcp":
+        seen = 0
+        calls_logged = []
+        for raw in sys.stdin:
+            raw = raw.strip()
+            if not raw:
+                continue
+            request = json.loads(raw)
+            method = request.get("method")
+            if method == "initialize":
+                reply = {
+                    "jsonrpc": "2.0",
+                    "id": request["id"],
+                    "result": {
+                        "protocolVersion": "2025-11-25",
+                        "capabilities": {"tools": {"listChanged": False}},
+                        "serverInfo": {"name": "nesso", "version": "0.0.0"},
+                    },
+                }
+                sys.stdout.write(json.dumps(reply, separators=(",", ":")) + "\\n")
+            elif method == "notifications/initialized":
+                continue
+            elif method == "tools/call":
+                seen += 1
+                arguments = request["params"]["arguments"]
+                calls_logged.append(arguments)
+                if (here / "mcp-bad-json").exists():
+                    sys.stdout.write("not-json\\n")
+                    continue
+                is_error = (here / "mcp-tool-error").exists()
+                text = json.dumps(arguments, sort_keys=True, separators=(",", ":"))
+                if (here / "mcp-warm-drift").exists() and seen > 1:
+                    text += "-warm"
+                reply = {
+                    "jsonrpc": "2.0",
+                    "id": request["id"],
+                    "result": {
+                        "content": [{"type": "text", "text": text}],
+                        "isError": is_error,
+                    },
+                }
+                sys.stdout.write(json.dumps(reply, separators=(",", ":")) + "\\n")
+            else:
+                raise SystemExit(4)
+        with (here / "mcp-log").open("a") as handle:
+            record = {
+                "calls": len(calls_logged),
+                "threads": os.environ.get("NESSO_THREADS", "unset"),
+                "top_ks": [item.get("top_k") for item in calls_logged],
+                "modes": [item.get("mode") for item in calls_logged],
+            }
+            handle.write(json.dumps(record, separators=(",", ":")) + "\\n")
     else:
         raise SystemExit(2)
     """
@@ -94,6 +148,7 @@ class CheckDeterminismTest(unittest.TestCase):
         runs: str | None = "3",
         index_runs: str | None = None,
         mode: str | None = None,
+        mcp_calls: str | None = None,
         env: dict[str, str] | None = None,
         model_bytes: bytes | None = None,
     ) -> subprocess.CompletedProcess[str]:
@@ -120,6 +175,8 @@ class CheckDeterminismTest(unittest.TestCase):
             command.extend(["--index-runs", index_runs])
         if mode is not None:
             command.extend(["--mode", mode])
+        if mcp_calls is not None:
+            command.extend(["--mcp-calls", mcp_calls])
         return subprocess.run(
             command,
             capture_output=True,
@@ -500,6 +557,79 @@ class CheckDeterminismTest(unittest.TestCase):
             " ".join(result.stdout.split()),
         )
 
+
+    def mcp_log(self, directory: pathlib.Path) -> list[dict[str, object]]:
+        return [json.loads(line) for line in (directory / "mcp-log").read_text().splitlines()]
+
+    def test_mcp_session_matches_fresh_processes_at_default_thread_policy(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            directory = pathlib.Path(temp)
+            env = dict(os.environ)
+            env.pop("NESSO_THREADS", None)
+            result = self.run_gate(self.write_binary(directory, unstable=None), directory, runs="2", env=env)
+            log = self.mcp_log(directory)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("mcp session: 6 calls identical to fresh processes", result.stdout)
+        self.assertEqual(len(log), 7, log)
+        self.assertEqual(log[0]["calls"], 6)
+        self.assertEqual([entry["calls"] for entry in log[1:]], [1, 1, 1, 1, 1, 1])
+        self.assertEqual(set(entry["threads"] for entry in log), {"unset"})
+        self.assertEqual(set(log[0]["top_ks"]), {1000})
+
+    def test_pr_mode_runs_four_mcp_session_calls(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            directory = pathlib.Path(temp)
+            result = self.run_gate(
+                self.write_binary(directory, unstable=None),
+                directory,
+                runs=None,
+                mode="pr",
+            )
+            log = self.mcp_log(directory)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("mcp session: 4 calls identical to fresh processes", result.stdout)
+        self.assertEqual(log[0]["calls"], 4)
+        self.assertEqual(len(log), 5)
+
+    def test_reports_mcp_warm_call_that_differs_from_fresh_process(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            directory = pathlib.Path(temp)
+            result = self.run_gate(self.write_binary(directory, unstable="mcp-warm-drift"), directory, runs="2")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("mcp session response differs from fresh process on call 2", result.stderr)
+        self.assertNotIn("determinism OK", result.stdout)
+
+    def test_reports_mcp_tool_error_even_when_session_and_fresh_match(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            directory = pathlib.Path(temp)
+            result = self.run_gate(self.write_binary(directory, unstable="mcp-tool-error"), directory, runs="2")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("returned tool error", result.stderr)
+
+    def test_reports_invalid_json_from_mcp_session(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            directory = pathlib.Path(temp)
+            result = self.run_gate(self.write_binary(directory, unstable="mcp-bad-json"), directory, runs="2")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("returned invalid JSON", result.stderr)
+
+    def test_rejects_mcp_calls_below_two(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            directory = pathlib.Path(temp)
+            result = self.run_gate(
+                self.write_binary(directory, unstable=None),
+                directory,
+                runs="2",
+                mcp_calls="1",
+            )
+
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--mcp-calls must be at least 2", result.stderr)
 
 if __name__ == "__main__":
     unittest.main()
