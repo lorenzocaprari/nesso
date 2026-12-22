@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <expected>
+#include <filesystem>
 #include <initializer_list>
 #include <optional>
 #include <string>
@@ -220,4 +221,19 @@ TEST_CASE("--session-memory bounds what mcp keeps and is accepted on mcp only", 
     CHECK(Error({"index", "-o", "corpus.nesso", "-", "--session-memory", "0"}) == 2);
     CHECK(Error({"search", "query", "-i", "/dev/null", "--session-memory", "0"}) == 2);
     CHECK(Error({"overview", "-", "--session-memory", "0"}) == 2);
+}
+
+TEST_CASE("index refuses - and a directory as its output", "[cli][index]")
+{
+    // The input is stdin, so only the output can be what is refused.
+    CHECK(Error({"index", "-o", "-", "-"}) == 2);
+    CHECK(Error({"index", "--output", "-", "-"}) == 2);
+    CHECK(Error({"index", "--output=-", "-"}) == 2);
+    const std::filesystem::path dir = std::filesystem::temp_directory_path();
+    CHECK(Error({"index", "-o", dir.string(), "-"}) == 2);
+    const auto literal = Parse({"index", "-o", "./-", "-"});
+    REQUIRE(literal);
+    const auto *const request = std::get_if<nesso::IndexRequest>(&literal->request);
+    REQUIRE(request != nullptr);
+    CHECK(request->output == "./-");
 }
