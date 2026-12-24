@@ -347,3 +347,32 @@ TEST_CASE("--no-progress and --quiet are one flag", "[cli][progress]")
     REQUIRE(plain);
     CHECK(std::get<nesso::cli::GrepCommand>(plain->request).request.progress);
 }
+
+TEST_CASE("index without -o writes the first FILE plus .nesso", "[cli][index]")
+{
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "nesso-cli-parser-default-output";
+    std::filesystem::create_directories(dir / "logs");
+    const std::string log = (dir / "app.log").string();
+    std::ofstream{log} << "disk full\n";
+    const auto output_of = [](std::initializer_list<std::string_view> arguments) -> std::string
+    {
+        const auto parsed = ParseWithStdin(arguments, true);
+        REQUIRE(parsed);
+        return std::get<nesso::IndexRequest>(parsed->request).output.string();
+    };
+
+    CHECK(output_of({"index", log}) == log + ".nesso");
+    CHECK(output_of({"index", log, "-"}) == log + ".nesso");
+    CHECK(output_of({"index", (dir / "logs").string()}) == (dir / "logs.nesso").string());
+    CHECK(output_of({"index", (dir / "logs").string() + "/"}) == (dir / "logs.nesso").string());
+    CHECK(output_of({"index", (dir / "logs" / ".").string()}) == (dir / "logs.nesso").string());
+    // An explicit -o wins.
+    CHECK(output_of({"index", "-o", "corpus.nesso", log}) == "corpus.nesso");
+
+    // Stdin has no name, explicit or implicit, and neither has the root.
+    CHECK(Error({"index", "-", log}) == 2);
+    CHECK_FALSE(ParseWithStdin({"index"}, false));
+    CHECK(Error({"index", "/"}) == 2);
+
+    std::filesystem::remove_all(dir);
+}

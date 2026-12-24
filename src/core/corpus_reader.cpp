@@ -11,12 +11,15 @@
 #include <platform/file.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <expected>
 #include <filesystem>
+#include <fstream>
+#include <ios>
 #include <memory>
 #include <optional>
 #include <span>
@@ -664,6 +667,14 @@ auto ReadCorpusFile(const std::filesystem::path &path) -> std::expected<std::vec
                         .embedding = {embedding.begin(), embedding.end()}});
     }
     return chunks;
+}
+
+auto HasCorpusMagic(const std::filesystem::path &path) -> bool
+{
+    std::ifstream input{path, std::ios::binary};
+    std::array<char, MAGIC.size()> head{};
+    input.read(head.data(), static_cast<std::streamsize>(head.size()));
+    return input.gcount() == static_cast<std::streamsize>(head.size()) && head == MAGIC;
 }
 
 } // namespace nesso::core

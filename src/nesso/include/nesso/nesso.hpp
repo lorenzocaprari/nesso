@@ -67,7 +67,8 @@ enum class ErrorCause : uint8_t
     NoLexicalPostings,
     LexicalTermsMismatch,
     CorpusLimitsExceeded,
-    TooManyEventTypes
+    TooManyEventTypes,
+    OutputNotCorpus
 };
 
 /// Ranking mode requested on `grep` / `search` (`--mode`).

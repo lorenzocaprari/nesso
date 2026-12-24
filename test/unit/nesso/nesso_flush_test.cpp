@@ -569,7 +569,8 @@ TEST_CASE("blank log lines and JSON values are not embedded or returned", "[ness
     {
         std::ofstream output(existing, std::ios::binary);
         REQUIRE(output);
-        output << "preserve";
+        // An existing corpus may be replaced, so the file starts as one.
+        output << "NESCpreserve";
         REQUIRE(output);
     }
     const auto empty_grep = app.Grep({.query = "keep", .files = {blank}});
@@ -586,7 +587,7 @@ TEST_CASE("blank log lines and JSON values are not embedded or returned", "[ness
     REQUIRE(preserved);
     std::string content;
     std::getline(preserved, content);
-    CHECK(content == "preserve");
+    CHECK(content == "NESCpreserve");
     CHECK(recorder->Seen().size() == 4);
 }
 

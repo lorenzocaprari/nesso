@@ -307,7 +307,7 @@ Feature: grep
     And stderr contains "No input"
     When I run nesso with arguments index
     Then the exit code is 2
-    And stderr contains "--output is required"
+    And stderr contains "No input"
 
   Scenario: two skip reasons are joined with and
     Given a file "rows.jsonl" with:
