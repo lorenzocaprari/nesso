@@ -45,6 +45,7 @@ Feature: event type overview
       | --threads 2        |
       | --model-dir models |
       | --quiet            |
+      | --no-progress      |
       | -k 0               |
       | --by old           |
 

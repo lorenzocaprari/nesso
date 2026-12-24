@@ -414,6 +414,13 @@ Feature: grep
     Then the exit code is 0
     And stderr does not contain "Provisional"
     And stderr does not contain "Embedded"
+    When I run nesso with arguments grep "database connection error" --no-progress {dir}/big.log
+    Then the exit code is 0
+    And stderr does not contain "Provisional"
+    And stderr does not contain "Embedded"
+    When I run nesso with arguments index --no-progress -o {dir}/big.nesso {dir}/big.log
+    Then the exit code is 0
+    And stderr does not contain "Embedded"
 
   Scenario: --json --provisional adds provisional records that repeat run to run
     Given 1100 distinct lines "database connection refused on host" in "big.log"

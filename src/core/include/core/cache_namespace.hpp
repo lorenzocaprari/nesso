@@ -59,7 +59,7 @@ inline constexpr std::array<OptionClass, 24> CACHE_OPTION_ROLES{{
     {.name = "query", .role = OptionRole::Display},
     {.name = "--output", .role = OptionRole::Display},
     {.name = "--top-k", .role = OptionRole::Display},
-    {.name = "--quiet", .role = OptionRole::Display},
+    {.name = "--no-progress", .role = OptionRole::Display},
     {.name = "--json", .role = OptionRole::Display},
     {.name = "--group", .role = OptionRole::Display},
     {.name = "--trace", .role = OptionRole::Display},
