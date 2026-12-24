@@ -16,6 +16,7 @@ Feature: command errors
   Scenario: grep and index help document quiet mode
     When I run nesso with arguments grep --help
     Then the exit code is 0
+    And stdout contains "--no-progress"
     And stdout contains "--quiet"
     And stdout does not contain "(default: 5)"
     And stdout contains "[5]"
@@ -25,6 +26,7 @@ Feature: command errors
     And stdout contains "1 to 1024"
     When I run nesso with arguments index --help
     Then the exit code is 0
+    And stdout contains "--no-progress"
     And stdout contains "--quiet"
     And stdout does not contain "(default: message)"
     And stdout contains "[message]"

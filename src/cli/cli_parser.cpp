@@ -235,6 +235,9 @@ static void AddPrivacyFlags(CLI::App *command, bool &privacy, bool &reveal_value
 static constexpr const char *MODEL_DIR_HELP = "Directory containing model.onnx and vocab.txt. "
                                               "Default: NESSO_MODEL_DIR, ./models, XDG data, /usr/share/nesso";
 
+// `--quiet` is the older name. It keeps working: it never meant grep's -q.
+static constexpr const char *NO_PROGRESS_HELP = "No progress line or provisional view on stderr";
+
 static constexpr const char *TEXT_FILES_HELP = "Text files, directories, or tar/zip bundles. - reads stdin as lines";
 static constexpr const char *TEXT_FILES_INPUT_HELP =
     "Text files, directories, or tar/zip bundles. - reads stdin as lines; with none, a piped stdin is read";
@@ -567,7 +570,7 @@ static auto AddGrepSubcommand(CLI::App &app, TextOptions &text) -> TextSubcomman
         cmd->add_option("-k,--top-k", text.top_k, "Maximum number of matches to return, or groups with --group")
             ->default_val(5)
             ->check(PositiveCount());
-    cmd->add_flag("--quiet", text.quiet, "Suppress interactive progress output");
+    cmd->add_flag("--no-progress,--quiet", text.quiet, NO_PROGRESS_HELP);
     cmd->add_flag("--json", text.json, "Print one JSON object per match");
     auto *group = cmd->add_flag("--group", text.group, "Print one row per masked dedup group");
     AddTraceOption(cmd, text.trace, top_k, group);
@@ -597,7 +600,7 @@ static auto AddIndexSubcommand(CLI::App &app, TextOptions &text) -> TextSubcomma
     cmd->add_option("--json-field", text.json_field, "JSON object field to read")
         ->default_val("message")
         ->each([&text](const std::string &) -> void { text.json_field_explicit = true; });
-    cmd->add_flag("--quiet", text.quiet, "Suppress interactive progress output");
+    cmd->add_flag("--no-progress,--quiet", text.quiet, NO_PROGRESS_HELP);
     AddArchiveLimits(cmd, text.index_archive_limits);
     return TextSubcommand{
         .cmd = cmd,

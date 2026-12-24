@@ -330,3 +330,20 @@ TEST_CASE("options before the file operands do not take them", "[cli][stdin]")
 
     std::filesystem::remove_all(dir);
 }
+
+TEST_CASE("--no-progress and --quiet are one flag", "[cli][progress]")
+{
+    for (const std::string_view flag : {"--no-progress", "--quiet"})
+    {
+        INFO(flag);
+        const auto grep = ParseWithStdin({"grep", "disk", flag, "-"}, true);
+        REQUIRE(grep);
+        CHECK_FALSE(std::get<nesso::cli::GrepCommand>(grep->request).request.progress);
+        const auto index = ParseWithStdin({"index", flag, "-o", "corpus.nesso", "-"}, true);
+        REQUIRE(index);
+        CHECK_FALSE(std::get<nesso::IndexRequest>(index->request).progress);
+    }
+    const auto plain = ParseWithStdin({"grep", "disk", "-"}, true);
+    REQUIRE(plain);
+    CHECK(std::get<nesso::cli::GrepCommand>(plain->request).request.progress);
+}
