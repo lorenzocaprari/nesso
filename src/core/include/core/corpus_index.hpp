@@ -223,6 +223,11 @@ struct MappedCorpusFile
 [[nodiscard]] auto ReadCorpusFile(const std::filesystem::path &path)
     -> std::expected<std::vector<CorpusChunk>, EngineError>;
 
+/// True when the file at `path` starts with the corpus magic (`NESC`). False
+/// when it is shorter, starts otherwise, or cannot be read. The version and
+/// the rest of the file are not checked.
+[[nodiscard]] auto HasCorpusMagic(const std::filesystem::path &path) -> bool;
+
 } // namespace nesso::core
 
 #endif // CORE_CORPUS_INDEX_HPP

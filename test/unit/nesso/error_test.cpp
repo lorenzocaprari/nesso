@@ -63,6 +63,8 @@ TEST_CASE("each cause has a readable phrase", "[nesso][error]")
     REQUIRE(nesso::Describe(nesso::ErrorCause::NothingIndexable) == "no indexable lines");
     REQUIRE(nesso::Describe(nesso::ErrorCause::EmptyCorpus) == "the corpus is empty");
     REQUIRE(nesso::Describe(nesso::ErrorCause::OutputIsInput) == "the output is one of the inputs");
+    REQUIRE(nesso::Describe(nesso::ErrorCause::OutputNotCorpus) ==
+            "the file exists and is not a nesso corpus; remove it or pass another -o");
     REQUIRE(nesso::Describe(nesso::ErrorCause::CorpusLimitsExceeded) == "the corpus exceeds this nesso's limits");
     REQUIRE(nesso::Describe(nesso::ErrorCause::TooManyEventTypes) == "too many distinct event types");
 }

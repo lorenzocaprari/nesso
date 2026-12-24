@@ -592,7 +592,8 @@ static auto AddGrepSubcommand(CLI::App &app, TextOptions &text) -> TextSubcomman
 static auto AddIndexSubcommand(CLI::App &app, TextOptions &text) -> TextSubcommand
 {
     auto *cmd = app.add_subcommand("index", "Embed text into a corpus file. See docs/usage.md.");
-    cmd->add_option("-o,--output", text.output, "Corpus file to write")->required()->check(CorpusOutput());
+    cmd->add_option("-o,--output", text.output, "Corpus file to write. Default: the first FILE plus .nesso")
+        ->check(CorpusOutput());
     cmd->add_option("files", text.files, TEXT_FILES_INPUT_HELP)
         ->required()
         ->expected(1, -1)
@@ -824,6 +825,39 @@ auto ParseCommandLine(int argc, char **argv) -> std::expected<ParsedCommand, int
     return ParseCommandLine(argc, argv, ::isatty(STDIN_FILENO) != 0);
 }
 
+static constexpr const char *STDIN_OUTPUT_MESSAGE = "--output is required when the input is stdin\n"
+                                                    "Run with --help for more information.\n";
+
+// `index` with no `-o` writes `<first FILE>.nesso` next to that FILE. A
+// directory gives its own name (`logs/` gives `logs.nesso`), `.` the name of
+// the directory it is. Empty for stdin and for a root, which have no name.
+static auto DefaultCorpusOutput(const std::string &first) -> std::string
+{
+    if (first == "-")
+    {
+        return {};
+    }
+    // `logs/` and `logs` name the same directory.
+    const auto named = [](const std::filesystem::path &path) -> std::filesystem::path
+    { return path.has_filename() ? path : path.parent_path(); };
+    std::filesystem::path path = named(std::filesystem::path{first}.lexically_normal());
+    if (path.empty() || path.filename() == "." || path.filename() == "..")
+    {
+        std::error_code error;
+        path = named(std::filesystem::absolute(path.empty() ? "." : path, error).lexically_normal());
+        if (error)
+        {
+            return {};
+        }
+    }
+    if (!path.has_filename() || path == path.root_path())
+    {
+        return {};
+    }
+    path += ".nesso";
+    return path.string();
+}
+
 // One parse of `args`. Fails with `IMPLICIT_STDIN` when `grep` or `index`
 // lacks only its file operands.
 static auto ParseOnce(std::span<char *const> args) -> std::expected<ParsedCommand, int>
@@ -857,6 +891,16 @@ static auto ParseOnce(std::span<char *const> args) -> std::expected<ParsedComman
     if (overview->parsed())
     {
         return MakeOverviewCommand(text);
+    }
+
+    if (index.cmd->parsed() && text.output.empty())
+    {
+        text.output = DefaultCorpusOutput(text.files.front());
+        if (text.output.empty())
+        {
+            std::cerr << (text.files.front() == "-" ? STDIN_OUTPUT_MESSAGE : "--output is required for this input\n");
+            return std::unexpected(2);
+        }
     }
 
     if (text.trace != 0 && text.provisional && grep.cmd->parsed())

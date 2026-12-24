@@ -303,6 +303,24 @@ static auto EmbedIndexFiles(IndexEmbedState &state) -> std::expected<void, Error
     return {};
 }
 
+// True when writing the corpus at `output` would replace a regular file that
+// holds something else. A missing or empty file is not one, nor is a corpus.
+// What is not a regular file is left to CorpusWriter, which reports it.
+static auto ReplacesOtherFile(const std::filesystem::path &output) -> bool
+{
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(output, error))
+    {
+        return false;
+    }
+    const std::uintmax_t size = std::filesystem::file_size(output, error);
+    if (error || size == 0)
+    {
+        return false;
+    }
+    return !nesso::core::HasCorpusMagic(output);
+}
+
 auto Nesso::Index(const IndexRequest &input) const -> std::expected<IndexSummary, Error>
 {
     const TraceSession session;
@@ -320,6 +338,10 @@ auto Nesso::Index(const IndexRequest &input) const -> std::expected<IndexSummary
         {
             return std::unexpected(MakeError(ErrorKind::CorpusWrite, ErrorCause::OutputIsInput, request.output, {}));
         }
+    }
+    if (ReplacesOtherFile(request.output))
+    {
+        return std::unexpected(MakeError(ErrorKind::CorpusWrite, ErrorCause::OutputNotCorpus, request.output, {}));
     }
     const auto model = Embedder();
     if (!model)

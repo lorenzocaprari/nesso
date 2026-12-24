@@ -19,6 +19,32 @@ Feature: index and search
     And stdout does not contain "the AMX guard is not in effect"
     And stderr does not contain "the AMX guard is not in effect"
 
+  Scenario: index writes next to the first input when -o is left out
+    Given a file "app.log" with:
+      """
+      database connection refused
+      """
+    And a directory "logs"
+    And a file "logs/db.log" with:
+      """
+      database connection refused
+      """
+    When I run nesso with arguments index {dir}/app.log
+    Then the exit code is 0
+    And stderr contains "into '{dir}/app.log.nesso'"
+    And the file "app.log.nesso" exists
+    When I run nesso with arguments search "database connection error" -i {dir}/app.log.nesso
+    Then the exit code is 0
+    And stdout contains "database connection refused"
+    When I run nesso with arguments index {dir}/app.log
+    Then the exit code is 0
+    When I run nesso with arguments index {dir}/logs/
+    Then the exit code is 0
+    And the file "logs.nesso" exists
+    When I run nesso with arguments index logs {dir}/app.log
+    Then the exit code is 0
+    And stderr contains "into 'logs.nesso'"
+
   Scenario: search prefixes the source after several files were indexed
     Given a file "app.log" with:
       """

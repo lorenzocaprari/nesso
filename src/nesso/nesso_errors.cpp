@@ -137,6 +137,8 @@ auto Describe(ErrorCause cause) -> std::string_view
         return "the corpus is empty";
     case ErrorCause::OutputIsInput:
         return "the output is one of the inputs";
+    case ErrorCause::OutputNotCorpus:
+        return "the file exists and is not a nesso corpus; remove it or pass another -o";
     case ErrorCause::NoLexicalPostings:
         return "corpus has no lexical postings; re-run `nesso index`";
     case ErrorCause::LexicalTermsMismatch:

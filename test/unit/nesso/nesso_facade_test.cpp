@@ -597,16 +597,18 @@ TEST_CASE("index fails when no chunks are produced and does not replace the corp
     const auto kept = dir.Path() / "kept.nesso";
     const auto blocked_parent = dir.Path() / "not-a-dir";
     const char keep[] = {'k', 'e', 'e', 'p'};
+    // An existing corpus may be replaced, so the kept file starts as one.
+    const char kept_corpus[] = {'N', 'E', 'S', 'C', 'k', 'e', 'e', 'p'};
     WriteBytes(empty, keep, 0);
     WriteBytes(also_empty, keep, 0);
-    WriteBytes(kept, keep, sizeof(keep));
+    WriteBytes(kept, kept_corpus, sizeof(kept_corpus));
     WriteBytes(blocked_parent, keep, sizeof(keep));
 
     const auto several = app.Index({.files = {empty, also_empty}, .output = kept});
     REQUIRE_FALSE(several.has_value());
     CHECK(several.error().cause == nesso::ErrorCause::EmptyFile);
     CHECK(several.error().path.empty());
-    CHECK(ReadFile(kept) == "keep");
+    CHECK(ReadFile(kept) == "NESCkeep");
     CHECK_FALSE(std::filesystem::exists(kept.string() + ".records"));
 
     const auto blocked = app.Index({.files = {empty}, .output = dir.Path()});
@@ -644,6 +646,47 @@ TEST_CASE("index refuses an output that is one of its inputs", "[nesso][text]")
         CHECK(ReadFile(log) == "ok\n");
     }
     CHECK(recorder->Batches().empty());
+}
+
+TEST_CASE("index refuses to replace a file that is not a corpus", "[nesso][text]")
+{
+    const TempDir dir{"nesso_index_output_not_corpus"};
+    auto embedder = std::make_unique<RecordingEmbedder>();
+    const RecordingEmbedder *recorder = embedder.get();
+    const nesso::Nesso app{nesso::Config{}, std::move(embedder)};
+    const auto log = dir.Path() / "app.log";
+    const auto notes = dir.Path() / "notes.txt";
+    const auto short_file = dir.Path() / "short.nesso";
+    const char text[] = {'o', 'k', '\n'};
+    const char magic_prefix[] = {'N', 'E', 'S'};
+    WriteBytes(log, text, sizeof(text));
+    WriteBytes(notes, text, sizeof(text));
+    WriteBytes(short_file, magic_prefix, sizeof(magic_prefix));
+
+    for (const auto &output : {notes, short_file})
+    {
+        INFO(output);
+        const auto refused = app.Index({.files = {log}, .output = output});
+        REQUIRE_FALSE(refused.has_value());
+        CHECK(refused.error().kind == nesso::ErrorKind::CorpusWrite);
+        CHECK(refused.error().cause == nesso::ErrorCause::OutputNotCorpus);
+        CHECK(refused.error().path == output);
+    }
+    CHECK(ReadFile(notes) == "ok\n");
+    CHECK(ReadFile(short_file) == "NES");
+    CHECK(recorder->Batches().empty());
+
+    // A missing or empty output is written.
+    const auto empty = dir.Path() / "empty.nesso";
+    WriteBytes(empty, text, 0);
+    for (const auto &output : {empty, dir.Path() / "new.nesso"})
+    {
+        INFO(output);
+        REQUIRE(app.Index({.files = {log}, .output = output}).has_value());
+        CHECK(nesso::core::HasCorpusMagic(output));
+        // And a corpus is replaced.
+        REQUIRE(app.Index({.files = {log}, .output = output}).has_value());
+    }
 }
 
 TEST_CASE("Nesso is movable", "[nesso]")

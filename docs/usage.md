@@ -32,15 +32,18 @@ With no file, `grep` and `index` read stdin when it is not a terminal: a pipe, a
 
 `grep` and `search` accept `--mode auto|hybrid|dense|lexical` (default `auto`). Under `auto`, a pure identifier query (one token such as a UUID, a long hex or decimal number, `blk_-123`, `ERR-5001`, `attempt_1445144423722_0020_m_000002_1`, an IP address, or an absolute path) uses lexical ranking; other queries use hybrid fusion. When that identifier query has a BM25 hit, `grep` does not load the model or embed the corpus, and `search` does not load the model or embed the query. Forced `--mode lexical` on `grep` and `search` does the same when a line has a BM25 hit. The text line and `--json` are the lexical result (`dense` is null, `score` is the BM25 score), including with `--group`. With no BM25 hit the command loads the model and falls back to hybrid. `--mode hybrid` and `--mode dense` on either command still embed. For a natural-language query, a line's BM25 weight is scaled by how much of the query it contains, so a line that shares one word with a long description does not outrank meaning matches. A query with an identifier token keeps the full BM25 weight on every line. `dense` matches the pre-hybrid ranking. `hybrid` and `lexical` need corpus v3 BM25 postings from `nesso index` (grep builds terms in memory); without postings, or with a different term-rule version, those modes exit 2. Forced `lexical` with no BM25 hit falls back to hybrid and prints `Warning: no lexical match for the query; using hybrid`.
 
-Index the same files once, then search the corpus. `-o` and `-i` are required:
+Index the same files once, then search the corpus. `search` requires `-i`:
 
 ```bash
 nesso index -o corpus.nesso logs/ events.jsonl
+nesso index app.log                 # writes app.log.nesso
 nesso search "payment timeout" -i corpus.nesso -k 5
 nesso search "payment timeout" -i corpus.nesso --group
 ```
 
-`index` exits 2 without writing when `-o` names one of the input files, including through a hard link or symlink. Directories are expanded before that check, so an output file inside an input directory is rejected once that file exists.
+Without `-o`, `index` writes the first FILE plus `.nesso`, next to it: `app.log` gives `app.log.nesso`, and the directory `logs/` gives `logs.nesso`. Stdin has no name, so `index -` and `index` with a piped stdin still need `-o`, and exit 2 without it.
+
+`index` replaces an existing corpus, and writes into an existing empty file. It exits 2 without writing when the output exists and is something else: `the file exists and is not a nesso corpus; remove it or pass another -o`. A corpus is recognized by its first four bytes, `NESC`. `index` also exits 2 without writing when `-o` names one of the input files, including through a hard link or symlink. Directories are expanded before that check, so an output file inside an input directory is rejected once that file exists.
 
 From a source tree the binary is `build/Debug/src/nesso` or `build/Release/src/nesso`.
 

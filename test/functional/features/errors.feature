@@ -87,14 +87,52 @@ Feature: command errors
     And stderr contains "To search files, put the command first: nesso grep"
     And stdout is empty
 
-  Scenario: index requires an output path
+  Scenario: index from stdin requires an output path
+    Given stdin is:
+      """
+      database connection refused
+      """
+    When I run nesso with arguments index -
+    Then the exit code is 2
+    And stderr contains "--output is required when the input is stdin"
+    When I run nesso with arguments index
+    Then the exit code is 2
+    And stderr contains "--output is required when the input is stdin"
+    And the file "-.nesso" does not exist
+
+  Scenario: index refuses to replace a file that is not a corpus
     Given a file "app.log" with:
       """
       database connection refused
       """
-    When I run nesso with arguments index {dir}/app.log
+    And a file "notes.txt" with:
+      """
+      keep me
+      """
+    And a file "copy.txt" with:
+      """
+      keep me
+      """
+    When I run nesso with arguments index -o {dir}/notes.txt {dir}/app.log
     Then the exit code is 2
-    And stderr contains "--output is required"
+    And stdout is empty
+    And stderr contains "failed to write the corpus"
+    And stderr contains "the file exists and is not a nesso corpus; remove it or pass another -o"
+    And the files "{dir}/notes.txt" and "{dir}/copy.txt" have the same bytes
+
+  Scenario: index replaces an existing corpus and fills an empty file
+    Given a file "app.log" with:
+      """
+      database connection refused
+      """
+    And an empty file "empty.nesso"
+    When I run nesso with arguments index -o {dir}/empty.nesso {dir}/app.log
+    Then the exit code is 0
+    When I run nesso with arguments index -o {dir}/empty.nesso {dir}/app.log
+    Then the exit code is 0
+    When I run nesso with arguments search "database connection error" -i {dir}/empty.nesso
+    Then the exit code is 0
+    And stdout contains "database connection refused"
 
   Scenario: index refuses - as its output
     Given a file "app.log" with:
