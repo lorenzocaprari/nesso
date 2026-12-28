@@ -9,12 +9,14 @@ import "github.com/lorenzocaprari/nesso/test/functional/internal/runner"
 // World is the per-scenario state: its directory and the last nesso run, with
 // output already normalized.
 type World struct {
-	Dir         string
-	Stdin       string
-	Env         map[string]string
-	Terminal    bool
-	StdoutPath  string
-	Ran         bool
-	CommandLine string
-	Result      runner.Result
+	Dir      string
+	Stdin    string
+	Env      map[string]string
+	Terminal bool
+	// StdinTerminal gives nesso a terminal on stdin that nothing is typed into.
+	StdinTerminal bool
+	StdoutPath    string
+	Ran           bool
+	CommandLine   string
+	Result        runner.Result
 }

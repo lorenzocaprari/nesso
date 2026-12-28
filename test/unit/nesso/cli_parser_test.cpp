@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <expected>
 #include <filesystem>
+#include <fstream>
 #include <initializer_list>
 #include <optional>
 #include <string>
@@ -236,4 +237,96 @@ TEST_CASE("index refuses - and a directory as its output", "[cli][index]")
     const auto *const request = std::get_if<nesso::IndexRequest>(&literal->request);
     REQUIRE(request != nullptr);
     CHECK(request->output == "./-");
+}
+
+namespace
+{
+
+// `Parse` with the terminal test given.
+auto ParseWithStdin(std::initializer_list<std::string_view> arguments, bool stdin_is_terminal)
+    -> std::expected<nesso::cli::ParsedCommand, int>
+{
+    std::vector<std::string> storage{"nesso"};
+    storage.insert(storage.end(), arguments.begin(), arguments.end());
+    std::vector<char *> argv;
+    for (std::string &argument : storage)
+    {
+        argv.push_back(argument.data());
+    }
+    argv.push_back(nullptr);
+    return nesso::cli::ParseCommandLine(static_cast<int>(storage.size()), argv.data(), stdin_is_terminal);
+}
+
+} // namespace
+
+TEST_CASE("grep and index with no file read stdin unless it is a terminal", "[cli][stdin]")
+{
+    const auto grep = ParseWithStdin({"grep", "disk full"}, false);
+    REQUIRE(grep);
+    const auto *const grep_command = std::get_if<nesso::cli::GrepCommand>(&grep->request);
+    REQUIRE(grep_command != nullptr);
+    CHECK(grep_command->request.files == std::vector<std::filesystem::path>{"-"});
+
+    const auto index = ParseWithStdin({"index", "-o", "corpus.nesso"}, false);
+    REQUIRE(index);
+    const auto *const index_request = std::get_if<nesso::IndexRequest>(&index->request);
+    REQUIRE(index_request != nullptr);
+    CHECK(index_request->files == std::vector<std::filesystem::path>{"-"});
+
+    // A terminal has nothing to read: a usage error, as before.
+    const auto on_terminal = ParseWithStdin({"grep", "disk full"}, true);
+    REQUIRE_FALSE(on_terminal);
+    CHECK(on_terminal.error() == 2);
+    const auto index_on_terminal = ParseWithStdin({"index", "-o", "corpus.nesso"}, true);
+    REQUIRE_FALSE(index_on_terminal);
+    CHECK(index_on_terminal.error() == 2);
+
+    // Named files are kept whatever stdin is.
+    const auto named = ParseWithStdin({"grep", "disk full", "-"}, true);
+    REQUIRE(named);
+    CHECK(std::get<nesso::cli::GrepCommand>(named->request).request.files == std::vector<std::filesystem::path>{"-"});
+
+    // index still needs -o, and grep still needs a query.
+    CHECK_FALSE(ParseWithStdin({"index"}, false));
+    CHECK_FALSE(ParseWithStdin({"grep"}, false));
+    // overview and search are unchanged: overview needs a file, search an index.
+    CHECK_FALSE(ParseWithStdin({"overview"}, false));
+    CHECK_FALSE(ParseWithStdin({"search", "disk full"}, false));
+}
+
+TEST_CASE("options before the file operands do not take them", "[cli][stdin]")
+{
+    // The file operands are optional now, so nothing reserves them for files.
+    // They must exist, so the test writes them.
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "nesso-cli-parser-operands";
+    std::filesystem::create_directories(dir);
+    const std::string first = (dir / "a.log").string();
+    const std::string second = (dir / "b.log").string();
+    std::ofstream{first} << "disk full\n";
+    std::ofstream{second} << "disk full\n";
+
+    const auto level = ParseWithStdin({"grep", "disk", "--level", "error", "--level=warn", first}, true);
+    REQUIRE(level);
+    const auto &level_request = std::get<nesso::cli::GrepCommand>(level->request).request;
+    CHECK(level_request.files == std::vector<std::filesystem::path>{first});
+    CHECK(level_request.filter.level == std::vector<std::string>{"error", "warn"});
+
+    const auto host = ParseWithStdin({"grep", "disk", "--host=node1", first, second}, true);
+    REQUIRE(host);
+    CHECK(std::get<nesso::cli::GrepCommand>(host->request).request.files ==
+          std::vector<std::filesystem::path>{first, second});
+
+    // --trace takes an optional hit count; a file name after it is a file.
+    const auto trace = ParseWithStdin({"grep", "disk", "--mode", "lexical", "--trace", first}, true);
+    REQUIRE(trace);
+    const auto &trace_request = std::get<nesso::cli::GrepCommand>(trace->request).request;
+    CHECK(trace_request.files == std::vector<std::filesystem::path>{first});
+    CHECK(trace_request.trace == 1);
+    const auto counted = ParseWithStdin({"grep", "disk", "--mode", "lexical", "--trace", "3", first}, true);
+    REQUIRE(counted);
+    const auto &counted_request = std::get<nesso::cli::GrepCommand>(counted->request).request;
+    CHECK(counted_request.files == std::vector<std::filesystem::path>{first});
+    CHECK(counted_request.trace == 3);
+
+    std::filesystem::remove_all(dir);
 }

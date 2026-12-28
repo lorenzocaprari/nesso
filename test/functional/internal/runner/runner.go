@@ -29,11 +29,19 @@ type Result struct {
 	Stderr   string
 }
 
+// Terminals says which standard streams of the child are a terminal.
+type Terminals struct {
+	// Stderr is a pty whose output is captured as Result.Stderr.
+	Stderr bool
+	// Stdin is a pty that nothing is written to. It wins over a stdin string.
+	Stdin bool
+}
+
 // Run executes binary with args in dir. A non-zero exit status is a Result, not
 // an error. Failing to start the process or exceeding Timeout is an error.
 // When stdoutPath is non-empty, stdout is opened at that path instead of being
 // captured (Result.Stdout stays empty).
-func Run(binary string, args []string, dir string, stdin string, env map[string]string, terminal bool, stdoutPath string) (Result, error) {
+func Run(binary string, args []string, dir string, stdin string, env map[string]string, terminals Terminals, stdoutPath string) (Result, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
 	defer cancel()
 
@@ -53,7 +61,7 @@ func Run(binary string, args []string, dir string, stdin string, env map[string]
 		cmd.Stdout = &stdout
 	}
 	var master, slave *os.File
-	if terminal {
+	if terminals.Stderr || terminals.Stdin {
 		var ptyErr error
 		master, slave, ptyErr = openPty()
 		if ptyErr != nil {
@@ -64,6 +72,8 @@ func Run(binary string, args []string, dir string, stdin string, env map[string]
 				master.Close()
 			}
 		}()
+	}
+	if terminals.Stderr {
 		cmd.Stderr = slave
 	} else {
 		cmd.Stderr = &stderr
@@ -74,7 +84,10 @@ func Run(binary string, args []string, dir string, stdin string, env map[string]
 			cmd.Env = append(cmd.Env, key+"="+value)
 		}
 	}
-	if stdin != "" {
+	switch {
+	case terminals.Stdin:
+		cmd.Stdin = slave
+	case stdin != "":
 		cmd.Stdin = strings.NewReader(stdin)
 	}
 	if err := cmd.Start(); err != nil {
@@ -86,6 +99,8 @@ func Run(binary string, args []string, dir string, stdin string, env map[string]
 	var copied <-chan struct{}
 	if slave != nil {
 		slave.Close()
+	}
+	if terminals.Stderr {
 		done := make(chan struct{})
 		go func() {
 			_, _ = io.Copy(&stderr, master)
@@ -97,7 +112,9 @@ func Run(binary string, args []string, dir string, stdin string, env map[string]
 	if master != nil {
 		master.Close()
 		master = nil
-		<-copied
+		if copied != nil {
+			<-copied
+		}
 	}
 
 	result := Result{Stdout: stdout.String(), Stderr: stderr.String()}
